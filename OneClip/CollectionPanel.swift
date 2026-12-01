@@ -768,8 +768,9 @@ private final class CollectionCanvas: NSView {
         context.translateBy(x: max(0, (bounds.width - CGFloat(plan.width) * zoom) / 2),
                             y: max(0, (bounds.height - CGFloat(plan.height) * zoom) / 2))
         context.scaleBy(x: zoom, y: zoom)
-        context.interpolationQuality = .none
-        context.setShouldAntialias(false)
+        // Shrunk views stay readable; pixel-exact rendering is kept for 100% and above.
+        context.interpolationQuality = zoom < 1 ? .high : .none
+        context.setShouldAntialias(zoom < 1)
         context.setFillColor(NSColor.white.cgColor)
         context.fill(CGRect(x: 0, y: 0, width: plan.width, height: plan.height))
         if let completed = coordinator.completed {

@@ -184,6 +184,8 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         #endif
+        let launchDate = Date()
+        Task.detached(priority: .utility) { CaptureArchive().removeStaleStagingFiles(createdBefore: launchDate) }
         let capture = SingleCaptureCoordinator.shared
         let interface = NativeCaptureInterface.shared
         let collection = CollectionCaptureCoordinator.shared
@@ -329,7 +331,16 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
         guard !interface.collectionConfirmationPending, !interface.hasDiscardConfirmation else { return .terminateCancel }
         let capture = SingleCaptureCoordinator.shared
         let collection = CollectionCaptureCoordinator.shared
-        guard capture.phase != .writing, collection.phase != .writing else { return .terminateCancel }
+        guard capture.phase != .writing, collection.phase != .writing else {
+            // Never refuse to quit (or to log out) without saying why.
+            let alert = NSAlert()
+            alert.messageText = "画像をコピーしています"
+            alert.informativeText = "処理が終わってから、もう一度終了してください。"
+            alert.addButton(withTitle: "戻る")
+            NSApp.activate(ignoringOtherApps: true)
+            alert.runModal()
+            return .terminateCancel
+        }
         capture.prepareToQuit(); collection.prepareToQuit()
         guard capture.hasRetainedImage || collection.needsEndConfirmation else { return .terminateNow }
         awaitingQuitDecision = true

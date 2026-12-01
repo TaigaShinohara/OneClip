@@ -364,8 +364,11 @@ final class CaptureResultController: ObservableObject {
                     do {
                         try workerArchive.validateSavedFile(original)
                         if let existingEditingURL {
-                            try workerArchive.validateSavedFile(existingEditingURL)
-                            return existingEditingURL
+                            // A broken or replaced copy must not block editing for good: make a new one.
+                            do {
+                                try workerArchive.validateSavedFile(existingEditingURL)
+                                return existingEditingURL
+                            } catch {}
                         }
                         return try workerArchive.makeEditingCopy(of: original)
                     } catch { return nil }
@@ -380,7 +383,9 @@ final class CaptureResultController: ObservableObject {
                 if reservationHeld { self.editWorkerReserveBytes = 0; self.isSaving = false }
             }
             // An invalidation or a close never permits a late Preview launch or error dialog.
-            guard self.recordID == identifier, !self.previewDismissed else { return }
+            // Track a published copy even if the preview was dismissed meanwhile, so it is reused
+            // instead of piling up. Only a late Preview launch or error dialog is suppressed.
+            guard self.recordID == identifier else { return }
             if let target {
                 self.editingURL = target
                 self.savedResults[self.mode]?.editingURL = target
@@ -388,6 +393,7 @@ final class CaptureResultController: ObservableObject {
             reservationHeld = false
             self.editWorkerReserveBytes = 0
             self.isSaving = false
+            guard !self.previewDismissed else { return }
             guard self.recordID == identifier, !self.previewDismissed else { return }
             guard let target else {
                 self.message = "編集用の画像を作れませんでした。原本は保存されています。空き容量を確認して、もう一度お試しください"

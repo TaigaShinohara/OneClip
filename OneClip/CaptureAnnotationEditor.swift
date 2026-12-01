@@ -87,6 +87,7 @@ struct CaptureAnnotationEditorView: View {
                 .buttonStyle(.plain)
                 .help(color.displayName)
                 .accessibilityLabel(color.displayName)
+                .accessibilityAddTraits(controller.selectedColor == color ? .isSelected : [])
             }
         }
     }
@@ -206,6 +207,13 @@ struct CaptureAnnotationEditorView: View {
         }
     }
 
+    /// 保存・コピーの結果を VoiceOver に読み上げさせる（画面の文言だけでは通知されないため）。
+    private static func announce(_ text: String) {
+        guard !text.isEmpty else { return }
+        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+    }
+
     private var footer: some View {
         HStack(spacing: 16) {
             Picker("表示倍率", selection: $actualPixels) {
@@ -216,6 +224,7 @@ struct CaptureAnnotationEditorView: View {
             .disabled(controller.image == nil || controller.isWorking)
             VStack(alignment: .leading, spacing: 3) {
                 Text(controller.statusText).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    .onChange(of: controller.statusText) { _, text in Self.announce(text) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if controller.isWorking { ProgressView().controlSize(.small) }
@@ -453,7 +462,11 @@ private final class AnnotationCanvasView: NSView {
                     return
                 }
             }
-            controller.select(at: point)
+            guard controller.select(at: point) else {
+                // 確定できない入力が残っている間は、旧選択をドラッグで動かさない。
+                needsDisplay = true
+                return
+            }
             if let selected = controller.selectedAnnotation, selected.kind == .comment, let imageSize {
                 let tailPixel = pixelPoint(selected.start, size: imageSize)
                 let clickPixel = pixelPoint(point, size: imageSize)
@@ -550,9 +563,7 @@ private final class AnnotationCanvasView: NSView {
             case 126: delta.y = -step / imageSize.height
             default: break
             }
-            controller.beginMove()
-            controller.moveSelected(by: delta)
-            controller.endMove()
+            controller.nudgeSelected(by: delta)
             return
         }
         super.keyDown(with: event)

@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 struct AppUpdateSettingsSection: View {
@@ -22,6 +23,10 @@ struct AppUpdateSettingsSection: View {
             } else if updates.statusText != AppUpdateSessionState.initialStatusText {
                 Text(updates.statusText)
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
+                    .onChange(of: updates.statusText) { _, text in
+                        NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                             userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                    }
             }
             if updates.hasPostponedInstallation {
                 Button("更新して再起動") { updates.resumeInstallationIfReady() }

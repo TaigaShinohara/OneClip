@@ -61,6 +61,37 @@ struct CaptureArchive: Sendable {
         try requireCurrentDirectory(fd)
     }
 
+    /// 異常終了で残った非表示の一時ファイル（.oneclip-*.tmp）を、このプロセスの起動前に作られたものだけ削除する。
+    /// 所有者・通常ファイル・リンク数1を確認し、公開済みの画像には触れない。失敗しても撮影には影響しない。
+    @discardableResult
+    func removeStaleStagingFiles(createdBefore launch: Date) -> Int {
+        guard let directoryFD = try? openDirectory(create: false) else { return 0 }
+        defer { Darwin.close(directoryFD) }
+        let listFD = Darwin.dup(directoryFD)
+        guard listFD >= 0, let stream = Darwin.fdopendir(listFD) else {
+            if listFD >= 0 { Darwin.close(listFD) }
+            return 0
+        }
+        defer { Darwin.closedir(stream) }
+        let cutoff = Int(launch.timeIntervalSince1970)
+        var names: [String] = []
+        while let entry = Darwin.readdir(stream) {
+            let name = withUnsafePointer(to: &entry.pointee.d_name) {
+                $0.withMemoryRebound(to: CChar.self, capacity: Int(MAXPATHLEN)) { String(cString: $0) }
+            }
+            if name.hasPrefix(".oneclip-") && name.hasSuffix(".tmp") { names.append(name) }
+        }
+        var removed = 0
+        for name in names {
+            var info = stat()
+            guard Darwin.fstatat(directoryFD, name, &info, AT_SYMLINK_NOFOLLOW) == 0,
+                  info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), info.st_uid == geteuid(), info.st_nlink == 1,
+                  Int(info.st_mtimespec.tv_sec) < cutoff else { continue }
+            if Darwin.unlinkat(directoryFD, name, 0) == 0 { removed += 1 }
+        }
+        return removed
+    }
+
     func save(_ png: Data) throws -> URL {
         guard png.count <= Self.maximumPNGBytes,
               png.starts(with: [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]) else { throw ArchiveError.invalidPNG }
@@ -242,7 +273,7 @@ struct CaptureArchive: Sendable {
               Darwin.fchmod(fd, 0o600) == 0 else { throw ArchiveError.invalidSource }
         try requireEmptyACL(fd)
         try write(fd)
-        while Darwin.fsync(fd) != 0 { if errno != EINTR { throw ArchiveError.unavailable } }
+        try flush(fd)
         let written = try information(fd)
         try hooks?.beforePublish?(destination)
         try requireCurrentDirectory(directoryFD)
@@ -254,7 +285,19 @@ struct CaptureArchive: Sendable {
         // no overwriting fallback, and both names are relative to the same pinned directory.
         guard Darwin.renameatx_np(directoryFD, staging, directoryFD, name, UInt32(RENAME_EXCL)) == 0 else { throw ArchiveError.unavailable }
         try requireCurrentDirectory(directoryFD)
+        // Best effort: persist the rename itself. A failure here does not undo the published file.
+        _ = Darwin.fsync(directoryFD)
         return destination
+    }
+
+    /// macOS fsync does not force the drive cache; prefer F_FULLFSYNC and fall back to fsync.
+    private func flush(_ fd: Int32) throws {
+        while true {
+            if Darwin.fcntl(fd, F_FULLFSYNC) == 0 { return }
+            if errno == EINTR { continue }
+            break
+        }
+        while Darwin.fsync(fd) != 0 { if errno != EINTR { throw ArchiveError.unavailable } }
     }
 
     private func writeAll(_ fd: Int32, bytes: UnsafeRawPointer, count: Int) throws {

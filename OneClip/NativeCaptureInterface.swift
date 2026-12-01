@@ -865,6 +865,8 @@ private final class RegionSelectionView: NSView {
     private let selectionTitle: String
     private var confirmed = false
     override var acceptsFirstResponder: Bool { true }
+    /// The first click must start the drag even if the window was not key yet.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var isOpaque: Bool { false }
 
     init(display: CaptureDisplaySnapshot, expandedHelp: Bool, actionLabel: String, selectionTitle: String,
@@ -927,7 +929,9 @@ private final class RegionSelectionView: NSView {
         case kVK_DownArrow: direction = .down
         default: direction = nil
         }
-        guard let direction, dragStart == nil else { super.keyDown(with: event); return }
+        // Unhandled keys are swallowed (no system beep), and Command/Control + arrow is not ours.
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard let direction, dragStart == nil, !flags.contains(.command), !flags.contains(.control) else { return }
         do {
             selection = try RegionGeometry.adjusting(selection: selection, display: display, direction: direction,
                                                       resize: event.modifierFlags.contains(.shift),
