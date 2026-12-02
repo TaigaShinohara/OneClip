@@ -201,9 +201,20 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         } catch { statusText = Self.failureText(error) }
     }
 
+    /// 上限を超える手書きは、始点と終点を保ったまま等間隔で間引く（描いた線を失敗で消さない）。
+    static func decimated(_ points: [CGPoint], limit: Int) -> [CGPoint] {
+        guard limit >= 2, points.count > limit else { return points }
+        var result: [CGPoint] = []
+        result.reserveCapacity(limit)
+        let step = Double(points.count - 1) / Double(limit - 1)
+        for i in 0..<limit { result.append(points[min(points.count - 1, Int((Double(i) * step).rounded()))]) }
+        result[limit - 1] = points[points.count - 1]
+        return result
+    }
+
     func addFreehand(points: [CGPoint]) {
         guard editable(), finishDraft(), points.count >= 2 else { return }
-        let clampedPoints = points.map(clamped)
+        let clampedPoints = Self.decimated(points.map(clamped), limit: 1_500)
         var note = CaptureAnnotation(kind: .freehand, start: clampedPoints.first!, end: clampedPoints.last!,
                                      color: selectedColor, points: clampedPoints)
         do {
@@ -224,7 +235,14 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         } catch { statusText = Self.failureText(error) }
     }
 
+    private var hasMarkedComposition: Bool {
+        showsWindow && (window?.firstResponder as? NSTextView)?.hasMarkedText() == true
+    }
+
     func applyComment() {
+        if hasMarkedComposition {
+            statusText = "日本語の変換を確定してから「コメントを適用」を押してください。"; return
+        }
         if finishDraft() {
             tool = nil
         }
@@ -261,14 +279,43 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         } catch { statusText = Self.failureText(error); return false }
     }
 
-    func select(at point: CGPoint) {
-        guard editable(), finishDraft(), let image else { return }
+    /// 選択に成功（または何も選ばない）したときだけ true。変換中の文字などで確定できないときは false。
+    @discardableResult
+    func select(at point: CGPoint) -> Bool {
+        guard editable(), finishDraft(), let image else { return false }
         let size = CGSize(width: image.image.width, height: image.image.height)
         let pixel = CGPoint(x: point.x * size.width, y: point.y * size.height)
-        let note = annotations.reversed().first {
-            ((try? CaptureAnnotationRenderer.bounds(for: $0, imageSize: size))?.insetBy(dx: -6, dy: -6).contains(pixel)) == true
-        }
+        // 新しい順に、線の上・小さい注釈を優先して当てる（囲みの内側の注釈を選べるようにする）。
+        let hits = annotations.reversed().filter { hitsAnnotation($0, at: pixel, size: size) }
+        let note = hits.first { $0.kind == .comment || $0.kind == .number } ?? hits.first
         selectID(note?.id)
+        return true
+    }
+
+    private func hitsAnnotation(_ note: CaptureAnnotation, at pixel: CGPoint, size: CGSize) -> Bool {
+        guard let bounds = try? CaptureAnnotationRenderer.bounds(for: note, imageSize: size) else { return false }
+        let outer = bounds.insetBy(dx: -6, dy: -6)
+        guard outer.contains(pixel) else { return false }
+        switch note.kind {
+        case .comment, .number:
+            return true
+        case .rectangle:
+            let inner = bounds.insetBy(dx: 12, dy: 12)
+            return inner.isNull || inner.width <= 0 || inner.height <= 0 || !inner.contains(pixel)
+        case .freehand:
+            let pts = note.points.map { CGPoint(x: $0.x * size.width, y: $0.y * size.height) }
+            guard pts.count >= 2 else { return true }
+            for i in 1..<pts.count where Self.distance(from: pixel, toSegment: pts[i - 1], pts[i]) <= 10 { return true }
+            return false
+        }
+    }
+
+    private static func distance(from p: CGPoint, toSegment a: CGPoint, _ b: CGPoint) -> CGFloat {
+        let dx = b.x - a.x, dy = b.y - a.y
+        let lengthSquared = dx * dx + dy * dy
+        guard lengthSquared > 0 else { return hypot(p.x - a.x, p.y - a.y) }
+        let t = min(max(((p.x - a.x) * dx + (p.y - a.y) * dy) / lengthSquared, 0), 1)
+        return hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
     }
 
     func beginMove() { if editable() { moveStart = annotations } }
@@ -299,12 +346,35 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
               annotations[index].kind == .comment, delta.x.isFinite, delta.y.isFinite else { return }
         do {
             var next = annotations
+            if let image, abs(next[index].start.x - next[index].end.x) < 0.001, abs(next[index].start.y - next[index].end.y) < 0.001 {
+                // 自動配置中の本体を、尾を動かす前の位置へ確定して跳びを防ぐ。
+                let size = CGSize(width: image.image.width, height: image.image.height)
+                if let origin = try? CaptureAnnotationRenderer.commentBodyOrigin(next[index], imageSize: size) {
+                    next[index].end = CGPoint(x: min(max(origin.x / size.width, 0), 1), y: min(max(origin.y / size.height, 0), 1))
+                }
+            }
             next[index].start.x = min(max(next[index].start.x + delta.x, 0), 1)
             next[index].start.y = min(max(next[index].start.y + delta.y, 0), 1)
             next[index] = try canonicalized(next[index])
             try validate(next)
             annotations = next
         } catch { statusText = Self.failureText(error) }
+    }
+    private var nudgeSelectedID: UUID?
+    private var nudgeContentID: UUID?
+    /// 矢印キーの微調整。連続した微調整は元に戻す履歴を1件にまとめる。
+    func nudgeSelected(by delta: CGPoint) {
+        guard editable(), let id = selectedID else { return }
+        let before = annotations
+        moveSelected(by: delta)
+        guard before != annotations else { return }
+        if !(nudgeSelectedID == id && nudgeContentID == contentID) {
+            appendUndo(before)
+            redoStack.removeAll()
+        }
+        contentID = UUID()
+        nudgeSelectedID = id
+        nudgeContentID = contentID
     }
     func endMove() {
         defer { moveStart = nil }
@@ -332,7 +402,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
 
     func saveAndCopy() {
         guard canExport else { return }
-        if showsWindow, let text = window?.firstResponder as? NSTextView, text.hasMarkedText() {
+        if hasMarkedComposition {
             statusText = "日本語の変換を確定してから「保存してコピー」を押してください。"; return
         }
         guard finishDraft(), let image, editable() else { return }

@@ -433,6 +433,8 @@ final class CollectionCaptureCoordinator: ObservableObject {
                     })
                     guard self.isCurrent(session: session, token: token), !Task.isCancelled else { return }
                     if let settings = request.settings, !settings.validate() { throw ScreenshotError.settingsUnavailable }
+                    // A retake whose target vanished must fail, never silently become an extra source.
+                    if let target, session == nil || !self.assets.indices.contains(target) { throw ScreenshotError.invalidSelection }
                     let freshBudget = CaptureImageBudgetContext(existing: self.assets.map(\.metrics),
                         replacementIndex: target, retainingExtraBytes: try self.additionalRetainedImageBytes())
                     let adopted = try freshBudget.validateCandidate(candidate.metrics, limits: self.limits)

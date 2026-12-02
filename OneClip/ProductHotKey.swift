@@ -68,7 +68,8 @@ struct HotKeyChord: Codable, Equatable, Hashable, Sendable {
     private static let standardCommandKeys: Set<UInt32> = Set([
         kVK_ANSI_A, kVK_ANSI_C, kVK_ANSI_V, kVK_ANSI_X, kVK_ANSI_Z,
         kVK_ANSI_Q, kVK_ANSI_W, kVK_ANSI_H, kVK_ANSI_M, kVK_ANSI_S,
-        kVK_ANSI_O, kVK_ANSI_N, kVK_ANSI_P, kVK_ANSI_F, kVK_ANSI_Comma
+        kVK_ANSI_O, kVK_ANSI_N, kVK_ANSI_P, kVK_ANSI_F, kVK_ANSI_Comma,
+        kVK_ANSI_Grave, kVK_ANSI_Period
     ].map(UInt32.init))
 
     private static let focusFunctionKeys: Set<UInt32> = Set([

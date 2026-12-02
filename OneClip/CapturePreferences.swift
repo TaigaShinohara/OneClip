@@ -242,6 +242,7 @@ final class CapturePreferences {
 
     func recordOnboardingEvent(_ event: OnboardingTelemetryEvent) {
         onboardingEvents.append(event)
+        if onboardingEvents.count > 200 { onboardingEvents.removeFirst(onboardingEvents.count - 200) }
     }
 
     func recordOnboardingCompletion(concern: OnboardingConcern, trialSample: OnboardingTrialSample) {

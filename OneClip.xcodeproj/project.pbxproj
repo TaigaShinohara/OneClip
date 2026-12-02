@@ -429,7 +429,7 @@
 					"@executable_path/../Frameworks",
 				);
 				MARKETING_VERSION = 1.0.1;
-				ONECLIP_UPDATE_CHANNEL = stable;
+				ONECLIP_UPDATE_CHANNEL = development;
 				PRODUCT_BUNDLE_IDENTIFIER = local.OneClip;
 				PRODUCT_NAME = "$(TARGET_NAME)";
 			};

@@ -62,7 +62,8 @@ final class AppUpdateController: NSObject, ObservableObject {
         false
         #endif
     }
-    var hasPostponedInstallation: Bool { deferredInstall != nil && activeSessionID != nil }
+    /// 保留中の適用、または取得済みで再開待ちの更新がある。ロックだけ取得して終了がキャンセルされた場合も、再開ボタンを残す。
+    var hasPostponedInstallation: Bool { (deferredInstall != nil || hasDownloadedUpdate) && activeSessionID != nil }
     var isUpdateSessionActive: Bool { activeSessionID != nil }
 
     var canResumeInstallation: Bool {

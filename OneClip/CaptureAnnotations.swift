@@ -73,7 +73,7 @@ enum CaptureAnnotationError: Error, Equatable, LocalizedError, Sendable {
         switch self {
         case .tooManyAnnotations: "注釈は100個までです。"
         case .invalidAnnotation: "注釈の位置・大きさ・番号を確認してください。"
-        case .textLimit: "コメントは500文字までにしてください。"
+        case .textLimit: "コメントは500文字までにしてください。絵文字や結合文字は複数文字として数える場合があります。"
         case .emptyComment: "コメントを入力してください。"
         case .commentDoesNotFit: "コメントを画像内に収められません。短くするか、大きい画像を使ってください。"
         case .invalidImageSource: "保存したPNG画像を読み込めませんでした。"
@@ -296,6 +296,12 @@ enum CaptureAnnotationRenderer {
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
     }
 
+    /// 吹き出し本体の左上（画像ピクセル座標）。自動配置中の本体位置を確定するために使う。
+    static func commentBodyOrigin(_ annotation: CaptureAnnotation, imageSize: CGSize) throws -> CGPoint {
+        try validateAnnotation(annotation); try validateSize(imageSize)
+        return try commentLayout(annotation, size: imageSize).rect.origin
+    }
+
     private struct CommentLayout { let rect: CGRect; let textRect: CGRect; let tailTip: CGPoint; let frame: CTFrame }
     private static func commentLayout(_ annotation: CaptureAnnotation, size: CGSize) throws -> CommentLayout {
         let text = annotation.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -372,9 +378,9 @@ enum CaptureAnnotationRenderer {
         // 上辺
         if edge == .top {
             let cx = clamp(tailTip.x, rect.minX + radius + halfBase, rect.maxX - radius - halfBase)
-            path.addLine(to: CGPoint(x: cx + halfBase, y: rect.minY))
-            path.addLine(to: tailTip)
             path.addLine(to: CGPoint(x: cx - halfBase, y: rect.minY))
+            path.addLine(to: tailTip)
+            path.addLine(to: CGPoint(x: cx + halfBase, y: rect.minY))
         }
         path.addLine(to: CGPoint(x: rect.maxX - radius, y: rect.minY))
         path.addArc(tangent1End: CGPoint(x: rect.maxX, y: rect.minY),
@@ -394,9 +400,9 @@ enum CaptureAnnotationRenderer {
         // 下辺
         if edge == .bottom {
             let cx = clamp(tailTip.x, rect.minX + radius + halfBase, rect.maxX - radius - halfBase)
-            path.addLine(to: CGPoint(x: cx - halfBase, y: rect.maxY))
-            path.addLine(to: tailTip)
             path.addLine(to: CGPoint(x: cx + halfBase, y: rect.maxY))
+            path.addLine(to: tailTip)
+            path.addLine(to: CGPoint(x: cx - halfBase, y: rect.maxY))
         }
         path.addLine(to: CGPoint(x: rect.minX + radius, y: rect.maxY))
         path.addArc(tangent1End: CGPoint(x: rect.minX, y: rect.maxY),

@@ -208,6 +208,11 @@ struct CaptureAnnotationControllerTests {
         try expect(h.controller.tool == nil, "Creating freehand did not switch to selection mode")
         try expect(h.controller.annotations.count == 3 && h.controller.annotations[2].kind == .freehand, "Freehand was not added")
 
+        let manyPoints = (0..<5000).map { CGPoint(x: Double($0) / 5000, y: 0.5) }
+        let thinned = CaptureAnnotationController.decimated(manyPoints, limit: 1_500)
+        try expect(thinned.count == 1_500 && thinned.first == manyPoints.first && thinned.last == manyPoints.last,
+                   "Long freehand strokes were not thinned while keeping both endpoints")
+
         h.controller.deleteSelected()
         try expect(h.controller.annotations.count == 2, "Selected freehand was not deleted")
         h.controller.undo()

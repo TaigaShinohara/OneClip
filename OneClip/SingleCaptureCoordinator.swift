@@ -281,7 +281,11 @@ final class SingleCaptureCoordinator: ObservableObject {
         securityTrace.record(.operationStarted, mode: .single, phase: .selecting)
         guard validateEnvironment(startIfNeeded: true) else { return }
         guard !hasRetainedImage else { interface.showProblem(activate: true); return }
-        guard prepareExternalCapture() else { return }
+        guard prepareExternalCapture() else {
+            statusText = "まとめ撮りの確認中のため、範囲をコピーを始められません。先にまとめ撮りの操作を終えてください"
+            interface.showFeedback("まとめ撮りの確認を先に終えてください")
+            return
+        }
         if rememberOrigin { interface.rememberExternalApplication() }
         guard preferences.hasSeenCaptureGuide else {
             let identifier = UUID()
@@ -463,6 +467,8 @@ final class SingleCaptureCoordinator: ObservableObject {
             }
         } else {
             phase = worker == nil ? .idle : .cancelling
+            // A cancelled quit must not leave a stale "capturing/selecting" notice behind.
+            statusText = worker == nil ? Self.initialStatusText : "取り消しています…"
         }
     }
 
@@ -515,7 +521,17 @@ final class SingleCaptureCoordinator: ObservableObject {
 
     private func startWorker(identifier: UUID, expectedCount: Int, existing: M0ImageAsset?, request: SingleCaptureRequest?,
                              ownedReservation: Int = 0) {
-        guard worker == nil, workSlot.acquire(identifier, securityTrace: securityTrace, mode: .single) else { return }
+        guard worker == nil else { return }
+        guard workSlot.acquire(identifier, securityTrace: securityTrace, mode: .single) else {
+            // Never leave the selection or retry in a silent dead end.
+            if existing == nil {
+                fail("ほかの処理が終わっていないため、撮影を始められませんでした。少し待ってからもう一度お試しください。", stage: .selection)
+            } else {
+                statusText = "ほかの処理が終わるまで再コピーを待っています"
+                interface.showProblem(activate: true)
+            }
+            return
+        }
         workerImageBytes = max(retainedImageBytes, ownedReservation)
         isWorking = true
         problem = nil
@@ -585,6 +601,9 @@ final class SingleCaptureCoordinator: ObservableObject {
                 if result.writeAccepted {
                     self.retainedAsset = nil
                     self.retainedPNG = nil
+                    // Release the worker's byte reservation before the saver measures the shared
+                    // budget; otherwise a large, already-copied capture could block its own save.
+                    self.workerImageBytes = 0
                     self.operationID = nil
                     self.selectionDisplay = nil
                     #if DEBUG

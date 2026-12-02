@@ -865,6 +865,8 @@ private final class RegionSelectionView: NSView {
     private let selectionTitle: String
     private var confirmed = false
     override var acceptsFirstResponder: Bool { true }
+    /// The first click must start the drag even if the window was not key yet.
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var isOpaque: Bool { false }
 
     init(display: CaptureDisplaySnapshot, expandedHelp: Bool, actionLabel: String, selectionTitle: String,
@@ -927,7 +929,9 @@ private final class RegionSelectionView: NSView {
         case kVK_DownArrow: direction = .down
         default: direction = nil
         }
-        guard let direction, dragStart == nil else { super.keyDown(with: event); return }
+        // Unhandled keys are swallowed (no system beep), and Command/Control + arrow is not ours.
+        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        guard let direction, dragStart == nil, !flags.contains(.command), !flags.contains(.control) else { return }
         do {
             selection = try RegionGeometry.adjusting(selection: selection, display: display, direction: direction,
                                                       resize: event.modifierFlags.contains(.shift),
@@ -1664,6 +1668,7 @@ struct OneClipOnboardingView: View {
     @State private var heroEntered = false
     @State private var mockDragStart: CGPoint?
     @State private var mockDragCurrent: CGPoint?
+    @State private var mockTrialWidth: CGFloat = 440
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -1973,6 +1978,11 @@ struct OneClipOnboardingView: View {
                 }
             }
             .frame(height: 136)
+            .background(GeometryReader { proxy in
+                Color.clear
+                    .onAppear { mockTrialWidth = proxy.size.width }
+                    .onChange(of: proxy.size.width) { _, width in mockTrialWidth = width }
+            })
             .gesture(
                 DragGesture(minimumDistance: 12, coordinateSpace: .local)
                     .onChanged { value in
@@ -1982,7 +1992,7 @@ struct OneClipOnboardingView: View {
                     .onEnded { value in
                         mockDragStart = nil
                         mockDragCurrent = nil
-                        let third = 440.0 / 3.0
+                        let third = max(1, mockTrialWidth) / 3.0
                         let picked: OnboardingTrialSample
                         if value.location.x < third {
                             picked = .issueArea
