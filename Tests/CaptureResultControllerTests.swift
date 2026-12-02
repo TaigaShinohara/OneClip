@@ -221,7 +221,13 @@ struct CaptureResultControllerTests {
         controller.receive(png, copied: true)
         try await waitUntil { !controller.isSaving }
         try expect(controller.hasPendingSave && controller.latestURL == nil, "Failed save lost pending data or claimed a file")
-        try expect(controller.message == "コピーしました。保存できませんでした", "Save failure changed copy result")
+        try expect(controller.message.hasPrefix("コピーしました。保存できませんでした"), "Save failure changed copy result")
+        try expect(controller.message.contains("安全のため保存しませんでした"), "A blocked folder did not explain the cause")
+        try expect(SaveFailureReason(CaptureArchive.ArchiveError.noSpace) == .noSpace
+                   && SaveFailureReason(CaptureArchive.ArchiveError.notPermitted) == .notPermitted
+                   && SaveFailureReason(CaptureArchive.ArchiveError.unavailable) == .other
+                   && SaveFailureReason.other.guidance.isEmpty
+                   && !SaveFailureReason.noSpace.guidance.isEmpty, "Save failure reasons were not classified")
         try FileManager.default.removeItem(at: blocked)
         controller.retrySave()
         try expect(controller.isSaving, "Explicit retry did not start saving")

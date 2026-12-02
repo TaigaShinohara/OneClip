@@ -4,7 +4,16 @@ import Foundation
 /// Local output, independent of clipboard acceptance. The private archive and its files are
 /// opened through directory descriptors; no image contents, paths or raw OS errors are logged.
 struct CaptureArchive: Sendable {
-    enum ArchiveError: Error, Equatable { case invalidPNG, invalidSource, unavailable }
+    /// `noSpace` と `notPermitted` は利用者向けの案内を分けるための分類で、パスやOSのエラー文字列は持たない。
+    enum ArchiveError: Error, Equatable { case invalidPNG, invalidSource, unavailable, noSpace, notPermitted }
+
+    private static func classify(_ code: Int32) -> ArchiveError {
+        switch code {
+        case ENOSPC, EDQUOT, EFBIG: return .noSpace
+        case EACCES, EPERM, EROFS: return .notPermitted
+        default: return .unavailable
+        }
+    }
 
     // The image pipeline applies tighter pixel/encoding limits before this boundary. Bound
     // externally modified originals too, without reading an unbounded file into memory.
@@ -227,14 +236,14 @@ struct CaptureArchive: Sendable {
             // anchor itself, never anything through a link; it is re-validated just below.
             current = Darwin.open(location.anchor.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
         }
-        guard current >= 0 else { throw ArchiveError.unavailable }
+        guard current >= 0 else { throw Self.classify(errno) }
         do {
             let anchor = try information(current)
             guard anchor.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR), anchor.st_uid == geteuid(),
                   anchor.st_mode & 0o022 == 0 else { throw ArchiveError.invalidSource }
             try requireEmptyACL(current)
             for component in location.components {
-                if create && Darwin.mkdirat(current, component, 0o700) != 0 && errno != EEXIST { throw ArchiveError.unavailable }
+                if create && Darwin.mkdirat(current, component, 0o700) != 0 && errno != EEXIST { throw Self.classify(errno) }
                 let next = Darwin.openat(current, component, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
                 guard next >= 0 else { throw ArchiveError.invalidSource }
                 do {
@@ -266,7 +275,7 @@ struct CaptureArchive: Sendable {
         let staging = ".oneclip-" + UUID().uuidString + ".tmp"
         let destination = directory.appendingPathComponent(name, isDirectory: false)
         let fd = Darwin.openat(directoryFD, staging, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
-        guard fd >= 0 else { throw ArchiveError.unavailable }
+        guard fd >= 0 else { throw Self.classify(errno) }
         defer {
             // Never recursively remove a replacement directory or unlink a different inode.
             var named = stat()
@@ -303,7 +312,7 @@ struct CaptureArchive: Sendable {
             if errno == EINTR { continue }
             break
         }
-        while Darwin.fsync(fd) != 0 { if errno != EINTR { throw ArchiveError.unavailable } }
+        while Darwin.fsync(fd) != 0 { if errno != EINTR { throw Self.classify(errno) } }
     }
 
     private func writeAll(_ fd: Int32, bytes: UnsafeRawPointer, count: Int) throws {
@@ -320,6 +329,7 @@ struct CaptureArchive: Sendable {
                 result = Darwin.write(fd, bytes.advanced(by: offset), min(limit, remaining))
             }
             if result < 0 && errno == EINTR { continue }
+            if result < 0 { throw Self.classify(errno) }
             guard result > 0 && result <= remaining else { throw ArchiveError.unavailable }
             offset += result
         }

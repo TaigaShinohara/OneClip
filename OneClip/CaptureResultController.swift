@@ -31,6 +31,31 @@ private struct ResultSaveOutput: Sendable {
     let url: URL?
     let thumbnail: ResultThumbnailBitmap?
     let reused: Bool
+    var failure: SaveFailureReason = .other
+}
+
+/// 保存失敗の利用者向け分類。パス・OSのエラー文字列・画像内容は持たず、固定の案内だけを返す。
+enum SaveFailureReason: Sendable, Equatable {
+    case noSpace, notPermitted, unsafeFolder, other
+
+    init(_ error: Error) {
+        switch error as? CaptureArchive.ArchiveError {
+        case .noSpace: self = .noSpace
+        case .notPermitted: self = .notPermitted
+        case .invalidSource: self = .unsafeFolder
+        default: self = .other
+        }
+    }
+
+    /// 先頭に句点付きで連結できる補足文。分類できない場合は空。
+    var guidance: String {
+        switch self {
+        case .noSpace: "ディスクの空き容量が足りません。空きを作ってから再試行してください"
+        case .notPermitted: "保存先フォルダへ書き込む権限がありません。権限を確認してから再試行してください"
+        case .unsafeFolder: "保存先フォルダの所有者・権限・アクセス制御が想定と異なるため、安全のため保存しませんでした"
+        case .other: ""
+        }
+    }
 }
 
 /// A single pending PNG is owned until its worker finishes or a failed save is resolved.
@@ -206,14 +231,15 @@ final class CaptureResultController: ObservableObject {
                 let output = autoreleasepool {
                     let url: URL?
                     let reused: Bool
+                    var failure = SaveFailureReason.other
                     if let existing, (try? workerArchive.matchesSavedCapture(existing.url, png: png)) == true {
                         url = existing.url
                         reused = true
                     } else {
-                        url = try? workerSave(png)
+                        do { url = try workerSave(png) } catch { url = nil; failure = SaveFailureReason(error) }
                         reused = false
                     }
-                    return ResultSaveOutput(url: url, thumbnail: Self.makeThumbnailBitmap(png), reused: reused)
+                    return ResultSaveOutput(url: url, thumbnail: Self.makeThumbnailBitmap(png), reused: reused, failure: failure)
                 }
                 // The input and ImageIO temporaries are no longer used after this actual worker return.
                 trace.record(.archiveReturned, mode: workerMode, phase: .writing,
@@ -253,7 +279,9 @@ final class CaptureResultController: ObservableObject {
                 self.message = self.copied ? "コピー・保存しました" : "保存しました。コピーはできませんでした"
                 trace.record(.archiveOutcome, mode: workerMode, phase: .writing, outcome: .accepted)
             } else {
-                self.message = self.copied ? "コピーしました。保存できませんでした" : "コピー・保存ができませんでした"
+                let base = self.copied ? "コピーしました。保存できませんでした" : "コピー・保存ができませんでした"
+                let hint = output.failure.guidance
+                self.message = hint.isEmpty ? base : base + "。" + hint
                 trace.record(.archiveOutcome, mode: workerMode, phase: .writing, outcome: .rejected)
             }
             reservationsHeld = false
