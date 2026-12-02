@@ -1668,6 +1668,7 @@ struct OneClipOnboardingView: View {
     @State private var heroEntered = false
     @State private var mockDragStart: CGPoint?
     @State private var mockDragCurrent: CGPoint?
+    @State private var mockTrialWidth: CGFloat = 440
 
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
@@ -1977,6 +1978,11 @@ struct OneClipOnboardingView: View {
                 }
             }
             .frame(height: 136)
+            .background(GeometryReader { proxy in
+                Color.clear
+                    .onAppear { mockTrialWidth = proxy.size.width }
+                    .onChange(of: proxy.size.width) { _, width in mockTrialWidth = width }
+            })
             .gesture(
                 DragGesture(minimumDistance: 12, coordinateSpace: .local)
                     .onChanged { value in
@@ -1986,7 +1992,7 @@ struct OneClipOnboardingView: View {
                     .onEnded { value in
                         mockDragStart = nil
                         mockDragCurrent = nil
-                        let third = 440.0 / 3.0
+                        let third = max(1, mockTrialWidth) / 3.0
                         let picked: OnboardingTrialSample
                         if value.location.x < third {
                             picked = .issueArea

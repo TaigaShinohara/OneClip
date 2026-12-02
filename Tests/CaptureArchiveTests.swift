@@ -47,7 +47,9 @@ struct CaptureArchiveTests {
         print("PASS ARCHIVE-13 existing ACLs are rejected and preserved")
         try testBoundedReader(root)
         print("PASS ARCHIVE-14 descriptor snapshot reader enforces byte bounds and rejects link/content replacement")
-        print("PASS 14 archive groups; fabricated temporary files only")
+        try testStaleStagingCleanup(root)
+        print("PASS ARCHIVE-15 only stale hidden staging files from before launch are removed")
+        print("PASS 15 archive groups; fabricated temporary files only")
     }
 
     static func expect(_ condition: @autoclosure () throws -> Bool, _ message: String) throws {
@@ -314,6 +316,23 @@ struct CaptureArchiveTests {
         try expect(acl_get_entry(retained, Int32(ACL_FIRST_ENTRY.rawValue), &retainedEntry) == 0,
                    "Rejected operation removed the existing ACL")
         try expect(try entries(archive.directory).isEmpty, "Rejected ACL directory received image data")
+    }
+
+    static func testStaleStagingCleanup(_ root: URL) throws {
+        let archive = CaptureArchive(directory: root.appendingPathComponent("stale-staging"))
+        let saved = try archive.save(firstPNG)
+        let stale = archive.directory.appendingPathComponent(".oneclip-\(UUID().uuidString).tmp")
+        let unrelated = archive.directory.appendingPathComponent(".other-\(UUID().uuidString).tmp")
+        try Data([1, 2, 3]).write(to: stale)
+        try Data([4, 5, 6]).write(to: unrelated)
+        // Files created at or after the cutoff belong to this launch and must stay.
+        try expect(archive.removeStaleStagingFiles(createdBefore: Date(timeIntervalSinceNow: -3_600)) == 0
+                   && FileManager.default.fileExists(atPath: stale.path), "A current staging file was removed")
+        try expect(archive.removeStaleStagingFiles(createdBefore: Date(timeIntervalSinceNow: 3_600)) == 1,
+                   "Exactly one stale staging file should be removed")
+        try expect(!FileManager.default.fileExists(atPath: stale.path), "Stale staging file remained")
+        try expect(FileManager.default.fileExists(atPath: unrelated.path) && FileManager.default.fileExists(atPath: saved.path),
+                   "Cleanup touched an unrelated or published file")
     }
 
     static func testBoundedReader(_ root: URL) throws {

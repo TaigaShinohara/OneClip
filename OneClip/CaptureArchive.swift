@@ -221,6 +221,12 @@ struct CaptureArchive: Sendable {
     private func openDirectory(create: Bool) throws -> Int32 {
         guard let location else { throw ArchiveError.invalidSource }
         var current = Darwin.open(location.anchor.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        if current < 0, create, errno == ENOENT,
+           Darwin.mkdir(location.anchor.path, 0o700) == 0 || errno == EEXIST {
+            // A fresh container may not have Application Support yet. Create only the OS-provided
+            // anchor itself, never anything through a link; it is re-validated just below.
+            current = Darwin.open(location.anchor.path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC)
+        }
         guard current >= 0 else { throw ArchiveError.unavailable }
         do {
             let anchor = try information(current)
