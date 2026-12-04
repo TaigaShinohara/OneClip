@@ -13,13 +13,23 @@ struct ScreenshotBudgetTests {
             ("M3-ACQUIRE-02 full collection and padded output reject before capture", testCollectionBoundary),
             ("M3-ACQUIRE-03 replacement retains old allocation and position", testReplacement),
             ("M3-ACQUIRE-04 actual stride can reject an accepted minimum-stride estimate", testActualStride),
-            ("M3-ACQUIRE-05 external output buffers and overflow fail before allocation", testExtraBuffers)
+            ("M3-ACQUIRE-05 external output buffers and overflow fail before allocation", testExtraBuffers),
+            ("M3-ACQUIRE-06 the pointer on a screen's top edge still finds that screen", testPointerScreen)
         ]
         for (name, test) in groups {
             try test()
             print("PASS \(name)")
         }
         print("PASS \(groups.count) acquisition-budget groups; metrics only")
+    }
+
+    @MainActor
+    static func testPointerScreen() throws {
+        let frames = [CGRect(x: 0, y: 0, width: 100, height: 80), CGRect(x: 0, y: 80, width: 100, height: 80)]
+        let find = { (x: CGFloat, y: CGFloat) in ScreenshotService.screenIndex(containing: CGPoint(x: x, y: y), frames: frames) }
+        try expect(find(10, 160) == 1 && find(10, 80) == 0 && find(10, 81) == 1 && find(10, 1) == 0,
+                   "Screen edges resolved to the wrong display")
+        try expect(find(200, 10) == nil, "A point outside every screen resolved to a display")
     }
 
     static func expect(_ value: @autoclosure () -> Bool, _ message: String) throws {

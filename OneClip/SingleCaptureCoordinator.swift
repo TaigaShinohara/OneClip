@@ -240,11 +240,7 @@ final class SingleCaptureCoordinator: ObservableObject {
          permissionRequest: @escaping @MainActor () -> Bool = { CGRequestScreenCaptureAccess() },
          protectedDataCheck: @escaping @MainActor () -> Bool = { NSApp.isProtectedDataAvailable },
          displayAtPointer: @escaping @MainActor () throws -> CaptureDisplaySnapshot = {
-             let point = NSEvent.mouseLocation
-             guard let screen = NSScreen.screens.first(where: { $0.frame.contains(point) }) else {
-                 throw ScreenshotError.displayChanged
-             }
-             return try ScreenshotService.snapshot(for: screen)
+             try ScreenshotService.snapshotAtPointer()
          },
          preferences: CapturePreferences = .shared,
          limits: M0ImageLimits = .init(),

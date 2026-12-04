@@ -464,12 +464,13 @@ struct SingleCaptureCoordinatorTests {
         var observedHandoff = false
         accepted.coordinator.onCaptureResult = { png, copied, _ in
             observedHandoff = copied && accepted.coordinator.isWorking
-                && accepted.coordinator.retainedImageBytes >= source + png.count
+                // The worker reservation is released first so the saver does not count it twice.
+                && accepted.coordinator.retainedImageBytes == 0
         }
         try accepted.beginAndSelect()
         await accepted.coordinator.waitForWorker()
         try expect(observedHandoff && accepted.coordinator.retainedImageBytes == 0,
-            "Successful publication omitted a live worker's local image or retained it after return")
+            "Successful publication kept the single capture reserved while handing it to the saver")
         for invalid in [[Int.max, 1], [-1, 0]] {
             var rejected = false
             do { _ = try CaptureRetainedImageBudget.sum(invalid[0], invalid[1]) }

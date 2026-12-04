@@ -1134,6 +1134,19 @@ struct CollectionCaptureCoordinatorTests {
                    && selection.capturer.calls == captures && selection.interface.collectionActivations.count == shown,
                    "Display lookup failure retained a session or started capture")
 
+        // A pointer that matches no screen is not evidence of a configuration change.
+        let missing = DisplayAvailability()
+        let pointer = try Harness(displayAtPointer: {
+            if missing.unavailable { throw ScreenshotError.captureFailed }
+            return display
+        })
+        defer { pointer.cleanUp() }
+        try await pointer.add()
+        missing.unavailable = true; pointer.coordinator.beginOrAdd()
+        try expect(pointer.coordinator.isActive && pointer.coordinator.assets.count == 1
+                   && pointer.coordinator.phase == .ready && !pointer.slot.isOccupied,
+                   "A missing pointer screen discarded the collection")
+
         let late = try Harness(); defer { late.cleanUp() }
         try await late.add()
         let original = late.coordinator.assets[0].image

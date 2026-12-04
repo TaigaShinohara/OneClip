@@ -136,6 +136,13 @@ class OneClipAgentContractTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 3, proc.stdout + proc.stderr)
         self.assertEqual(json.loads(proc.stdout)["error"]["code"], "production_guard")
 
+    def test_seed_refuses_app_container(self) -> None:
+        # Dry run: the guard is evaluated, nothing is written even if it regressed.
+        container = Path(os.path.expanduser("~/Library/Containers/none.example/Data/Library"))
+        code, payload = run_cli(container, "seed", "--dry-run")
+        self.assertEqual(code, 3, payload)
+        self.assertEqual(payload["error"]["code"], "production_guard")
+
     def test_reset_clears_fixtures(self) -> None:
         code, payload = run_cli(self.root, "reset", "--test-data")
         self.assertEqual(code, 0)

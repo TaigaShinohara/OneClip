@@ -233,10 +233,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
          permissionRequest: @escaping @MainActor () -> Bool = { CGRequestScreenCaptureAccess() },
          protectedDataCheck: @escaping @MainActor () -> Bool = { NSApp.isProtectedDataAvailable },
          displayAtPointer: @escaping @MainActor () throws -> CaptureDisplaySnapshot = {
-             guard let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) else {
-                 throw ScreenshotError.displayChanged
-             }
-             return try ScreenshotService.snapshot(for: screen)
+             try ScreenshotService.snapshotAtPointer()
          },
          compose: (@Sendable ([M0ImageAsset], M0ImageLimits) async throws -> M0CompositionResult)? = nil) {
         self.capturer = capturer; self.interface = interface; self.clipboard = clipboard

@@ -52,7 +52,7 @@ COMMANDS:
 COMMON FLAGS:
   --json                 JSON output (default)
   --human                Human-readable output instead of JSON
-  --root <dir>           Data root (a Library-like directory). Default: ~/Library
+  --root <dir>           Data root (a Library-like directory). Default: the app container of --bundle-id
                          Env: ONECLIP_AGENT_ROOT
   --timeout <sec>        Scan timeout (default 30)
   --dry-run              Report what a write would do, without doing it
@@ -166,7 +166,11 @@ func describe(_ value: AgentJSONValue) -> String {
 func run(command: [String], options: Options, requestID: String) throws -> (AgentJSONValue, [(String, AgentJSONValue)]) {
     let rootURL = options.root.map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
         ?? ProcessInfo.processInfo.environment["ONECLIP_AGENT_ROOT"].map { URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath) }
-    let store = ArchiveStore(root: rootURL)
+    // The bundle ID names a container directory; it must not walk elsewhere.
+    guard !options.bundleID.isEmpty, !options.bundleID.contains("/"), !options.bundleID.hasPrefix(".") else {
+        throw AgentError.invalidInput("--bundle-id must be a plain bundle identifier.")
+    }
+    let store = ArchiveStore(root: rootURL, bundleID: options.bundleID)
     let deadline = AgentDeadline(timeoutSeconds: options.timeout)
     let history = HistoryStore(store: store)
     let head = command.first ?? ""

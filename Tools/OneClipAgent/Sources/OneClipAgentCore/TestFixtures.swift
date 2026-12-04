@@ -20,7 +20,7 @@ public enum TestFixtures {
     ]
 
     public static func guardNotDefaultRoot(_ store: ArchiveStore) throws {
-        if store.isDefaultRoot {
+        if store.touchesRealData {
             throw AgentError(code: .productionGuard,
                              message: "Refusing to run against the real OneClip data root. Pass --root <test-dir> explicitly.",
                              exitCode: .permission)
@@ -30,6 +30,17 @@ public enum TestFixtures {
     public static func seed(store: ArchiveStore) throws -> (created: [String], skipped: [String]) {
         try guardNotDefaultRoot(store)
         let fileManager = FileManager.default
+        // `reset` deletes everything here, so an unmarked root with data is never adopted.
+        if !fileManager.fileExists(atPath: store.root.appendingPathComponent(markerName).path) {
+            for directory in [store.capturesDirectory, store.agentDirectory] {
+                let names = (try? fileManager.contentsOfDirectory(atPath: directory.path)) ?? []
+                guard names.allSatisfy({ $0 == ".DS_Store" }) else {
+                    throw AgentError(code: .productionGuard,
+                                     message: "Refusing to seed: the root already holds data that `seed` did not create.",
+                                     exitCode: .permission)
+                }
+            }
+        }
         do {
             try fileManager.createDirectory(at: store.capturesDirectory, withIntermediateDirectories: true)
             try fileManager.createDirectory(at: store.agentDirectory, withIntermediateDirectories: true)
