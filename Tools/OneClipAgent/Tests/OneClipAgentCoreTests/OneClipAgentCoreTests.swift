@@ -130,6 +130,10 @@ final class OneClipAgentCoreTests: XCTestCase {
         }
     }
 
+    func testPostDestinationsPreferenceIsKnownArray() {
+        XCTAssertEqual(PreferencesReader.knownKeys.first { $0.key == "OneClip.postDestinations" }?.kind, "array")
+    }
+
     func testEnvelopeShapes() {
         let success = AgentEnvelope.success(data: .object([("a", .int(1))]), requestID: "req")
         let successObject = try? JSONSerialization.jsonObject(with: success) as? [String: Any]

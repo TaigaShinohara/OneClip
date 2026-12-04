@@ -147,6 +147,7 @@ final class CaptureSettingsController: NSObject, NSWindowDelegate {
 private struct CaptureSettingsView: View {
     @ObservedObject private var updates = AppUpdateController.shared
     @ObservedObject var keys: ProductHotKeyController
+    @ObservedObject private var preferences = CapturePreferences.shared
     @State private var role: CaptureHotKeyRole = .single
     @State private var candidate: HotKeyChord?
     @State private var recording = false
@@ -194,6 +195,23 @@ private struct CaptureSettingsView: View {
                     HStack(spacing: 16) {
                         Button("使い方…") { NativeCaptureInterface.shared.showUsageGuide() }
                             .buttonStyle(.borderless)
+                    }
+                    .disabled(recording || candidate != nil || keys.settingsInteractionBlocked)
+                    .padding(.horizontal, 4).padding(.bottom, 16)
+                    VStack(alignment: .leading, spacing: 6) {
+                        Text("撮影後の投稿先").font(.callout.weight(.semibold))
+                        LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading),
+                                            GridItem(.flexible(), alignment: .leading)],
+                                  alignment: .leading, spacing: 6) {
+                            ForEach(SocialPostDestination.allCases) { destination in
+                                Toggle(destination.title, isOn: Binding(
+                                    get: { preferences.postDestinations.contains(destination) },
+                                    set: { preferences.setPostDestination(destination, enabled: $0) }))
+                            }
+                        }
+                        Text("選んだ投稿先を、撮影後の小画像とメニューに表示します。画像をコピーして投稿画面をブラウザで開くので、⌘Vで貼り付けて投稿してください。投稿欄が出ない場合は、開いたページで投稿の作成を選んでください。OneClipは画像を送信しません。")
+                            .font(.callout).foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     .disabled(recording || candidate != nil || keys.settingsInteractionBlocked)
                     .padding(.horizontal, 4).padding(.bottom, 16)

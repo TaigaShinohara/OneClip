@@ -84,6 +84,29 @@ final class CaptureResultController: ObservableObject {
         }
     }
 
+    /// SNS投稿の外部作用。テストだけが差し替える。アプリは投稿先へ何も送信せず、
+    /// クリップボードへの再コピーと、固定URLをブラウザで開く操作だけを行う。
+    struct SocialPostServices: Sendable {
+        let copy: @MainActor @Sendable (Data) -> Bool
+        let open: @MainActor @Sendable (URL) -> Bool
+        let isBlocked: @MainActor @Sendable () -> Bool
+        let announce: @MainActor @Sendable (String) -> Void
+        let presentError: (@MainActor @Sendable (String, String) -> Void)?
+
+        static var live: SocialPostServices {
+            SocialPostServices(copy: { png in
+                    let clipboard = GeneralCaptureClipboard()
+                    return clipboard.writePNG(png, expectedChangeCount: clipboard.changeCount).writeAccepted
+                }, open: { NSWorkspace.shared.open($0) },
+                isBlocked: {
+                    AppUpdateController.shared.isInstalling || CaptureAnnotationController.shared.blocksCapture
+                }, announce: { text in
+                    NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
+                                         userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
+                }, presentError: nil)
+        }
+    }
+
     static let shared = CaptureResultController()
 
     @Published private(set) var latestURL: URL?
@@ -97,6 +120,9 @@ final class CaptureResultController: ObservableObject {
     private let save: @Sendable (Data) throws -> URL
     private let opener: (@MainActor (URL) -> Void)?
     private let previewServices: PreviewServices
+    private let postServices: SocialPostServices
+    private let preferences: CapturePreferences
+    private(set) var postWorkerReserveBytes = 0
     let securityTrace: CaptureSecurityTrace
     var externalRetainedBytes: @MainActor () throws -> Int = { 0 }
     nonisolated static let maximumThumbnailDimension = 480
@@ -118,7 +144,7 @@ final class CaptureResultController: ObservableObject {
     /// Conservative owner estimate, including PNG aliases and UI borrows until actual release.
     /// Two worker PNG stores cover the immutable input and an ImageIO/CFData bridge reserve.
     var retainedImageBytes: Int {
-        [pendingPNG?.count ?? 0, saveWorkerPNGBytes, workerThumbnailReserveBytes, editWorkerReserveBytes,
+        [pendingPNG?.count ?? 0, saveWorkerPNGBytes, workerThumbnailReserveBytes, editWorkerReserveBytes, postWorkerReserveBytes,
          thumbnailHeldBytes, retiredThumbnailBytes].reduce(0, Self.saturatingSum)
     }
     private var editingURL: URL?
@@ -145,13 +171,17 @@ final class CaptureResultController: ObservableObject {
          securityTrace: CaptureSecurityTrace = .disabled, limits: M0ImageLimits = .init(),
          saver: (@Sendable (Data) throws -> URL)? = nil,
          opener: (@MainActor (URL) -> Void)? = nil,
-         previewServices: PreviewServices = .live) {
+         previewServices: PreviewServices = .live,
+         postServices: SocialPostServices = .live,
+         preferences: CapturePreferences = .shared) {
         self.archive = archive
         self.previewsEnabled = previewsEnabled
         self.securityTrace = securityTrace
         self.limits = limits
         self.opener = opener
         self.previewServices = previewServices
+        self.postServices = postServices
+        self.preferences = preferences
         save = saver ?? { try archive.save($0) }
     }
 
@@ -438,6 +468,68 @@ final class CaptureResultController: ObservableObject {
         }
     }
 
+    /// 最新の保存画像を再コピーし、成功した場合だけ投稿画面を開く。貼り付けと投稿は利用者が行う。
+    func postLatest(to destination: SocialPostDestination) {
+        guard !postServices.isBlocked(), !isSaving, !hasPendingSave, let source = latestURL else { return }
+        let maximumBytes: Int
+        do {
+            let used = try CaptureRetainedImageBudget.sum(retainedImageBytes, externalRetainedBytes())
+            // The snapshot and the pasteboard item can each hold one copy of the PNG.
+            maximumBytes = (limits.maximumImageBytes - used) / 2
+            guard used >= 0, maximumBytes > 0 else { throw M0ImageError.memoryLimit }
+        } catch {
+            presentPostError("画像をコピーできませんでした",
+                              detail: "作業領域を確保できませんでした。ほかの処理が終わってから再試行してください。")
+            return
+        }
+        let identifier = recordID
+        let workerArchive = archive
+        postWorkerReserveBytes = maximumBytes * 2
+        isSaving = true // Same admission and quit fence as the other disk workers.
+        Task { @MainActor [weak self] in
+            let png = await Task.detached(priority: .userInitiated) {
+                try? workerArchive.readSavedPNG(source, maximumBytes: maximumBytes)
+            }.value
+            guard let self else { return }
+            defer { self.postWorkerReserveBytes = 0 }
+            self.isSaving = false
+            // An invalidation or a newer capture never permits a late copy, browser or dialog.
+            guard self.recordID == identifier, !self.postServices.isBlocked() else { return }
+            guard let png, self.postServices.copy(png) else {
+                self.presentPostError("画像をコピーできませんでした",
+                    detail: "\(destination.title)の投稿画面は開いていません。保存した画像は残っています。もう一度お試しください。")
+                return
+            }
+            guard self.postServices.open(destination.composeURL) else {
+                self.presentPostError("\(destination.title)の投稿画面を開けませんでした",
+                    detail: "画像はコピーしました。ブラウザで\(destination.title)の投稿画面を開き、⌘Vで貼り付けてください。")
+                return
+            }
+            self.message = "⌘Vで画像を貼り付けて投稿"
+            self.postServices.announce(self.message)
+        }
+    }
+
+    /// 小画像からの投稿。行き先が複数なら選択メニューを出し、選ばれた場合だけ小画像を閉じる。
+    private func postFromPreview(_ destinations: [SocialPostDestination], token: UUID) {
+        guard revision == token else { return }
+        var chosen = destinations.count == 1 ? destinations.first : nil
+        if destinations.count > 1 {
+            // The menu tracks synchronously; the auto-hide must not remove its panel meanwhile.
+            dismissal?.cancel()
+            chosen = PostDestinationMenu().choose(destinations)
+            guard revision == token else { return }
+        }
+        guard let chosen else { showPreview(); return }
+        dismissPreview()
+        postLatest(to: chosen)
+    }
+
+    private func presentPostError(_ title: String, detail: String) {
+        if let present = postServices.presentError { present(title, detail) }
+        else { showError(title, detail: detail) }
+    }
+
     private func openInPreview(_ target: URL, identifier: UUID) {
         guard recordID == identifier, !previewDismissed else { return }
         let presentation = revision
@@ -499,6 +591,12 @@ final class CaptureResultController: ObservableObject {
             isCurrent: { [weak self] in self?.revision == token && self?.previewDismissed == false },
             message: message, failed: hasPendingSave, saving: isSaving,
             edit: { [weak self] in guard self?.revision == token else { return }; self?.annotateLatest() },
+            postTitle: preferences.postDestinations.count == 1
+                ? "\(preferences.postDestinations[0].title)に投稿" : "投稿…",
+            post: preferences.postDestinations.isEmpty || hasPendingSave ? nil
+                : { [weak self, destinations = preferences.postDestinations] in
+                    self?.postFromPreview(destinations, token: token)
+                },
             close: { [weak self] in guard self?.revision == token else { return }; self?.dismissPreview() },
             retry: { [weak self] in guard self?.revision == token else { return }; self?.retrySave() },
             discard: { [weak self] in guard self?.revision == token else { return }; self?.discardUnsaved() }))
@@ -572,6 +670,8 @@ private struct CaptureResultView: View {
     let failed: Bool
     let saving: Bool
     let edit: () -> Void
+    let postTitle: String
+    let post: (() -> Void)?
     let close: () -> Void
     let retry: () -> Void
     let discard: () -> Void
@@ -602,8 +702,14 @@ private struct CaptureResultView: View {
                     Button("保存せずに続ける", action: discard).disabled(saving)
                 }.font(.caption)
             } else {
-                Button("コメント・記号を追加", systemImage: "text.bubble", action: edit)
-                    .font(.callout).disabled(saving)
+                HStack {
+                    Button("コメント・記号を追加", systemImage: "text.bubble", action: edit)
+                    if let post {
+                        Button(postTitle, action: post).lineLimit(1)
+                            .help("画像をコピーして投稿画面を開きます。⌘Vで貼り付けて投稿してください")
+                    }
+                }
+                .font(.callout).disabled(saving)
             }
         }
         .padding(12).frame(width: 284, height: 224)
@@ -612,6 +718,47 @@ private struct CaptureResultView: View {
     }
 }
 
+
+/// メニューバーと「保存とデータの扱い」で共用する投稿の入口。投稿先が未選択なら何も表示しない。
+struct PostLatestImageMenu: View {
+    let destinations: [SocialPostDestination]
+    let disabled: Bool
+
+    var body: some View {
+        if destinations.count == 1, let only = destinations.first {
+            Button("最新画像を\(only.title)に投稿") { CaptureResultController.shared.postLatest(to: only) }
+                .disabled(disabled)
+        } else if !destinations.isEmpty {
+            Menu("最新画像を投稿") {
+                ForEach(destinations) { destination in
+                    Button(destination.title) { CaptureResultController.shared.postLatest(to: destination) }
+                }
+            }
+            .disabled(disabled)
+        }
+    }
+}
+
+@MainActor
+private final class PostDestinationMenu: NSObject {
+    private var chosen: SocialPostDestination?
+
+    func choose(_ destinations: [SocialPostDestination]) -> SocialPostDestination? {
+        let menu = NSMenu()
+        for destination in destinations {
+            let item = NSMenuItem(title: "\(destination.title)に投稿", action: #selector(select(_:)), keyEquivalent: "")
+            item.target = self
+            item.representedObject = destination.rawValue
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil)
+        return chosen
+    }
+
+    @objc private func select(_ item: NSMenuItem) {
+        chosen = (item.representedObject as? String).flatMap(SocialPostDestination.init(rawValue:))
+    }
+}
 
 /// The actual AppKit paint boundary; onAppear is not evidence that an image was drawn.
 private struct ResultThumbnailView: NSViewRepresentable {

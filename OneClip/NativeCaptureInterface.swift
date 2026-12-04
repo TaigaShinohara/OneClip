@@ -1075,6 +1075,9 @@ struct CaptureDataNotice: View {
     var title = "保存とデータの扱い"
     var includesPermissionNotice = false
     var contentSizeChanged: () -> Void = {}
+    @ObservedObject private var preferences = CapturePreferences.shared
+    @ObservedObject private var result = CaptureResultController.shared
+    @ObservedObject private var annotation = CaptureAnnotationController.shared
     @State private var showsDetails = false
 
     var body: some View {
@@ -1087,6 +1090,9 @@ struct CaptureDataNotice: View {
                 Text("保存先はこのアプリ専用のフォルダです。不要な画像は保存フォルダで管理してください。")
                 Button("保存フォルダを開く") { CaptureResultController.shared.openFolder() }
                     .disabled(isActionDisabled)
+                PostLatestImageMenu(destinations: preferences.postDestinations,
+                    disabled: isActionDisabled || result.latestURL == nil || result.isSaving
+                        || result.hasPendingSave || annotation.blocksCapture)
                 Text("コメントや囲みは画像を説明するための機能です。写った機密情報を隠すことはできず、原本も残ります。")
                 Text("画像やコメントを外部送信せず、選択範囲や収集セッションも保存しません。コピー後の画像や、標準「プレビュー」・貼り付け先での扱いは、各アプリとOSに従います。")
                 Link("プライバシーポリシー", destination: URL(string: "https://github.com/TaigaShinohara/OneClip/blob/main/PRIVACY.md")!)
