@@ -30,7 +30,9 @@ cd Tools/OneClipAgent && swift build -c release
 BIN=.build/release/oneclip-agent
 
 # 対象データの場所（--root は Library 相当フォルダを指す）
-# 既定: ~/Library （実データ）。テストでは必ず --root <試験用フォルダ> を付ける
+# 既定: ~/Library/Containers/<--bundle-id>/Data/Library （アプリの実データ。--bundle-id の初期値は local.OneClip）
+# macOS が他アプリのコンテナへのアクセスを拒否した場合は permission エラーになる（0件とは扱わない）
+# テストでは必ず --root <試験用フォルダ> を付ける
 $BIN status --json
 ```
 
@@ -134,7 +136,7 @@ oneclip-agent verify --json         # 保存データ側の破損・混入
 
 ## やってはいけない操作
 
-- 実データのルート（`~/Library`）に対して `seed` / `reset --test-data` を実行しない（CLI 側でも拒否される）。
+- 実データ（`~/Library` 内。アプリのコンテナを含む）に対して `seed` / `reset --test-data` を実行しない（CLI 側でも拒否される）。目印のないルートに既存データがある場合も `seed` は拒否する。
 - 保存フォルダ内のファイルを直接編集・改名しない。ID とファイル名文法が崩れ、`verify` が不合格になる。削除は `delete`（隔離）を使う。
 - 出力 JSON に画像内容が含まれると想定しない。画像そのものが必要なら `export` でファイルとして取り出す。
 - GUI の操作履歴は存在しない。`history` に出ないことを「GUI で何も起きていない」証拠にしない。

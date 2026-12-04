@@ -27,12 +27,19 @@ public struct PreferencesReader: Sendable {
 
     public static let bundleIDs = ["local.OneClip", "com.taigashinohara.oneclipmac"]
 
+    /// Each build keeps its preferences in its own container, so the default root follows
+    /// the requested bundle ID.
+    private func url(bundleID: String) -> URL {
+        let owner = store.isDefaultRoot ? ArchiveStore(root: nil, bundleID: bundleID) : store
+        return owner.preferencesURL(bundleID: bundleID)
+    }
+
     public func domainExists(bundleID: String) -> Bool {
-        FileManager.default.fileExists(atPath: store.preferencesURL(bundleID: bundleID).path)
+        FileManager.default.fileExists(atPath: url(bundleID: bundleID).path)
     }
 
     public func loadDomain(bundleID: String) throws -> [String: Any] {
-        let url = store.preferencesURL(bundleID: bundleID)
+        let url = url(bundleID: bundleID)
         guard FileManager.default.fileExists(atPath: url.path) else {
             throw AgentError.notFound("No preferences domain for \(bundleID).",
                                       details: ["bundle_id": .string(bundleID)])

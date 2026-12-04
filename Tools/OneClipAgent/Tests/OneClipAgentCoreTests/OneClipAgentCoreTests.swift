@@ -76,10 +76,39 @@ final class OneClipAgentCoreTests: XCTestCase {
         guard let home = ProcessInfo.processInfo.environment["HOME"], !home.isEmpty else { return }
         let envRoot = URL(fileURLWithPath: home).appendingPathComponent("Library", isDirectory: true)
         let store = ArchiveStore(root: envRoot)
-        XCTAssertTrue(store.isDefaultRoot)
+        XCTAssertTrue(store.touchesRealData)
         XCTAssertThrowsError(try TestFixtures.seed(store: store)) { error in
             XCTAssertEqual((error as? AgentError)?.code, .productionGuard)
         }
+    }
+
+    func testDefaultRootIsTheAppContainer() {
+        let store = ArchiveStore(root: nil, bundleID: "com.example.build")
+        XCTAssertTrue(store.capturesDirectory.path.hasSuffix(
+            "/Library/Containers/com.example.build/Data/Library/Application Support/OneClip/Captures"))
+        XCTAssertTrue(store.isDefaultRoot)
+    }
+
+    func testGuardCoversContainersAndLinksIntoRealLibrary() throws {
+        // Nothing is written here: only the guard is evaluated.
+        let library = ArchiveStore.realLibraryDirectories[0]
+        XCTAssertTrue(ArchiveStore(root: library.appendingPathComponent("Containers/none.example/Data/Library")).touchesRealData)
+        let link = tempRoot.appendingPathComponent("link")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: library)
+        XCTAssertTrue(ArchiveStore(root: link).touchesRealData)
+        XCTAssertTrue(ArchiveStore(root: link.appendingPathComponent("not-yet-created")).touchesRealData)
+        XCTAssertFalse(store.touchesRealData)
+    }
+
+    func testSeedRefusesRootHoldingOtherData() throws {
+        try FileManager.default.createDirectory(at: store.capturesDirectory, withIntermediateDirectories: true)
+        let kept = store.capturesDirectory.appendingPathComponent("someone.png")
+        try Data([1]).write(to: kept)
+        XCTAssertThrowsError(try TestFixtures.seed(store: store)) { error in
+            XCTAssertEqual((error as? AgentError)?.code, .productionGuard)
+        }
+        XCTAssertThrowsError(try TestFixtures.reset(store: store))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path))
     }
 
     func testResetRequiresSeedMarker() throws {

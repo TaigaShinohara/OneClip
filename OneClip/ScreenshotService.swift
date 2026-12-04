@@ -211,6 +211,20 @@ final class ScreenshotService: ScreenshotCapturing {
         self.limits = limits
     }
 
+    /// AppKit のポインタ座標は画面の上端が `maxY` になるため、`CGRect.contains` では外れる。
+    nonisolated static func screenIndex(containing point: CGPoint, frames: [CGRect]) -> Int? {
+        frames.firstIndex { NSMouseInRect(point, $0, false) }
+    }
+
+    /// 画面が見つからないだけでは構成変更の証拠にならないので `.displayChanged` にしない。
+    static func snapshotAtPointer() throws -> CaptureDisplaySnapshot {
+        let screens = NSScreen.screens
+        guard let index = screenIndex(containing: NSEvent.mouseLocation, frames: screens.map(\.frame)) else {
+            throw ScreenshotError.captureFailed
+        }
+        return try snapshot(for: screens[index])
+    }
+
     static func snapshot(for screen: NSScreen) throws -> CaptureDisplaySnapshot {
         guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
               number.uint32Value != 0 else { throw ScreenshotError.displayChanged }

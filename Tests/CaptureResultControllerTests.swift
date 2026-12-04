@@ -134,7 +134,9 @@ struct CaptureResultControllerTests {
         print("PASS RESULT-16 Posting opens the composer only after copying the latest saved PNG")
         try await testPostToXGuards(root: root, png: png)
         print("PASS RESULT-17 Posting does nothing while guarded or after invalidation")
-        print("PASS 17 result groups; synthetic files, disabled previews and injected launch services only")
+        try await testPostUsesEditingCopy(root: root, png: png)
+        print("PASS RESULT-18 Posting copies the Preview editing copy and never falls back to the original")
+        print("PASS 18 result groups; synthetic files, disabled previews and injected launch services only")
     }
 
     static func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
@@ -220,6 +222,30 @@ struct CaptureResultControllerTests {
         try await waitUntil { !controller.isSaving && probe.errors == 2 }
         try expect(probe.copies == attempts && probe.opened.count == successful && controller.postWorkerReserveBytes == 0,
                    "Unreadable capture reached the clipboard or browser")
+    }
+
+    static func testPostUsesEditingCopy(root: URL, png: Data) async throws {
+        let archive = CaptureArchive(directory: root.appendingPathComponent("post-edited"))
+        let probe = PostProbe()
+        defer { probe.pasteboard.releaseGlobally() }
+        var opened: [URL] = []
+        let controller = CaptureResultController(archive: archive, previewsEnabled: false,
+            opener: { opened.append($0) }, postServices: probe.services, preferences: CapturePreferences(defaults: nil))
+        controller.receive(png, copied: true)
+        try await waitUntil { !controller.isSaving }
+        controller.editLatest()
+        try await waitUntil { !controller.isSaving && opened.count == 1 }
+        // Stand in for saving a redaction from Preview.
+        let redacted = try M0ImageComposer.compose(assets: [M0ImageFixture.make(index: 2, width: 360, height: 210)]).pngData
+        try redacted.write(to: opened[0], options: .atomic)
+        controller.postLatest(to: .x)
+        try await waitUntil { !controller.isSaving && probe.opened.count == 1 }
+        try expect(probe.pasteboard.data(forType: .png) == redacted, "Posting ignored the edited copy")
+        try FileManager.default.removeItem(at: opened[0])
+        let copies = probe.copies
+        controller.postLatest(to: .x)
+        try await waitUntil { !controller.isSaving && probe.errors == 1 }
+        try expect(probe.copies == copies && probe.opened.count == 1, "A missing edited copy fell back to the original")
     }
 
     static func testPostToXGuards(root: URL, png: Data) async throws {

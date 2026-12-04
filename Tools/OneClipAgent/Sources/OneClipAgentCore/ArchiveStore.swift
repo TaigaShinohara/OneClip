@@ -49,13 +49,14 @@ public struct ArchiveScan: Sendable {
 }
 
 public struct ArchiveStore: Sendable {
+    public static let defaultBundleID = "local.OneClip"
+
     public let root: URL
     public let isDefaultRoot: Bool
 
-    /// Candidate real data roots. The passwd home and `$HOME` can disagree
-    /// (e.g. root shells with a user's HOME); the production guard must treat
-    /// every candidate as the real root.
-    public static var defaultRootCandidates: [URL] {
+    /// Real `~/Library` directories. The passwd home and `$HOME` can disagree
+    /// (e.g. root shells with a user's HOME); the production guard protects both.
+    public static var realLibraryDirectories: [URL] {
         var urls = [FileManager.default.homeDirectoryForCurrentUser
             .appendingPathComponent("Library", isDirectory: true)]
         if let home = ProcessInfo.processInfo.environment["HOME"], !home.isEmpty {
@@ -64,19 +65,48 @@ public struct ArchiveStore: Sendable {
         return urls
     }
 
-    public static var defaultRoot: URL { defaultRootCandidates[0] }
+    /// The app is sandboxed, so its data lives in its container, not in `~/Library` itself.
+    public static func containerRoot(bundleID: String) -> URL {
+        realLibraryDirectories[0]
+            .appendingPathComponent("Containers/\(bundleID)/Data/Library", isDirectory: true)
+    }
 
-    public init(root: URL?) {
+    public init(root: URL?, bundleID: String = ArchiveStore.defaultBundleID) {
         if let root {
-            let standardized = root.standardizedFileURL
-            self.root = standardized
-            self.isDefaultRoot = Self.defaultRootCandidates.contains {
-                $0.standardizedFileURL.path == standardized.path
-            }
+            self.root = root.standardizedFileURL
+            self.isDefaultRoot = false
         } else {
-            self.root = Self.defaultRoot
+            self.root = Self.containerRoot(bundleID: bundleID)
             self.isDefaultRoot = true
         }
+    }
+
+    /// True when the root, or a data directory reached through it, lies inside a real
+    /// `~/Library`. Directories are compared by file identity, so symlinks, letter case
+    /// and firmlinks cannot spell their way around the guard.
+    public var touchesRealData: Bool {
+        if isDefaultRoot { return true }
+        let protected = Self.realLibraryDirectories.compactMap { Self.identity($0.path) }
+        return [root, capturesDirectory, agentDirectory].contains { url in
+            var existing = url.standardizedFileURL
+            while existing.path != "/" && !FileManager.default.fileExists(atPath: existing.path) {
+                existing.deleteLastPathComponent()
+            }
+            guard let resolved = realpath(existing.path, nil) else { return true }
+            defer { free(resolved) }
+            var current = URL(fileURLWithPath: String(cString: resolved))
+            while true {
+                if let value = Self.identity(current.path), protected.contains(value) { return true }
+                if current.path == "/" { return false }
+                current.deleteLastPathComponent()
+            }
+        }
+    }
+
+    private static func identity(_ path: String) -> String? {
+        var info = stat()
+        guard stat(path, &info) == 0 else { return nil }
+        return "\(info.st_dev):\(info.st_ino)"
     }
 
     public var capturesDirectory: URL {
@@ -151,12 +181,12 @@ public struct ArchiveStore: Sendable {
     // MARK: - Reading
 
     public func scan(deadline: AgentDeadline) throws -> ArchiveScan {
-        guard capturesDirectoryExists else {
-            return ArchiveScan(items: [], nonconformingNames: [], symlinkNames: [])
-        }
         let names: [String]
         do {
             names = try FileManager.default.contentsOfDirectory(atPath: capturesDirectory.path)
+        } catch CocoaError.fileReadNoSuchFile {
+            // Only a missing directory means "no captures". A refused read must not look empty.
+            return ArchiveScan(items: [], nonconformingNames: [], symlinkNames: [])
         } catch {
             throw AgentError.permission("Cannot read the captures directory: \(error.localizedDescription)")
         }

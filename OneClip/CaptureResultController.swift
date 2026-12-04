@@ -383,9 +383,13 @@ final class CaptureResultController: ObservableObject {
         return record.url
     }
 
+    /// 注釈と投稿の元画像。標準「プレビュー」用の編集コピーがあれば、塗りつぶし等が
+    /// 抜け落ちないようそれを使う。読めない場合も原本へは戻さず、呼び出し側が失敗にする。
+    private var latestSourceURL: URL? { latestURL == nil ? nil : (editingURL ?? latestURL) }
+
     func annotateLatest() {
         guard !AppUpdateController.shared.isInstalling else { return }
-        guard let url = latestURL else { return }
+        guard let url = latestSourceURL else { return }
         let editor = CaptureAnnotationController.shared
         if editor.open(url) { dismissPreview() }
         else { showError("注釈画面を開けませんでした", detail: editor.statusText) }
@@ -470,7 +474,7 @@ final class CaptureResultController: ObservableObject {
 
     /// 最新の保存画像を再コピーし、成功した場合だけ投稿画面を開く。貼り付けと投稿は利用者が行う。
     func postLatest(to destination: SocialPostDestination) {
-        guard !postServices.isBlocked(), !isSaving, !hasPendingSave, let source = latestURL else { return }
+        guard !postServices.isBlocked(), !isSaving, !hasPendingSave, let source = latestSourceURL else { return }
         let maximumBytes: Int
         do {
             let used = try CaptureRetainedImageBudget.sum(retainedImageBytes, externalRetainedBytes())
@@ -484,6 +488,7 @@ final class CaptureResultController: ObservableObject {
         }
         let identifier = recordID
         let workerArchive = archive
+        let usesEditingCopy = source != latestURL
         postWorkerReserveBytes = maximumBytes * 2
         isSaving = true // Same admission and quit fence as the other disk workers.
         Task { @MainActor [weak self] in
@@ -497,7 +502,9 @@ final class CaptureResultController: ObservableObject {
             guard self.recordID == identifier, !self.postServices.isBlocked() else { return }
             guard let png, self.postServices.copy(png) else {
                 self.presentPostError("画像をコピーできませんでした",
-                    detail: "\(destination.title)の投稿画面は開いていません。保存した画像は残っています。もう一度お試しください。")
+                    detail: "\(destination.title)の投稿画面は開いていません。" + (usesEditingCopy
+                        ? "標準プレビューの編集コピーを読めない場合、編集前の画像は代わりにコピーしません。保存フォルダを確認してください。"
+                        : "保存した画像は残っています。もう一度お試しください。"))
                 return
             }
             guard self.postServices.open(destination.composeURL) else {
