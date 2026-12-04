@@ -34,6 +34,7 @@ struct OneClipApp: App {
     @StateObject private var keys = ProductHotKeyController.shared
     @StateObject private var result = CaptureResultController.shared
     @StateObject private var annotation = CaptureAnnotationController.shared
+    @ObservedObject private var preferences = CapturePreferences.shared
     @StateObject private var updates = AppUpdateController.shared
     var body: some Scene {
         MenuBarExtra {
@@ -92,6 +93,9 @@ struct OneClipApp: App {
                 Button("標準プレビューで編集…") { result.editLatest() }
                     .disabled(result.latestURL == nil || annotation.blocksCapture)
                 Button("保存フォルダを開く") { result.openFolder() }
+                PostLatestImageMenu(destinations: preferences.postDestinations,
+                    disabled: result.latestURL == nil || result.isSaving || result.hasPendingSave
+                        || annotation.blocksCapture)
             }
             Divider()
             Button { CaptureSettingsController.shared.show() } label: {

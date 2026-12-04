@@ -1,4 +1,37 @@
+import Combine
 import Foundation
+
+/// 撮影画像を貼り付けて投稿できる行き先。固定URLをブラウザで開くだけで、画像は送信しない。
+enum SocialPostDestination: String, CaseIterable, Identifiable, Sendable {
+    case x, threads, bluesky, mastodon, facebook, linkedin, reddit
+
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .x: "X"
+        case .threads: "Threads"
+        case .bluesky: "Bluesky"
+        case .mastodon: "Mastodon（mastodon.social）"
+        case .facebook: "Facebook"
+        case .linkedin: "LinkedIn"
+        case .reddit: "Reddit"
+        }
+    }
+
+    var composeURL: URL {
+        let address = switch self {
+        case .x: "https://x.com/compose/post"
+        case .threads: "https://www.threads.com/intent/post"
+        case .bluesky: "https://bsky.app/intent/compose"
+        case .mastodon: "https://mastodon.social/share"
+        case .facebook: "https://www.facebook.com/"
+        case .linkedin: "https://www.linkedin.com/feed/?shareActive=true"
+        case .reddit: "https://www.reddit.com/submit"
+        }
+        return URL(string: address)!
+    }
+}
 
 enum OnboardingValueTopic: String, CaseIterable, Equatable, Sendable {
     case collectionStack
@@ -133,7 +166,7 @@ enum OnboardingTelemetryEvent: Equatable, Sendable {
 
 /// Only first-use acknowledgements live here. Captured images and sessions never enter defaults.
 @MainActor
-final class CapturePreferences {
+final class CapturePreferences: ObservableObject {
     static let shared = CapturePreferences()
     static let currentOnboardingVersion = 1
 
@@ -143,6 +176,7 @@ final class CapturePreferences {
     private var pasteHintSeen: Bool
     private var welcomeSeen: Bool
     private var onboardingVersionSeen: Int
+    private var enabledPostDestinations: Set<SocialPostDestination>
     private var storedConcern: OnboardingConcern?
     private var storedTrialSample: OnboardingTrialSample?
     private(set) var onboardingEvents: [OnboardingTelemetryEvent] = []
@@ -150,6 +184,7 @@ final class CapturePreferences {
     private static let guideKey = "OneClip.hasSeenCaptureGuide"
     private static let collectionGuideKey = "OneClip.hasSeenCollectionGuide"
     private static let pasteKey = "OneClip.hasSeenPasteHint"
+    private static let postDestinationsKey = "OneClip.postDestinations"
     private static let welcomeKey = "OneClip.hasSeenWelcome"
     private static let onboardingVersionKey = "OneClip.completedOnboardingVersion"
     private static let onboardingConcernKey = "OneClip.onboardingConcern"
@@ -166,6 +201,8 @@ final class CapturePreferences {
         pasteHintSeen = defaults?.object(forKey: Self.pasteKey) as? Bool ?? hasSeenPasteHint
         welcomeSeen = defaults?.object(forKey: Self.welcomeKey) as? Bool ?? hasSeenWelcome
         onboardingVersionSeen = defaults?.object(forKey: Self.onboardingVersionKey) as? Int ?? completedOnboardingVersion
+        enabledPostDestinations = Set((defaults?.stringArray(forKey: Self.postDestinationsKey) ?? [])
+            .compactMap(SocialPostDestination.init(rawValue:)))
         if let rawConcern = defaults?.string(forKey: Self.onboardingConcernKey) {
             storedConcern = OnboardingConcern(rawValue: rawConcern)
         } else {
@@ -197,6 +234,17 @@ final class CapturePreferences {
     var hasSeenCollectionGuide: Bool {
         get { collectionGuideSeen }
         set { collectionGuideSeen = newValue; defaults?.set(newValue, forKey: Self.collectionGuideKey) }
+    }
+
+    /// 投稿の入口に表示する行き先（固定順）。初期値は空で、入口を表示しない。
+    var postDestinations: [SocialPostDestination] {
+        SocialPostDestination.allCases.filter(enabledPostDestinations.contains)
+    }
+
+    func setPostDestination(_ destination: SocialPostDestination, enabled: Bool) {
+        objectWillChange.send()
+        if enabled { enabledPostDestinations.insert(destination) } else { enabledPostDestinations.remove(destination) }
+        defaults?.set(postDestinations.map(\.rawValue), forKey: Self.postDestinationsKey)
     }
 
     var completedOnboardingVersion: Int {

@@ -61,6 +61,28 @@ private final class PreviewLaunchProbe {
     }
 }
 
+/// Writes only to a private, uniquely named pasteboard and never opens a browser.
+@MainActor
+private final class PostProbe {
+    let pasteboard = NSPasteboard(name: .init("OneClip.PostTests.\(UUID().uuidString)"))
+    var rejectCopy = false
+    var blocked = false
+    private(set) var copies = 0
+    private(set) var opened: [URL] = []
+    private(set) var announcements: [String] = []
+    private(set) var errors = 0
+    var services: CaptureResultController.SocialPostServices {
+        .init(copy: { [self] png in
+            copies += 1
+            guard !rejectCopy else { return false }
+            return M0ClipboardProbe.writePNG(png, to: pasteboard, expectedChangeCount: pasteboard.changeCount).writeAccepted
+        }, open: { [self] url in opened.append(url); return true },
+           isBlocked: { [self] in blocked },
+           announce: { [self] text in announcements.append(text) },
+           presentError: { [self] _, _ in errors += 1 })
+    }
+}
+
 @main
 @MainActor
 struct CaptureResultControllerTests {
@@ -106,7 +128,13 @@ struct CaptureResultControllerTests {
         print("PASS RESULT-13 a new explicit edit works after dismissal while a mid-worker close suppresses late open")
         try await testDelayedPreviewLaunchErrors(root: root, png: png)
         print("PASS RESULT-14 delayed Preview errors obey close, edit, receipt and invalidation generations")
-        print("PASS 14 result groups; synthetic files, disabled previews and injected launch services only")
+        try testPostToXPreference()
+        print("PASS RESULT-15 Posting is off by default and persists")
+        try await testPostToX(root: root, png: png)
+        print("PASS RESULT-16 Posting opens the composer only after copying the latest saved PNG")
+        try await testPostToXGuards(root: root, png: png)
+        print("PASS RESULT-17 Posting does nothing while guarded or after invalidation")
+        print("PASS 17 result groups; synthetic files, disabled previews and injected launch services only")
     }
 
     static func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
@@ -126,6 +154,114 @@ struct CaptureResultControllerTests {
     static func outputs(in archive: CaptureArchive) throws -> [URL] {
         try FileManager.default.contentsOfDirectory(at: archive.directory, includingPropertiesForKeys: nil)
             .filter { $0.pathExtension == "png" }
+    }
+
+    static func testPostToXPreference() throws {
+        try expect(CapturePreferences(defaults: nil).postDestinations.isEmpty, "A destination was on in memory")
+        let suite = "OneClip.ResultTests.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(description: "No isolated suite") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let first = CapturePreferences(defaults: defaults)
+        try expect(first.postDestinations.isEmpty, "Posting was not off by default")
+        first.setPostDestination(.bluesky, enabled: true)
+        first.setPostDestination(.x, enabled: true)
+        try expect(CapturePreferences(defaults: defaults).postDestinations == [.x, .bluesky]
+                   && defaults.persistentDomain(forName: suite)?["OneClip.postDestinations"] as? [String] == ["x", "bluesky"],
+                   "Selected destinations were not restored in fixed order")
+        first.setPostDestination(.x, enabled: false)
+        try expect(CapturePreferences(defaults: defaults).postDestinations == [.bluesky], "Removal was not restored")
+        defaults.set(["unknown", "reddit"], forKey: "OneClip.postDestinations")
+        try expect(CapturePreferences(defaults: defaults).postDestinations == [.reddit], "Unknown value was not ignored")
+        try expect(SocialPostDestination.allCases.allSatisfy { $0.composeURL.scheme == "https" && $0.composeURL.host != nil },
+                   "A destination was not a fixed HTTPS address")
+    }
+
+    static func testPostToX(root: URL, png: Data) async throws {
+        let archive = CaptureArchive(directory: root.appendingPathComponent("post-x"))
+        let probe = PostProbe()
+        defer { probe.pasteboard.releaseGlobally() }
+        let controller = CaptureResultController(archive: archive, previewsEnabled: false,
+            postServices: probe.services, preferences: CapturePreferences(defaults: nil))
+        controller.receive(png, copied: true)
+        try await waitUntil { !controller.isSaving }
+        controller.postLatest(to: .x)
+        try await waitUntil { !controller.isSaving && probe.opened.count == 1 }
+        try expect(probe.pasteboard.data(forType: .png) == png
+                   && probe.opened == [URL(string: "https://x.com/compose/post")!]
+                   && probe.announcements == ["⌘Vで画像を貼り付けて投稿"] && probe.errors == 0,
+                   "Successful post did not copy, open and announce once")
+
+        // A saved annotated PNG becomes the latest image and therefore the post target.
+        let annotated = try M0ImageComposer.compose(assets: [M0ImageFixture.make(index: 2, width: 360, height: 210)]).pngData
+        controller.receive(annotated, copied: true, mode: .annotation)
+        try await waitUntil { !controller.isSaving }
+        controller.postLatest(to: .x)
+        try await waitUntil { !controller.isSaving && probe.opened.count == 2 }
+        try expect(probe.pasteboard.data(forType: .png) == annotated, "Annotated PNG was not the post target")
+
+        for (index, destination) in SocialPostDestination.allCases.enumerated() {
+            controller.postLatest(to: destination)
+            try await waitUntil { !controller.isSaving && probe.opened.count == 3 + index }
+            try expect(probe.opened.last == destination.composeURL, "A destination opened the wrong address")
+        }
+        let successful = probe.opened.count
+
+        probe.rejectCopy = true
+        controller.postLatest(to: .x)
+        try await waitUntil { !controller.isSaving && probe.errors == 1 }
+        try expect(probe.opened.count == successful, "Composer opened after a failed copy")
+
+        // A replaced or missing saved file is neither copied nor followed by a browser.
+        probe.rejectCopy = false
+        let attempts = probe.copies
+        guard let latest = controller.latestURL else { throw Failure(description: "Latest output missing") }
+        try FileManager.default.removeItem(at: latest)
+        controller.postLatest(to: .x)
+        try await waitUntil { !controller.isSaving && probe.errors == 2 }
+        try expect(probe.copies == attempts && probe.opened.count == successful && controller.postWorkerReserveBytes == 0,
+                   "Unreadable capture reached the clipboard or browser")
+    }
+
+    static func testPostToXGuards(root: URL, png: Data) async throws {
+        let archive = CaptureArchive(directory: root.appendingPathComponent("post-x-guards"))
+        let probe = PostProbe()
+        defer { probe.pasteboard.releaseGlobally() }
+        let gate = SaveGate(archive)
+        defer { gate.release() }
+        let controller = CaptureResultController(archive: archive, previewsEnabled: false,
+            saver: { try gate.save($0) }, postServices: probe.services,
+            preferences: CapturePreferences(defaults: nil))
+        func expectIdle(_ reason: String) async throws {
+            let wasSaving = controller.isSaving
+            controller.postLatest(to: .x)
+            try await Task.sleep(for: .milliseconds(30))
+            try expect(controller.isSaving == wasSaving && probe.copies == 0 && probe.opened.isEmpty
+                       && probe.errors == 0, reason)
+        }
+        try await expectIdle("Posted without a saved image")
+        controller.receive(png, copied: true)
+        try await waitUntil { gate.isWaiting }
+        try await expectIdle("Posted while saving")
+        gate.release()
+        try await waitUntil { !controller.isSaving }
+        probe.blocked = true
+        try await expectIdle("Posted while installing or annotating")
+        probe.blocked = false
+        controller.postLatest(to: .x)
+        controller.environmentDidChange()
+        try await waitUntil { !controller.isSaving }
+        try await Task.sleep(for: .milliseconds(30))
+        try expect(probe.copies == 0 && probe.opened.isEmpty, "Invalidated post still copied or opened")
+
+        let blocked = root.appendingPathComponent("post-x-pending")
+        try Data([0]).write(to: blocked)
+        let pending = CaptureResultController(archive: CaptureArchive(directory: blocked), previewsEnabled: false,
+            postServices: probe.services, preferences: CapturePreferences(defaults: nil))
+        pending.receive(png, copied: true)
+        try await waitUntil { !pending.isSaving }
+        pending.postLatest(to: .x)
+        try expect(pending.hasPendingSave && !pending.isSaving && probe.copies == 0, "Posted an unsaved image")
+        pending.discardUnsaved()
     }
 
     static func testCopiedAndSaved(root: URL, png: Data) async throws {
@@ -244,7 +380,7 @@ struct CaptureResultControllerTests {
         let controller = CaptureResultController(archive: CaptureArchive(directory: blocked), previewsEnabled: false)
         controller.receive(png, copied: false)
         try await waitUntil { !controller.isSaving }
-        try expect(controller.hasPendingSave && controller.message == "コピー・保存ができませんでした",
+        try expect(controller.hasPendingSave && controller.message.hasPrefix("コピー・保存ができませんでした"),
                    "Double failure did not retain unsaved capture")
         controller.discardUnsaved()
         try expect(!controller.hasPendingSave && !controller.isSaving && controller.latestURL == nil,
@@ -506,8 +642,11 @@ struct CaptureResultControllerTests {
         try await waitUntil { !controller.isSaving }
         controller.editLatest()
         try await waitUntil { !controller.isSaving }
-        try expect(opened.count == 2 && controller.message.contains("作れませんでした"),
-                   "A replaced editing path reached the opener or hid failure")
+        // A broken or replaced copy is never opened; a fresh validated copy replaces it.
+        try expect(opened.count == 3 && opened[2] != target && opened[2] != replacement,
+                   "A replaced editing path reached the opener or blocked editing")
+        let recreatedBytes = try Data(contentsOf: opened[2])
+        try expect(recreatedBytes == png, "The recreated editing copy changed the original bytes")
         controller.dismissPreview()
     }
 
