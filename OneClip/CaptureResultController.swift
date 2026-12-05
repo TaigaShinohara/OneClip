@@ -392,6 +392,8 @@ final class CaptureResultController: ObservableObject {
         guard let url = latestSourceURL else { return }
         let editor = CaptureAnnotationController.shared
         if editor.open(url) { dismissPreview() }
+        // The current document stayed open (kept by choice, or still working): just return to it.
+        else if editor.isOpen { editor.show() }
         else { showError("注釈画面を開けませんでした", detail: editor.statusText) }
     }
 
@@ -524,7 +526,9 @@ final class CaptureResultController: ObservableObject {
         if destinations.count > 1 {
             // The menu tracks synchronously; the auto-hide must not remove its panel meanwhile.
             dismissal?.cancel()
-            chosen = PostDestinationMenu().choose(destinations)
+            // NSMenuItem.target is weak, so keep the receiver alive while the menu tracks.
+            let menu = PostDestinationMenu()
+            chosen = withExtendedLifetime(menu) { menu.choose(destinations) }
             guard revision == token else { return }
         }
         guard let chosen else { showPreview(); return }

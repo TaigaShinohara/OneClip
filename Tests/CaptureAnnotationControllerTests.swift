@@ -302,6 +302,16 @@ struct CaptureAnnotationControllerTests {
         h.controller.open(other)
         try expect(h.controller.annotations == oldNotes && h.controller.image?.image.width == 1000,
                    "Repeated entry silently replaced the existing document")
+        // A clean re-export is still working: another entry must not close or cancel it.
+        h.controller.saveAndCopy()
+        await h.controller.waitForWorker()
+        try expect(!h.controller.isDirty, "Export did not leave a clean document")
+        h.controller.saveAndCopy()
+        try expect(h.controller.isWorking && !h.controller.open(other) && h.controller.isOpen
+                   && h.controller.annotations == oldNotes, "Entry during work closed the current document")
+        await h.controller.waitForWorker()
+        try expect(h.controller.confirmDiscard() && h.controller.isOpen && h.controller.annotations == oldNotes,
+                   "Quit consent closed the document before the quit was certain")
         h.controller.invalidate()
         try expect(!h.controller.isOpen && !h.controller.canUndo && !h.controller.canRedo && !h.controller.blocksCapture,
                    "Invalidation retained a document or its history gate")

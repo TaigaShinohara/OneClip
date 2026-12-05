@@ -103,6 +103,8 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         }
         if isOpen {
             guard environmentCheck() else { invalidate(); return false }
+            // Never close a document that is still loading or exporting just to refuse the new one.
+            guard !isWorking else { statusText = "処理が終わるまでお待ちください。"; return false }
             if isDirty {
                 guard requestClose() else { return false }
             } else {
@@ -482,6 +484,13 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     }
 
     @discardableResult func requestClose() -> Bool {
+        guard confirmDiscard() else { return false }
+        invalidate()
+        return true
+    }
+
+    /// Asks for consent without closing, so a Quit that is cancelled later keeps the document.
+    func confirmDiscard() -> Bool {
         guard !isWorking else { statusText = "処理が終わるまでお待ちください。"; return false }
         if isDirty {
             guard showsWindow else { return false }
@@ -490,9 +499,9 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
             alert.informativeText = "撮影原本と、既に保存・コピーした画像は残ります。"
             alert.addButton(withTitle: "編集に戻る")
             alert.addButton(withTitle: "破棄して閉じる")
+            NSApp.activate(ignoringOtherApps: true)
             guard alert.runModal() == .alertSecondButtonReturn else { return false }
         }
-        invalidate()
         return true
     }
 

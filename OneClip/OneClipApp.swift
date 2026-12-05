@@ -329,35 +329,50 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
 
     private func terminationReply(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !awaitingQuitDecision else { return .terminateLater }
-        guard CaptureAnnotationController.shared.requestClose() else { return .terminateCancel }
+        let annotation = CaptureAnnotationController.shared
+        // Never refuse to quit (or to log out) without saying why.
+        guard !annotation.isWorking else {
+            return refuseQuit("画像を処理しています", detail: "処理が終わってから、もう一度終了してください。")
+        }
         guard CaptureResultController.shared.prepareToQuit() else { return .terminateCancel }
         let interface = NativeCaptureInterface.shared
-        guard !interface.collectionConfirmationPending, !interface.hasDiscardConfirmation else { return .terminateCancel }
+        guard !interface.collectionConfirmationPending, !interface.hasDiscardConfirmation else {
+            return refuseQuit("確認が残っています", detail: "表示中の確認に回答してから、もう一度終了してください。")
+        }
         let capture = SingleCaptureCoordinator.shared
         let collection = CollectionCaptureCoordinator.shared
         guard capture.phase != .writing, collection.phase != .writing else {
-            // Never refuse to quit (or to log out) without saying why.
-            let alert = NSAlert()
-            alert.messageText = "画像をコピーしています"
-            alert.informativeText = "処理が終わってから、もう一度終了してください。"
-            alert.addButton(withTitle: "戻る")
-            NSApp.activate(ignoringOtherApps: true)
-            alert.runModal()
-            return .terminateCancel
+            return refuseQuit("画像をコピーしています", detail: "処理が終わってから、もう一度終了してください。")
         }
         capture.prepareToQuit(); collection.prepareToQuit()
-        guard capture.hasRetainedImage || collection.needsEndConfirmation else { return .terminateNow }
+        // The annotation question comes last and the editor closes only once the quit is certain.
+        guard capture.hasRetainedImage || collection.needsEndConfirmation else {
+            guard annotation.confirmDiscard() else { return .terminateCancel }
+            annotation.invalidate()
+            return .terminateNow
+        }
         awaitingQuitDecision = true
         interface.confirmEndAll(singleImage: capture.hasRetainedImage, collectionCount: collection.assets.count,
                                 hasCandidate: collection.pendingReplacement != nil) { [weak self] confirmed in
-            if confirmed { capture.stop(); collection.stop() }
+            let quit = confirmed && annotation.confirmDiscard()
+            if quit { annotation.invalidate(); capture.stop(); collection.stop() }
             Task { @MainActor [weak self] in
                 self?.awaitingQuitDecision = false
-                if !confirmed { AppUpdateController.shared.applicationTerminationCancelled() }
-                sender.reply(toApplicationShouldTerminate: confirmed)
+                if !quit { AppUpdateController.shared.applicationTerminationCancelled() }
+                sender.reply(toApplicationShouldTerminate: quit)
             }
         }
         return .terminateLater
+    }
+
+    private func refuseQuit(_ title: String, detail: String) -> NSApplication.TerminateReply {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "戻る")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
+        return .terminateCancel
     }
 
     func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
