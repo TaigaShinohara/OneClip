@@ -132,12 +132,17 @@ final class AppUpdateController: NSObject, ObservableObject {
         // Downloading an artifact does not turn an ordinary Quit into an update
         // request. Existing save/discard confirmation must remain reachable.
         guard updateTerminationExpected else { return true }
+        // A refused update quit must not leave later ordinary Quits classified as
+        // update requests, or they never reach the save/discard confirmation.
         guard sessionIsAuthorized else {
+            updateTerminationExpected = false
             statusOverride = "選択した更新先を確認できなかったため、アップデートを中止しました。"
             isInstalling = false
             return false
         }
-        return acquireInstallationLock()
+        let locked = acquireInstallationLock()
+        if !locked { updateTerminationExpected = false }
+        return locked
     }
 
     /// A cancelled normal Quit or SDK installation must not strand capture entry.
