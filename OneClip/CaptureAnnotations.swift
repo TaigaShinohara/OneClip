@@ -302,6 +302,16 @@ enum CaptureAnnotationRenderer {
         return try commentLayout(annotation, size: imageSize).rect.origin
     }
 
+    /// 描画と同じ吹き出し形状（本体と尻尾）への当たり判定。
+    static func commentContains(_ annotation: CaptureAnnotation, pixel: CGPoint, imageSize: CGSize,
+                                tolerance: CGFloat) throws -> Bool {
+        try validateAnnotation(annotation); try validateSize(imageSize)
+        let layout = try commentLayout(annotation, size: imageSize)
+        let path = createBubblePath(rect: layout.rect, tailTip: layout.tailTip)
+        return path.contains(pixel) || path.copy(strokingWithWidth: tolerance * 2, lineCap: .round,
+                                                 lineJoin: .round, miterLimit: 10).contains(pixel)
+    }
+
     private struct CommentLayout { let rect: CGRect; let textRect: CGRect; let tailTip: CGPoint; let frame: CTFrame }
     private static func commentLayout(_ annotation: CaptureAnnotation, size: CGSize) throws -> CommentLayout {
         let text = annotation.text.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -321,12 +331,14 @@ enum CaptureAnnotationRenderer {
         var bodyAnchor = point(annotation.end, size: size, inset: margin)
 
         for fraction in [CGFloat(0.42), 0.6, 0.8, 1] {
-            let width = min(maxWidth, max(140, size.width * fraction)), innerWidth = width - padding * 2
+            let widthLimit = min(maxWidth, max(140, size.width * fraction))
             let suggested = CTFramesetterSuggestFrameSizeWithConstraints(framesetter, CFRange(location: 0, length: 0),
-                nil, CGSize(width: innerWidth, height: 1_000_000), nil)
+                nil, CGSize(width: widthLimit - padding * 2, height: 1_000_000), nil)
             guard suggested.height.isFinite, suggested.height >= 0 else { throw CaptureAnnotationError.commentDoesNotFit }
             let innerHeight = ceil(suggested.height) + 2, height = innerHeight + padding * 2
             guard height <= maxHeight else { continue }
+            // 短文は本文の幅まで縮める。下限は尻尾を付けられる大きさ。
+            let width = min(widthLimit, max(fontSize * 2, ceil(suggested.width) + 2) + padding * 2)
 
             if abs(annotation.start.x - annotation.end.x) < 0.001 && abs(annotation.start.y - annotation.end.y) < 0.001 {
                 let preferredY = tailTip.y - height - 24

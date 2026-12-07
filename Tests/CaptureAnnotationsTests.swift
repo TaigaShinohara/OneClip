@@ -112,6 +112,9 @@ struct CaptureAnnotationsTests {
             }.count
             try expect(darkPixels > 100, "Japanese text was not drawn into the comment")
         }
+        let short = try CaptureAnnotationRenderer.bounds(for: CaptureAnnotation(kind: .comment,
+            start: CGPoint(x: 0.5, y: 0.5), end: CGPoint(x: 0.5, y: 0.5), text: "ここ"), imageSize: size)
+        try expect(short.width < size.width * 0.2, "A short comment kept a wide bubble")
         let tiny = try whiteImage(width: 24, height: 24)
         let note = CaptureAnnotation(kind: .comment, start: .zero, end: .zero, text: "画像に入らないコメント")
         try expectError { _ = try CaptureAnnotationRenderer.render(image: tiny, annotations: [note]) }

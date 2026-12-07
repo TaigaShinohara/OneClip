@@ -10,6 +10,7 @@ import QuartzCore
 struct CaptureAnnotationControllerTests {
     struct Failure: Error, CustomStringConvertible { let description: String }
     @MainActor final class Environment { var available = true }
+    @MainActor final class ExternalBytes { var value = 0 }
     @MainActor final class Clipboard: CaptureClipboardWriting {
         enum Mode { case accepted, rejected }
         var mode = Mode.accepted
@@ -118,7 +119,17 @@ struct CaptureAnnotationControllerTests {
         print("PASS ANNOTATION-DOC-13 flattened output handoff includes annotation ownership and independent save worker retention")
         try await testPrivateFailure(root)
         print("PASS ANNOTATION-DOC-14 raw dependency errors do not enter visible status or trace")
-        print("PASS 14 annotation controller groups; injected clipboard and synthetic files only")
+        try await testReentryKeepsDocument(root)
+        print("PASS ANNOTATION-DOC-15 the latest-image entry returns to a clean open document with its notes and history")
+        try await testColorTargets(root)
+        print("PASS ANNOTATION-DOC-16 colors chosen with a creation tool apply only to the next annotation")
+        try await testCommentHitShape(root)
+        print("PASS ANNOTATION-DOC-17 empty space beside a bubble tail selects the annotation underneath")
+        try await testKeyboardPlacement(root)
+        print("PASS ANNOTATION-DOC-18 annotations can be placed and selected without a pointer")
+        try await testShortStroke(root)
+        print("PASS ANNOTATION-DOC-19 a jittering click does not create a freehand dot")
+        print("PASS 19 annotation controller groups; injected clipboard and synthetic files only")
     }
     static func expect(_ value: @autoclosure () -> Bool, _ message: String) throws {
         guard value() else { throw Failure(description: message) }
@@ -332,6 +343,112 @@ struct CaptureAnnotationControllerTests {
         try expect(h.controller.lossNotice?.hasPrefix("画面の構成が変わったため、注釈の編集画面を閉じ") == true,
                    "A clean document was closed without a notice")
     }
+    static func testReentryKeepsDocument(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "reentry")
+        try await h.load()
+        h.draft("再編集する指示")
+        h.controller.saveAndCopy()
+        await h.controller.waitForWorker()
+        let notes = h.controller.annotations
+        guard let saved = h.results.latestURL else { throw Failure(description: "Export missing") }
+        try expect(!h.controller.isDirty && h.controller.open(saved) && !h.controller.isWorking
+                   && h.controller.annotations == notes && h.controller.canUndo,
+                   "Re-entry reopened the flattened PNG and lost editable notes or history")
+        h.controller.invalidate()
+    }
+    static func testColorTargets(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "colors")
+        try await h.load()
+        h.controller.selectTool(.number)
+        h.controller.gesture(from: CGPoint(x: 0.2, y: 0.2), to: CGPoint(x: 0.2, y: 0.2))
+        h.controller.setColor(.blue)
+        try expect(h.controller.annotations[0].color == .red && h.controller.selectedID == nil,
+                   "Choosing the next color recolored the number just placed")
+        h.controller.gesture(from: CGPoint(x: 0.4, y: 0.4), to: CGPoint(x: 0.4, y: 0.4))
+        try expect(h.controller.annotations[1].color == .blue, "The next number ignored the chosen color")
+        h.controller.selectTool(nil)
+        h.controller.setColor(.green)
+        try expect(h.controller.annotations[1].color == .green, "Selection mode did not recolor the selected number")
+        h.controller.selectTool(.rectangle)
+        try expect(h.controller.selectedID == nil, "Switching to a creation tool kept the selection")
+        h.draft("入力途中")
+        h.controller.selectTool(.number)
+        try expect(h.controller.pendingCommentPoint != nil && h.controller.commentDraft == "入力途中",
+                   "Switching tools dropped an unapplied comment")
+        h.controller.invalidate()
+    }
+    static func testCommentHitShape(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "hit-shape")
+        try await h.load()
+        let size = CGSize(width: h.controller.image!.image.width, height: h.controller.image!.image.height)
+        h.draft("ここ", at: CGPoint(x: 0.2, y: 0.8))
+        h.controller.applyComment()
+        // Move the tail far to the right, leaving a large empty area inside the union rectangle.
+        h.controller.beginMove()
+        h.controller.moveSelectedTail(by: CGPoint(x: 0.7, y: 0))
+        h.controller.endMove()
+        let comment = h.controller.annotations[0]
+        let origin = try CaptureAnnotationRenderer.commentBodyOrigin(comment, imageSize: size)
+        let union = try CaptureAnnotationRenderer.bounds(for: comment, imageSize: size)
+        let empty = CGPoint(x: (union.maxX - 30) / size.width, y: (union.minY + 8) / size.height)
+        h.controller.selectTool(.number)
+        h.controller.gesture(from: empty, to: empty)
+        let number = h.controller.annotations[1]
+        // Keep the number older than a second comment so ordering alone cannot pass this test.
+        h.controller.selectTool(nil)
+        h.controller.select(at: number.start)
+        try expect(h.controller.selectedID == number.id, "The number under the bubble's empty area was not selectable")
+        h.controller.deleteSelected()
+        h.controller.select(at: number.start)
+        try expect(h.controller.selectedID == nil, "Empty space in the union rectangle still hit the bubble")
+        h.controller.select(at: CGPoint(x: (origin.x + 12) / size.width, y: (origin.y + 12) / size.height))
+        try expect(h.controller.selectedID == comment.id, "The bubble body was not selectable")
+        h.controller.select(at: comment.start)
+        try expect(h.controller.selectedID == comment.id, "The tail tip was not selectable")
+        h.controller.invalidate()
+    }
+    static func testKeyboardPlacement(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "keyboard")
+        try await h.load()
+        h.controller.selectTool(.number)
+        h.controller.placeAtCenter()
+        h.controller.placeAtCenter()
+        try expect(h.controller.annotations.count == 2
+                   && h.controller.annotations[0].start != h.controller.annotations[1].start,
+                   "Keyboard placement failed or stacked numbers exactly")
+        h.controller.selectTool(.rectangle)
+        h.controller.placeAtCenter()
+        try expect(h.controller.annotations.count == 3 && h.controller.tool == nil, "Keyboard rectangle was not added")
+        h.controller.selectTool(.comment)
+        h.controller.placeAtCenter()
+        h.controller.commentDraft = "中央の指示"
+        h.controller.applyComment()
+        try expect(h.controller.annotations.count == 4, "Keyboard comment was not added")
+        let ids = h.controller.annotations.map(\.id)
+        let focus = h.controller.canvasFocusRequest
+        h.controller.selectAdjacent(1)
+        try expect(h.controller.selectedID == ids[0] && h.controller.canvasFocusRequest > focus,
+                   "Next selection did not wrap or request the canvas")
+        h.controller.selectAdjacent(-1)
+        try expect(h.controller.selectedID == ids[3] && h.controller.commentDraft == "中央の指示",
+                   "Previous selection did not return to the comment")
+        h.controller.selectTool(.freehand)
+        try expect(!h.controller.canPlaceAtCenter, "Freehand offered keyboard placement")
+        h.controller.invalidate()
+    }
+    static func testShortStroke(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "short-stroke")
+        try await h.load()
+        h.controller.selectTool(.freehand)
+        h.controller.addFreehand(points: [CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.502, y: 0.501), CGPoint(x: 0.501, y: 0.5)])
+        try expect(h.controller.annotations.isEmpty && h.controller.tool == .freehand && !h.controller.canUndo,
+                   "A jittering click created a freehand dot")
+        // A small closed loop ends where it starts but still has a visible size.
+        h.controller.addFreehand(points: [CGPoint(x: 0.5, y: 0.5), CGPoint(x: 0.53, y: 0.5),
+                                          CGPoint(x: 0.53, y: 0.55), CGPoint(x: 0.5, y: 0.5)])
+        try expect(h.controller.annotations.count == 1, "A small closed loop was rejected")
+        h.controller.invalidate()
+    }
     static func testClipboardConflict(_ root: URL) async throws {
         let h = try Harness(root: root, name: "clipboard-race")
         try await h.load()
@@ -532,12 +649,12 @@ struct CaptureAnnotationControllerTests {
                 renderer = nil
             }
             let h = try Harness(root: root, name: rendering ? "fresh-render" : "fresh-load", loader: loader, renderer: renderer)
-            var external = 0
-            h.controller.externalRetainedBytes = { external }
+            let external = ExternalBytes()
+            h.controller.externalRetainedBytes = { external.value }
             h.controller.open(h.source)
             if rendering { await h.controller.waitForWorker(); h.draft(); h.controller.applyComment(); h.controller.saveAndCopy() }
             try await waitUntil { gate.isWaiting }
-            external = Int.max
+            external.value = Int.max
             gate.release(); await h.controller.waitForWorker()
             try expect(h.clipboard.calls == 0 && h.results.latestURL == nil
                        && (rendering ? h.controller.image != nil : h.controller.image == nil),
