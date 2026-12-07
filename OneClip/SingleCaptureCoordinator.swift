@@ -17,6 +17,11 @@ enum CaptureEnvironmentEvent: String, CaseIterable {
     case consoleSessionUnavailable = "コンソールセッション利用不可"
     case consoleUserChanged = "コンソールユーザー変更"
     case consoleUserUnavailable = "コンソールユーザー利用不可"
+
+    /// 破棄の案内に使う理由。画面の内容は含めない。
+    var lossReason: String {
+        self == .displayChanged ? "画面の構成が変わったため" : "利用状態が変わったため"
+    }
 }
 
 enum CapturePermissionStatus: String {
@@ -167,6 +172,8 @@ final class SingleCaptureCoordinator: ObservableObject {
     @Published private(set) var permissionMessage = "選んだ範囲をコピーするために必要です。"
     @Published private(set) var permissionStatus = CapturePermissionStatus.notChecked
     @Published private(set) var problem: SingleCaptureProblem?
+    /// 失効で未コピー画像を破棄した案内。次の撮影か、利用者が閉じるまで残す。
+    @Published private(set) var lossNotice: String?
     @Published private(set) var isWorking = false
 
     #if DEBUG
@@ -274,6 +281,7 @@ final class SingleCaptureCoordinator: ObservableObject {
 
     private func begin(rememberOrigin: Bool) {
         guard canBegin else { return }
+        lossNotice = nil
         securityTrace.record(.operationStarted, mode: .single, phase: .selecting)
         guard validateEnvironment(startIfNeeded: true) else { return }
         guard !hasRetainedImage else { interface.showProblem(activate: true); return }
@@ -402,9 +410,27 @@ final class SingleCaptureCoordinator: ObservableObject {
         invalidatedWhileWorking = isWorking
         invalidatedWithImage = hasRetainedImage
         #endif
-        invalidate(message: event == .displayChanged
-                   ? "画面の構成が変わったため中止しました"
-                   : "利用状態が変わったため中止しました")
+        // 保持物も進行中の操作もなければ、以前の表示を残して中止を案内しない。
+        let message: String
+        if let notice = recordLoss(reason: event.lossReason) {
+            message = notice
+        } else {
+            switch phase {
+            case .idle, .cancelling: message = statusText
+            case .failure: message = Self.initialStatusText
+            default: message = event.lossReason + "中止しました"
+            }
+        }
+        invalidate(message: message)
+    }
+
+    func acknowledgeLoss() { lossNotice = nil }
+
+    @discardableResult private func recordLoss(reason: String) -> String? {
+        guard hasRetainedImage else { return nil }
+        let notice = reason + "、未コピーの画像を破棄しました"
+        lossNotice = notice
+        return notice
     }
 
     func showCurrentProblem() {
@@ -623,10 +649,12 @@ final class SingleCaptureCoordinator: ObservableObject {
                 guard self.operationID == identifier, !self.isStopping else { return }
                 guard self.validateEnvironment(), self.operationID == identifier else { return }
                 if !self.protectedDataCheck() {
+                    self.recordLoss(reason: "利用状態が変わったため")
                     self.invalidate(message: "利用状態が変わったため中止しました。もう一度選んでください。")
                     return
                 }
                 if !self.observePermission() {
+                    self.recordLoss(reason: "画面収録の許可を確認できなくなったため")
                     self.invalidate(message: "画面収録の許可を確認できなくなったため中止しました。メニューから許可を確認し直してください。")
                     return
                 }
@@ -687,6 +715,7 @@ final class SingleCaptureCoordinator: ObservableObject {
         let available = startIfNeeded ? interface.prepareCaptureEnvironment() : interface.validateCaptureEnvironment()
         guard available else {
             // Never turn a session-fence failure into an image-retaining retry problem.
+            recordLoss(reason: "利用状態が変わったため")
             invalidate(message: interface.captureEnvironmentStatus)
             return false
         }

@@ -411,6 +411,16 @@ struct CaptureResultControllerTests {
         controller.discardUnsaved()
         try expect(!controller.hasPendingSave && !controller.isSaving && controller.latestURL == nil,
                    "Discard did not clear pending ownership")
+        try expect(controller.lossNotice == nil, "An explicit discard was reported as an environment loss")
+        controller.environmentDidChange(.displayChanged)
+        try expect(controller.lossNotice == nil, "Invalidation without a pending image claimed a loss")
+        controller.receive(png, copied: false)
+        try await waitUntil { !controller.isSaving }
+        controller.environmentDidChange(.displayChanged)
+        controller.environmentDidChange(.systemSleep)
+        try expect(!controller.hasPendingSave && controller.retainedImageBytes == 0
+                   && controller.lossNotice == "画面の構成が変わったため、保存できなかった画像を破棄しました。この画像は再保存できません",
+                   "A discarded unsaved image was not reported once with its first reason")
         try FileManager.default.removeItem(at: blocked)
         controller.retrySave()
         try expect(!controller.isSaving && !FileManager.default.fileExists(atPath: blocked.path),
@@ -426,10 +436,13 @@ struct CaptureResultControllerTests {
         try expect(controller.isSaving && !controller.hasPendingSave && controller.latestURL == nil,
                    "Invalidation lost the active save gate or retained unsaved ownership")
         try await waitUntil { !controller.isSaving }
-        // The gate stays occupied until the disk task actually returns. Its obsolete
-        // callback must release the gate without restoring invalidated image state.
-        try expect(!controller.isSaving && !controller.hasPendingSave && controller.latestURL == nil,
-                   "Late save callback restored invalidated state")
+        // The gate stays occupied until the disk task actually returns. Its obsolete callback
+        // releases the gate and records only where the durable file is, never image state.
+        try expect(!controller.isSaving && !controller.hasPendingSave && controller.latestURL != nil
+                   && controller.thumbnailHeldBytes == 0 && controller.retainedImageBytes == 0,
+                   "Late save callback restored image state or lost the saved file reference")
+        try expect(controller.lossNotice?.hasSuffix("画像の保存は完了しています") == true,
+                   "A completed interrupted save was not reported")
         try expect(!controller.isPreviewVisible, "Late callback reopened preview")
         let files = try outputs(in: archive)
         let durableBytes = try Data(contentsOf: files[0])
@@ -463,7 +476,7 @@ struct CaptureResultControllerTests {
         gate.release()
         try await waitUntil { !controller.isSaving }
         try expect(controller.retainedImageBytes == 0 && controller.saveWorkerPNGBytes == 0
-                   && controller.workerThumbnailReserveBytes == 0 && controller.latestURL == nil
+                   && controller.workerThumbnailReserveBytes == 0 && controller.latestURL != nil
                    && !controller.hasPendingSave && !controller.isPreviewVisible,
                    "Actual return restored stale image/UI state or leaked its gate")
         let rows = trace.snapshot().entries

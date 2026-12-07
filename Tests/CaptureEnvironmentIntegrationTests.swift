@@ -24,6 +24,8 @@ struct CaptureEnvironmentIntegrationTests {
             ("ENV-10 nine native routes fence real result PNGs and gated archive workers", testRealResultWorkerRoutes),
             ("ENV-11 nine native routes invalidate isolated annotation before other owners", testAnnotationServiceRoutes),
             ("ENV-12 nine native routes fence actual annotation load and render workers", testRealAnnotationWorkerRoutes),
+            ("ENV-13 only a real screen configuration change invalidates", testScreenConfiguration),
+            ("ENV-14 loss notices name what was discarded and idle owners stay quiet", testLossNotices),
             ("UPDATE-ENV-01 installation lock blocks both capture modes and restores admission", testUpdateInstallationAdmission)
         ]
         for (name, body) in groups {
@@ -223,7 +225,14 @@ struct CaptureEnvironmentIntegrationTests {
     }
 
     @MainActor
+    final class Screens {
+        /// nil keeps the fail-closed default used by the other route tests.
+        var value: [CaptureEnvironmentRouter.ScreenIdentity]?
+    }
+
+    @MainActor
     final class Harness {
+        let screens = Screens()
         let cg = SessionBackend()
         let sc = ConsoleBackend()
         let workspace = NotificationCenter()
@@ -254,15 +263,16 @@ struct CaptureEnvironmentIntegrationTests {
             if let actualResult {
                 resultServices = .init(blocksCapture: {
                     actualResult.hasPendingSave || actualResult.isSaving
-                }, invalidate: { _ in actualResult.environmentDidChange() },
+                }, invalidate: { actualResult.environmentDidChange($0) },
                    dismissPreview: { actualResult.dismissPreview() })
             } else { resultServices = result.services }
             let annotationServices: NativeCaptureInterface.AnnotationServices
             if let actualAnnotation {
                 annotationServices = .init(blocksCapture: { actualAnnotation.blocksCapture },
-                    invalidate: { _ in actualAnnotation.invalidate() })
+                    invalidate: { actualAnnotation.environmentDidChange($0) })
             } else { annotationServices = annotation.services }
-            native = NativeCaptureInterface(environmentSources: .init(workspace: workspace, application: application),
+            native = NativeCaptureInterface(environmentSources: .init(workspace: workspace, application: application,
+                screens: { [screens] in screens.value }),
                 sessionBackend: cg.backend, consoleBackend: sc.backend, securityTrace: trace,
                 startMonitoring: startMonitoring, resultServices: resultServices, annotationServices: annotationServices)
             let preferences = CapturePreferences(defaults: nil, hasSeenCaptureGuide: true,
@@ -358,6 +368,76 @@ struct CaptureEnvironmentIntegrationTests {
         for (index, entry) in records.enumerated() {
             try expect(entry.sequence == UInt64(index + 1), "Concurrent sequence was not serialized")
             if index > 0 { try expect(records[index - 1].relativeNanos <= entry.relativeNanos, "Relative time went backwards") }
+        }
+    }
+
+    @MainActor
+    static func testScreenConfiguration() async throws {
+        typealias Screen = CaptureEnvironmentRouter.ScreenIdentity
+        let frame = CGRect(x: 0, y: 0, width: 640, height: 480)
+        let base = [Screen(id: 1, frame: frame, scale: 2)]
+        let changes: [[Screen]?] = [
+            [Screen(id: 2, frame: frame, scale: 2)],
+            [Screen(id: 1, frame: frame.offsetBy(dx: 1, dy: 0), scale: 2)],
+            [Screen(id: 1, frame: frame, scale: 1)],
+            base + [Screen(id: 2, frame: frame.offsetBy(dx: 640, dy: 0), scale: 1)],
+            nil
+        ]
+        for changed in changes {
+            try await withHarness { h in
+                h.native.stopEnvironmentMonitoring()
+                h.screens.value = base
+                try expect(h.native.prepareCaptureEnvironment(), "Monitor restart failed")
+                h.singleWriter.accepts = false
+                h.begin(.single); try h.select(.single); await h.single.waitForWorker()
+                h.emit(.displayChanged); h.emit(.displayChanged)
+                try expect(h.single.hasRetainedImage && h.single.lossNotice == nil
+                           && h.annotation.invalidations.isEmpty && h.result.invalidations.isEmpty,
+                           "An unchanged screen configuration discarded retained work")
+                h.screens.value = changed
+                h.emit(.displayChanged)
+                try expect(!h.single.hasRetainedImage && h.annotation.invalidations == [.displayChanged]
+                           && h.result.invalidations == [.displayChanged],
+                           "A changed screen configuration retained work")
+            }
+        }
+    }
+
+    @MainActor
+    static func testLossNotices() async throws {
+        try await withHarness { h in
+            let initial = h.single.statusText
+            h.emit(.systemSleep)
+            try expect(h.single.statusText == initial && !h.single.hasStatusNotice && h.single.lossNotice == nil,
+                       "An idle owner reported a cancellation")
+            h.begin(.single); try h.select(.single); await h.single.waitForWorker()
+            let copied = h.single.statusText
+            h.emit(.displayChanged)
+            try expect(h.single.statusText == copied && h.single.lossNotice == nil,
+                       "A completed copy was replaced by a cancellation notice")
+            h.singleWriter.accepts = false
+            h.begin(.single); try h.select(.single); await h.single.waitForWorker()
+            h.emit(.displayChanged)
+            let notice = "画面の構成が変わったため、未コピーの画像を破棄しました"
+            try expect(h.single.lossNotice == notice && h.single.statusText == notice,
+                       "A discarded single image was not reported")
+            h.emit(.systemSleep)
+            try expect(h.single.lossNotice == notice && h.single.statusText == notice,
+                       "A later event hid the loss notice")
+            h.begin(.single)
+            try expect(h.single.lossNotice == nil, "A new capture kept the old loss notice")
+            h.emit(.systemSleep)
+            try expect(h.single.statusText == "利用状態が変わったため中止しました" && h.single.lossNotice == nil,
+                       "A cancelled selection was not reported as cancelled only")
+        }
+        // The failing poll delivers the event before the caller's own environment message.
+        try await withHarness { h in
+            h.singleWriter.accepts = false
+            h.begin(.single); try h.select(.single); await h.single.waitForWorker()
+            h.cg.checks = [.failed]
+            h.single.retryCopy()
+            try expect(!h.single.hasRetainedImage && h.single.lossNotice != nil,
+                       "A poll failure during retry lost the loss notice")
         }
     }
 
@@ -807,7 +887,8 @@ struct CaptureEnvironmentIntegrationTests {
                     workersJoined = true
                     try expect(!controller.hasPendingSave && controller.retainedImageBytes == 0
                                && controller.saveWorkerPNGBytes == 0 && controller.workerThumbnailReserveBytes == 0
-                               && controller.thumbnailHeldBytes == 0 && controller.latestURL == nil
+                               && controller.thumbnailHeldBytes == 0 && controller.latestURL != nil
+                               && controller.lossNotice != nil
                                && !controller.isPreviewVisible && !h.native.captureEntryBlocked
                                && !h.native.collectionCopyBlocked,
                                "Real archive return restored stale result state or retained the native gate")

@@ -22,6 +22,8 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     @Published private(set) var isWorking = false
     @Published private(set) var isOpen = false
     @Published private(set) var statusText = ""
+    /// 失効で編集内容を破棄した案内。次に画像を開くか、利用者が閉じるまで残す。
+    @Published private(set) var lossNotice: String?
 
     var canOpen: @MainActor () -> Bool = { true }
     var interactionBlocked: @MainActor () -> Bool = { false }
@@ -92,7 +94,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
 
     func show() {
         guard isOpen, !interactionBlocked() else { return }
-        guard environmentCheck() else { invalidate(); return }
+        guard environmentCheck() else { environmentDidChange(); return }
         showWindow()
     }
 
@@ -102,7 +104,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
             return false
         }
         if isOpen {
-            guard environmentCheck() else { invalidate(); return false }
+            guard environmentCheck() else { environmentDidChange(); return false }
             // Never close a document that is still loading or exporting just to refuse the new one.
             guard !isWorking else { statusText = "処理が終わるまでお待ちください。"; return false }
             if isDirty {
@@ -115,6 +117,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
             statusText = "撮影中または未解決の画像があります。先に処理を終えてください。"
             return false
         }
+        lossNotice = nil
         operationID = UUID()
         contentID = UUID()
         let identifier = operationID
@@ -505,6 +508,19 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         return true
     }
 
+    /// 環境失効だけがここを通る。通常の閉鎖と終了は`invalidate()`を使う。
+    func environmentDidChange(_ event: CaptureEnvironmentEvent? = nil) {
+        if isOpen {
+            let reason = event?.lossReason ?? "利用状態が変わったため"
+            let lost = isDirty ? "未出力のコメント・記号と元に戻す履歴を破棄しました"
+                : "注釈の編集画面を閉じ、元に戻す履歴を破棄しました"
+            lossNotice = reason + "、" + lost + "。保存済みの画像は残っています"
+        }
+        invalidate()
+    }
+
+    func acknowledgeLoss() { lossNotice = nil }
+
     func invalidate() {
         securityTrace.record(.annotationInvalidated, mode: .annotation, outcome: .cancelled)
         operationID = UUID()
@@ -524,12 +540,12 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
 
     private func editable() -> Bool {
         guard isOpen, !isWorking, image != nil, !interactionBlocked() else { return false }
-        guard environmentCheck() else { invalidate(); return false }
+        guard environmentCheck() else { environmentDidChange(); return false }
         return true
     }
     private func isCurrent(_ identifier: UUID) -> Bool {
         guard operationID == identifier, isOpen, !Task.isCancelled else { return false }
-        guard environmentCheck() else { invalidate(); return false }
+        guard environmentCheck() else { environmentDidChange(); return false }
         return true
     }
     private func clamped(_ p: CGPoint) -> CGPoint { CGPoint(x: min(max(p.x, 0), 1), y: min(max(p.y, 0), 1)) }

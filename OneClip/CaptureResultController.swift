@@ -113,6 +113,10 @@ final class CaptureResultController: ObservableObject {
     @Published private(set) var hasPendingSave = false
     @Published private(set) var isSaving = false
     @Published private(set) var message = ""
+    /// 失効で未保存画像を破棄した案内。次の結果を受け取るか、利用者が閉じるまで残す。
+    @Published private(set) var lossNotice: String?
+    /// 失効した時点で書込み中だった結果。書込み結果の記録と案内だけに使う。
+    private var interruptedSave: (id: UUID, reason: String)?
     var isPreviewVisible: Bool { panel?.isVisible == true }
     private let archive: CaptureArchive
     private let previewsEnabled: Bool
@@ -207,6 +211,8 @@ final class CaptureResultController: ObservableObject {
             return
         }
         securityTrace.record(.resultReceived, mode: incomingMode, outcome: .accepted)
+        lossNotice = nil
+        interruptedSave = nil
         recordID = UUID()
         captureID = id
         self.mode = mode
@@ -289,6 +295,7 @@ final class CaptureResultController: ObservableObject {
             }
             guard self.recordID == identifier else {
                 trace.record(.archiveOutcome, mode: workerMode, phase: .writing, outcome: .stale)
+                self.finishInterruptedSave(identifier, output: output, existing: existing)
                 return
             }
             if !self.previewDismissed, let bitmap = output.thumbnail {
@@ -363,9 +370,35 @@ final class CaptureResultController: ObservableObject {
         retireThumbnail()
     }
 
-    func environmentDidChange() {
+    func environmentDidChange(_ event: CaptureEnvironmentEvent? = nil) {
+        let reason = event?.lossReason ?? "利用状態が変わったため"
+        if pendingPNG != nil {
+            if isSaving {
+                interruptedSave = (recordID, reason)
+                lossNotice = reason + "、保存中の画像をメモリから破棄しました。書込みの結果を確認しています"
+            } else {
+                lossNotice = reason + "、保存できなかった画像を破棄しました。この画像は再保存できません"
+            }
+        }
         // Saved files intentionally persist; in-memory screen content does not.
         discardUnsaved()
+    }
+
+    func acknowledgeLoss() { lossNotice = nil }
+
+    /// 失効後に戻った書込み。画像や小画像は採用せず、保存できたファイルの場所だけを記録する。
+    private func finishInterruptedSave(_ identifier: UUID, output: ResultSaveOutput, existing: SavedResult?) {
+        guard let interrupted = interruptedSave, interrupted.id == identifier else { return }
+        interruptedSave = nil
+        if let url = output.url {
+            latestURL = url
+            editingURL = output.reused ? existing?.editingURL : nil
+            if !output.reused { savedResults[mode] = SavedResult(id: captureID, url: url) }
+            // 利用者が案内を閉じた後に、同じ案内を出し直さない。
+            if lossNotice != nil { lossNotice = interrupted.reason + "表示を閉じました。画像の保存は完了しています" }
+        } else {
+            lossNotice = interrupted.reason + "、保存できなかった画像を破棄しました。この画像は再保存できません"
+        }
     }
 
     func openFolder() {

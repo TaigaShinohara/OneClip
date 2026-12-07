@@ -25,7 +25,7 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
         static var live: ResultServices {
             ResultServices(blocksCapture: {
                 CaptureResultController.shared.hasPendingSave || CaptureResultController.shared.isSaving
-            }, invalidate: { _ in CaptureResultController.shared.environmentDidChange() },
+            }, invalidate: { CaptureResultController.shared.environmentDidChange($0) },
                dismissPreview: { CaptureResultController.shared.dismissPreview() })
         }
         static var isolated: ResultServices {
@@ -38,7 +38,7 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
         let invalidate: @MainActor (CaptureEnvironmentEvent) -> Void
         static var live: AnnotationServices {
             AnnotationServices(blocksCapture: { CaptureAnnotationController.shared.blocksCapture },
-                invalidate: { _ in CaptureAnnotationController.shared.invalidate() })
+                invalidate: { CaptureAnnotationController.shared.environmentDidChange($0) })
         }
         static var isolated: AnnotationServices {
             AnnotationServices(blocksCapture: { false }, invalidate: { _ in })
