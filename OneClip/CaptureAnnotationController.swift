@@ -24,6 +24,8 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     @Published private(set) var statusText = ""
     /// 失効で編集内容を破棄した案内。次に画像を開くか、利用者が閉じるまで残す。
     @Published private(set) var lossNotice: String?
+    /// キー操作で配置・選択した後、矢印キーやDeleteを画像へ届けるための要求番号。
+    @Published private(set) var canvasFocusRequest = 0
 
     var canOpen: @MainActor () -> Bool = { true }
     var interactionBlocked: @MainActor () -> Bool = { false }
@@ -107,11 +109,10 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
             guard environmentCheck() else { environmentDidChange(); return false }
             // Never close a document that is still loading or exporting just to refuse the new one.
             guard !isWorking else { statusText = "処理が終わるまでお待ちください。"; return false }
-            if isDirty {
-                guard requestClose() else { return false }
-            } else {
-                invalidate()
-            }
+            // 開いている文書へ戻る。焼き込み済みPNGから開き直すと再編集と履歴を失う。
+            if image != nil { showWindow(); return true }
+            // 読込みに失敗した空の画面だけは作り直す。
+            invalidate()
         }
         guard !isWorking, !results.isSaving, !results.hasPendingSave, canOpen(), environmentCheck() else {
             statusText = "撮影中または未解決の画像があります。先に処理を終えてください。"
@@ -206,6 +207,54 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         } catch { statusText = Self.failureText(error) }
     }
 
+    /// 作成ツールへ切り替える時は選択を解き、続く色の指定が直前の注釈へ及ばないようにする。
+    /// 入力中のコメントは失わないよう、そのまま残す。
+    func selectTool(_ kind: CaptureAnnotation.Kind?) {
+        tool = kind
+        if kind != nil { deselectUnlessDrafting() }
+    }
+
+    private func deselectUnlessDrafting() {
+        if pendingCommentPoint == nil && !hasDraftChanges { selectID(nil) }
+    }
+
+    /// マウスを使わない配置。手書き囲みはドラッグ専用。
+    var canPlaceAtCenter: Bool { isOpen && image != nil && !isWorking && tool != nil && tool != .freehand }
+
+    func placeAtCenter() {
+        guard canPlaceAtCenter, let tool else { return }
+        if hasMarkedComposition { statusText = "日本語の変換を確定してから追加してください。"; return }
+        var center = CGPoint(x: 0.5, y: 0.5)
+        // 続けて追加しても完全には重ねない。
+        while center.x < 0.9, annotations.contains(where: {
+            let middle = $0.kind == .rectangle
+                ? CGPoint(x: ($0.start.x + $0.end.x) / 2, y: ($0.start.y + $0.end.y) / 2) : $0.start
+            return abs(middle.x - center.x) < 0.01 && abs(middle.y - center.y) < 0.01
+        }) {
+            center.x += 0.05; center.y += 0.05
+        }
+        if tool == .rectangle {
+            gesture(from: CGPoint(x: center.x - 0.1, y: center.y - 0.1), to: CGPoint(x: center.x + 0.1, y: center.y + 0.1))
+        } else {
+            gesture(from: center, to: center)
+        }
+        // コメントは本文欄へ、それ以外は画像へ入力先を移す。
+        if tool != .comment { canvasFocusRequest += 1 }
+    }
+
+    /// 追加順に前後の注釈を選び、「選択」へ切り替える。
+    func selectAdjacent(_ step: Int) {
+        if hasMarkedComposition { statusText = "日本語の変換を確定してから選んでください。"; return }
+        guard editable(), finishDraft(), !annotations.isEmpty else { return }
+        let count = annotations.count
+        let next = annotations.firstIndex(where: { $0.id == selectedID }).map { ($0 + step + count) % count }
+            ?? (step > 0 ? 0 : count - 1)
+        tool = nil
+        selectID(annotations[next].id)
+        statusText = "注釈 \(next + 1) / \(count) を選択しました。矢印キーで移動、Deleteで削除できます。"
+        canvasFocusRequest += 1
+    }
+
     /// 上限を超える手書きは、始点と終点を保ったまま等間隔で間引く（描いた線を失敗で消さない）。
     static func decimated(_ points: [CGPoint], limit: Int) -> [CGPoint] {
         guard limit >= 2, points.count > limit else { return points }
@@ -217,8 +266,20 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         return result
     }
 
+    /// クリックのぶれを点の注釈にしない最小の大きさ（画像px、または長辺の1%の大きい方）。
+    private func isLongEnoughStroke(_ points: [CGPoint]) -> Bool {
+        guard let image, points.count >= 2 else { return false }
+        let width = CGFloat(image.image.width), height = CGFloat(image.image.height)
+        let xs = points.map { $0.x * width }, ys = points.map { $0.y * height }
+        return hypot(xs.max()! - xs.min()!, ys.max()! - ys.min()!) >= max(12, max(width, height) * 0.01)
+    }
+
     func addFreehand(points: [CGPoint]) {
-        guard editable(), finishDraft(), points.count >= 2 else { return }
+        guard editable() else { return }
+        guard isLongEnoughStroke(points.map(clamped)) else {
+            statusText = "画像の上をドラッグして手書きで囲んでください。"; return
+        }
+        guard finishDraft() else { return }
         let clampedPoints = Self.decimated(points.map(clamped), limit: 1_500)
         var note = CaptureAnnotation(kind: .freehand, start: clampedPoints.first!, end: clampedPoints.last!,
                                      color: selectedColor, points: clampedPoints)
@@ -232,6 +293,8 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
 
     func setColor(_ color: AnnotationColor) {
         selectedColor = color
+        // 作成ツール中の色は次の注釈用。置いた注釈の色は「選択」で変える。
+        guard tool == nil else { deselectUnlessDrafting(); return }
         guard editable(), let selectedID, let index = annotations.firstIndex(where: { $0.id == selectedID }) else { return }
         var next = annotations
         next[index].color = color
@@ -250,6 +313,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         }
         if finishDraft() {
             tool = nil
+            canvasFocusRequest += 1
         }
     }
     func cancelComment() {
@@ -302,7 +366,10 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         let outer = bounds.insetBy(dx: -6, dy: -6)
         guard outer.contains(pixel) else { return false }
         switch note.kind {
-        case .comment, .number:
+        case .comment:
+            // 本体と尻尾の形だけを当て、外接矩形の空きは下の注釈へ譲る。
+            return (try? CaptureAnnotationRenderer.commentContains(note, pixel: pixel, imageSize: size, tolerance: 6)) == true
+        case .number:
             return true
         case .rectangle:
             let inner = bounds.insetBy(dx: 12, dy: 12)

@@ -94,7 +94,7 @@ struct CaptureAnnotationEditorView: View {
 
     private func toolButton(_ kind: CaptureAnnotation.Kind?, title: String, symbol: String) -> some View {
         Button {
-            controller.tool = kind
+            controller.selectTool(kind)
             commentFocused = false
         } label: {
             Label(title, systemImage: symbol).font(.callout)
@@ -149,6 +149,8 @@ struct CaptureAnnotationEditorView: View {
                         .accessibilityLabel("画像に付けるコメント")
                     VStack(alignment: .leading, spacing: 8) {
                         Button("コメントを適用") { controller.applyComment() }
+                            .keyboardShortcut(.return, modifiers: .command)
+                            .help("コメントを適用（⌘Return）")
                             .disabled(!canEditComment || controller.isWorking
                                       || controller.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         Button("入力を取り消す") {
@@ -162,7 +164,7 @@ struct CaptureAnnotationEditorView: View {
                 if let selected = controller.selectedAnnotation {
                     Label(kindTitle(selected.kind) + "を選択中", systemImage: "checkmark.circle")
                         .font(.callout.weight(.medium))
-                    Text("「選択」でドラッグすると移動できます。画像を選択中はDeleteで削除、⌘Zで元に戻せます。")
+                    Text("「選択」でドラッグすると移動、色の変更ができます。画像を選択中は矢印キーで移動、Deleteで削除、⌘Zで元に戻せます。")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Button("選択した注釈を削除", role: .destructive) { controller.deleteSelected() }
@@ -173,6 +175,8 @@ struct CaptureAnnotationEditorView: View {
                 }
                 if let image = controller.image {
                     Divider()
+                    keyboardActions
+                    Divider()
                     Text("\(image.image.width) × \(image.image.height) px")
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
@@ -180,6 +184,22 @@ struct CaptureAnnotationEditorView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.automatic)
+    }
+
+    private var keyboardActions: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            Button("中央に追加（⌘N）") { controller.placeAtCenter() }
+                .keyboardShortcut("n", modifiers: .command)
+                .disabled(!controller.canPlaceAtCenter)
+                .help("選んでいるコメント・四角囲み・番号を画像の中央へ置きます")
+            Button("前の注釈を選択（⌘[）") { controller.selectAdjacent(-1) }
+                .keyboardShortcut("[", modifiers: .command)
+                .disabled(controller.annotations.isEmpty || controller.isWorking)
+            Button("次の注釈を選択（⌘]）") { controller.selectAdjacent(1) }
+                .keyboardShortcut("]", modifiers: .command)
+                .disabled(controller.annotations.isEmpty || controller.isWorking)
+        }
+        .font(.callout)
     }
 
     private var commentHelp: String {
@@ -231,7 +251,8 @@ struct CaptureAnnotationEditorView: View {
             Button("閉じる") { _ = controller.requestClose() }.disabled(controller.isWorking)
             Button("保存してコピー") { controller.saveAndCopy() }
                 .buttonStyle(.borderedProminent).disabled(!controller.canExport || controller.isWorking)
-                .help("注釈を焼き込んだPNGを別に保存してコピーします。原本は残ります。")
+                .keyboardShortcut("s", modifiers: .command)
+                .help("注釈を焼き込んだPNGを別に保存してコピーします（⌘S）。原本は残ります。")
         }
         .padding(.horizontal, 20).padding(.vertical, 14)
     }
@@ -266,6 +287,11 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
             scroll.contentView.scroll(to: .zero)
         }
         canvas.cancelGestureIfUnavailable()
+        if canvas.focusRequest != controller.canvasFocusRequest {
+            canvas.focusRequest = controller.canvasFocusRequest
+            // SwiftUIが本文欄を閉じ終えてから入力先を移す。
+            DispatchQueue.main.async { [weak canvas] in canvas?.window?.makeFirstResponder(canvas) }
+        }
         scroll.needsLayout = true
         scroll.layoutSubtreeIfNeeded()
         canvas.needsDisplay = true
@@ -311,6 +337,7 @@ private final class AnnotationScrollView: NSScrollView {
 private final class AnnotationCanvasView: NSView {
     weak var controller: CaptureAnnotationController?
     var actualPixels = false
+    var focusRequest = 0
     var viewportSize = CGSize(width: 480, height: 360)
     private var zoom: CGFloat = 1
     private var gestureStart: CGPoint?
