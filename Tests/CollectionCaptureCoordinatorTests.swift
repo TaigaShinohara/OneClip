@@ -55,7 +55,8 @@ struct CollectionCaptureCoordinatorTests {
             ("SECURITY-COLLECTION-03 external result images share acquisition and composition capacity", testExternalResultBudget),
             ("SECURITY-COLLECTION-04 result handoff counts live worker and retained completed images", testResultHandoffBudget),
             ("SECURITY-COLLECTION-05 acquisition rechecks newly occupied external capacity", testExternalAdoptionBudget),
-            ("ANNOTATION-COLLECTION-01 retained annotation budget includes completed PNGs and comparison candidates", testAnnotationRetention)
+            ("ANNOTATION-COLLECTION-01 retained annotation budget includes completed PNGs and comparison candidates", testAnnotationRetention),
+            ("STUCK-COLLECTION-01 a rejected confirmation closes the overlay and keeps sources", testRejectedConfirmationClosesOverlay)
         ]
         for (name, body) in groups {
             try await body()
@@ -872,6 +873,19 @@ struct CollectionCaptureCoordinatorTests {
     }
 
     @MainActor
+    static func testRejectedConfirmationClosesOverlay() async throws {
+        let h = try Harness(); defer { h.cleanUp() }
+        try await h.add()
+        h.coordinator.beginOrAdd()
+        let hidden = h.interface.hideSelectionCalls
+        h.interface.captureEntryBlocked = true
+        h.interface.selected?(try h.selection())
+        try expect(h.coordinator.phase == .ready && h.interface.hideSelectionCalls > hidden
+                   && h.coordinator.assets.count == 1 && h.capturer.calls == 1 && !h.slot.isOccupied,
+                   "Rejected confirmation left a dead overlay or changed sources")
+    }
+
+    @MainActor
     static func testReleasedOwner() async throws {
         let h = try Harness(); defer { h.cleanUp() }
         let interface = FakeInterface()
@@ -879,7 +893,7 @@ struct CollectionCaptureCoordinatorTests {
         var owner: CollectionCaptureCoordinator? = CollectionCaptureCoordinator(capturer: h.capturer, interface: interface,
             clipboard: h.clipboard, workSlot: h.slot, preferences: h.preferences,
             permissionCheck: { true }, protectedDataCheck: { true }, displayAtPointer: { display })
-        weak var weakOwner = owner
+        weak let weakOwner = owner
         owner?.beginOrAdd(); interface.selected?(try h.selection())
         try expect(h.slot.isOccupied, "Worker permit was not acquired")
         owner = nil

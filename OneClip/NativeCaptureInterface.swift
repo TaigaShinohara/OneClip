@@ -36,9 +36,15 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
     struct AnnotationServices {
         let blocksCapture: @MainActor () -> Bool
         let invalidate: @MainActor (CaptureEnvironmentEvent) -> Void
+        /// 編集中で受け付けられない操作の理由を示し、編集画面を前面へ戻す。
+        var explainBlocked: @MainActor (String) -> Void = { _ in }
         static var live: AnnotationServices {
             AnnotationServices(blocksCapture: { CaptureAnnotationController.shared.blocksCapture },
-                invalidate: { CaptureAnnotationController.shared.environmentDidChange($0) })
+                invalidate: { CaptureAnnotationController.shared.environmentDidChange($0) },
+                explainBlocked: {
+                    CaptureAnnotationController.shared.show()
+                    NativeCaptureInterface.shared.showFeedback($0)
+                })
         }
         static var isolated: AnnotationServices {
             AnnotationServices(blocksCapture: { false }, invalidate: { _ in })
@@ -75,6 +81,24 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
     var captureEntryBlocked: Bool {
         updateBlocksCapture?() == true || annotationServices.blocksCapture() || resultServices.blocksCapture() || settingsBlockCapture?() == true || collectionPresentationBlocksEntry || captureGuideWindow?.isVisible == true
             || usageGuideWindow?.isVisible == true || onboardingWindow?.isVisible == true || hasDiscardConfirmation
+    }
+    var captureBlockedExplanation: String {
+        if resultServices.blocksCapture() {
+            return "画像の保存が終わるまで操作できません。保存に失敗した場合は、メニューから再試行するか、保存せずに続けてください"
+        }
+        return "表示中の画面や処理を終えてから、もう一度選んでください"
+    }
+    func explainAnnotationBlock(_ message: String) {
+        guard annotationServices.blocksCapture() else { return }
+        annotationServices.explainBlocked(message)
+    }
+    func focusCapturePrompt() {
+        let window = permissionOwner == .single ? permissionWindow
+            : (captureGuideOwner == .single ? captureGuideWindow : nil)
+        guard let window else { return }
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
     }
     private var selectionWindow: SelectionWindow?
     private var selectionOwner: CaptureUIOwner?
@@ -584,7 +608,9 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
 
     func hideProblem() { problemWindow?.orderOut(nil) }
 
-    func showFeedback(_ message: String) {
+    func showFeedback(_ message: String) { showFeedback(message, duration: .seconds(2)) }
+
+    func showFeedback(_ message: String, duration: Duration) {
         feedbackRevision &+= 1
         let revision = feedbackRevision
         if feedbackWindow == nil {
@@ -612,7 +638,7 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         Task { @MainActor [weak self] in
-            try? await Task.sleep(for: .seconds(2))
+            try? await Task.sleep(for: duration)
             guard self?.feedbackRevision == revision else { return }
             self?.feedbackWindow?.orderOut(nil)
         }

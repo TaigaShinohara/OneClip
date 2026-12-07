@@ -54,7 +54,12 @@ struct SingleCaptureCoordinatorTests {
             ("UX-SINGLE-07 activation refreshes permission without starting capture", testPermissionRefresh),
             ("RESULT-SINGLE-01 exact PNG and clipboard result publish independently with retry identity", testCaptureResultPublication),
             ("RESULT-SINGLE-02 cancelled and obsolete results never publish", testCancelledResultPublication),
-            ("SECURITY-SINGLE-04 retained failed output and preview capacity are visible to shared owners", testRetainedResultBudget)
+            ("SECURITY-SINGLE-04 retained failed output and preview capacity are visible to shared owners", testRetainedResultBudget),
+            ("STUCK-SINGLE-01 hidden guide and permission windows can be recalled or cancelled", testPendingPromptRecall),
+            ("STUCK-SINGLE-02 blocked capture entries route to the editor or prompt instead of silence", testBlockedEntryRoute),
+            ("STUCK-SINGLE-03 blocked retry explains itself and keeps the image", testBlockedRetryExplains),
+            ("STUCK-SINGLE-04 cancelling a recopy keeps the retained image", testRecopyCancellationKeepsImage),
+            ("STUCK-SINGLE-05 an unresponsive cancelled capture explains how to recover", testStalledCancellation)
         ]
         for (name, body) in groups {
             try await body()
@@ -135,6 +140,8 @@ struct SingleCaptureCoordinatorTests {
         var environmentValidation: (@MainActor () -> Bool)?
         func validateCaptureEnvironment() -> Bool { environmentValidation?() ?? environmentAvailable }
         var guideCalls = 0
+        var focusPromptCalls = 0
+        func focusCapturePrompt() { focusPromptCalls += 1 }
         var hideGuideCalls = 0
         var guideStarted: (@MainActor () -> Void)?
         var guideCancelled: (@MainActor () -> Void)?
@@ -272,7 +279,8 @@ struct SingleCaptureCoordinatorTests {
 
         init(encoderFailures: Int = 0, pauseEncoder: Bool = false,
              guideSeen: Bool = true, pasteHintSeen: Bool = false,
-             limits: M0ImageLimits = .init(), pngByteCount: Int? = nil) throws {
+             limits: M0ImageLimits = .init(), pngByteCount: Int? = nil,
+             stallDelay: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(600)) }) throws {
             let display = try CaptureDisplaySnapshot(id: 41, frame: CGRect(x: -1_000, y: 0, width: 1_000, height: 800), scale: 2)
             let selection = try CaptureSelection(display: display, rect: CGRect(x: -990, y: 20, width: 8, height: 8))
             let interface = FakeInterface()
@@ -293,6 +301,7 @@ struct SingleCaptureCoordinatorTests {
                 displayAtPointer: { display },
                 preferences: preferences,
                 limits: limits,
+                stallDelay: stallDelay,
                 encode: { asset in try await encoder.encode(asset) })
             self.display = display
             self.selection = selection
@@ -898,9 +907,95 @@ struct SingleCaptureCoordinatorTests {
         let selection = try CaptureSelection(display: other, rect: mismatch.selection.rect)
         mismatch.interface.selected?(selection)
         await Task.yield()
-        try expect(mismatch.capturer.calls == 0 && mismatch.clipboard.calls == 0 && mismatch.coordinator.phase == .selecting,
-                   "Wrong-display selection reached capture")
+        try expect(mismatch.capturer.calls == 0 && mismatch.clipboard.calls == 0 && mismatch.coordinator.phase == .failure
+                   && mismatch.interface.hideSelectionCalls > 0, "Wrong-display selection reached capture or left a dead overlay")
         mismatch.coordinator.cancel()
+    }
+
+    @MainActor
+    static func testPendingPromptRecall() async throws {
+        let guide = try Harness(guideSeen: false)
+        guide.coordinator.showPendingPrompt()
+        try expect(guide.interface.focusPromptCalls == 0, "Idle state focused a prompt")
+        guide.coordinator.begin()
+        guide.coordinator.showPendingPrompt()
+        try expect(guide.coordinator.phase == .onboarding && guide.interface.focusPromptCalls == 1,
+                   "Guide could not be recalled")
+        guide.coordinator.cancel()
+        try expect(guide.coordinator.phase == .idle && guide.coordinator.canBegin, "Guide could not be cancelled")
+
+        let permission = try Harness()
+        permission.permissions.allowed = false
+        permission.coordinator.begin()
+        permission.coordinator.showPendingPrompt()
+        try expect(permission.coordinator.phase == .permission && permission.interface.focusPromptCalls == 1
+                   && permission.permissions.requestCalls == 0, "Permission window recall failed or requested access")
+        permission.coordinator.cancel()
+        try expect(permission.coordinator.phase == .idle && permission.coordinator.canBegin,
+                   "Permission guidance could not be cancelled")
+    }
+
+    @MainActor
+    static func testBlockedEntryRoute() async throws {
+        typealias Actions = OneClipModeActions
+        func route(_ canStart: Bool, editing: Bool = false, prompt: Bool = false, blocked: Bool = false) -> Actions.Entry {
+            Actions.entry(canStart: canStart, editing: editing, promptPending: prompt, interactionBlocked: blocked)
+        }
+        try expect(route(true) == .start, "Admissible entry did not start")
+        try expect(route(false, editing: true) == .showEditor, "Editing entry was silent")
+        try expect(route(false, prompt: true) == .showPrompt, "Pending prompt entry was silent")
+        try expect(route(false, editing: true, blocked: true) == .ignore, "Update or confirmation was bypassed")
+        try expect(route(false) == .ignore, "Unrelated block was redirected")
+    }
+
+    @MainActor
+    static func testBlockedRetryExplains() async throws {
+        let h = try Harness()
+        h.clipboard.mode = .rejected
+        try h.beginAndSelect()
+        await h.coordinator.waitForWorker()
+        h.interface.captureEntryBlocked = true
+        h.coordinator.retryCopy()
+        try expect(h.interface.feedback == [h.interface.captureBlockedExplanation] && h.clipboard.calls == 1
+                   && h.coordinator.hasRetainedImage && !h.coordinator.isWorking, "Blocked recopy was silent or ran")
+    }
+
+    @MainActor
+    static func testRecopyCancellationKeepsImage() async throws {
+        let h = try Harness()
+        h.clipboard.mode = .rejected
+        try h.beginAndSelect()
+        await h.coordinator.waitForWorker()
+        h.clipboard.mode = .accepted
+        h.coordinator.retryCopy()
+        try expect(h.coordinator.isRetryingCopy, "Recopy was not identified")
+        h.coordinator.cancel() // The queued worker has not run yet.
+        try expect(h.coordinator.hasRetainedImage && h.coordinator.phase == .failure
+                   && h.coordinator.problem?.clipboardMayHaveChanged == true, "Cancelling recopy discarded the image")
+        await h.coordinator.waitForWorker()
+        try expect(h.clipboard.calls == 1 && h.coordinator.hasRetainedImage && !h.coordinator.isWorking
+                   && !h.coordinator.isRetryingCopy, "Cancelled recopy wrote or stranded the worker")
+        h.coordinator.retryCopy()
+        await h.coordinator.waitForWorker()
+        try expect(h.clipboard.successfulWrites == 1 && !h.coordinator.hasRetainedImage && h.capturer.calls == 1,
+                   "Retained image could not be copied after cancellation")
+    }
+
+    @MainActor
+    static func testStalledCancellation() async throws {
+        let h = try Harness(stallDelay: {})
+        h.capturer.mode = .paused
+        try h.beginAndSelect()
+        try await waitUntil { h.capturer.pending != nil }
+        h.coordinator.cancel()
+        try await waitUntil { h.coordinator.statusText == SingleCaptureCoordinator.stalledCancellationText }
+        try expect(h.coordinator.phase == .cancelling && h.coordinator.isWorking && !h.coordinator.canBegin
+                   && h.interface.feedback == [SingleCaptureCoordinator.stalledCancellationText],
+                   "Stalled cancellation released the worker or gave no guidance")
+        try h.capturer.release()
+        await h.coordinator.waitForWorker()
+        try expect(h.coordinator.phase == .idle && h.coordinator.statusText == "取り消しました。コピーしていません"
+                   && h.clipboard.calls == 0, "Late return did not clear the stalled guidance")
     }
 
     @MainActor
@@ -1106,8 +1201,8 @@ struct SingleCaptureCoordinatorTests {
         idle.coordinator.begin()
         idle.interface.captureEntryBlocked = true
         idle.interface.selected?(idle.selection)
-        try expect(idle.capturer.calls == 0 && idle.clipboard.calls == 0,
-                   "Blocked selector confirmation started a worker")
+        try expect(idle.capturer.calls == 0 && idle.clipboard.calls == 0 && idle.coordinator.phase == .failure
+                   && idle.interface.hideSelectionCalls > 0, "Blocked selector confirmation started a worker or left a dead overlay")
         idle.coordinator.cancel()
 
         let noImage = try Harness()

@@ -58,11 +58,14 @@ protocol SingleCaptureInterface: AnyObject {
     var isOneClipActive: Bool { get }
     var captureEntryBlocked: Bool { get }
     var captureEnvironmentStatus: String { get }
+    var captureBlockedExplanation: String { get }
     func prepareCaptureEnvironment() -> Bool
     func validateCaptureEnvironment() -> Bool
     func showCaptureGuide(started: @escaping @MainActor () -> Void,
                           cancelled: @escaping @MainActor () -> Void)
     func hideCaptureGuide()
+    /// 表示中の単発の案内・許可ウインドウを前面へ戻す。内容と状態は変えない。
+    func focusCapturePrompt()
     func prepareForSelection() -> Bool
     func showSelection(on display: CaptureDisplaySnapshot,
                        selected: @escaping @MainActor (CaptureSelection) -> Void,
@@ -88,6 +91,10 @@ extension SingleCaptureInterface {
     func showCaptureGuide(started: @escaping @MainActor () -> Void,
                           cancelled: @escaping @MainActor () -> Void) { started() }
     func hideCaptureGuide() {}
+    func focusCapturePrompt() {}
+    var captureBlockedExplanation: String {
+        "表示中の画面や処理を終えてから、もう一度選んでください"
+    }
 }
 
 @MainActor
@@ -175,6 +182,10 @@ final class SingleCaptureCoordinator: ObservableObject {
     /// 失効で未コピー画像を破棄した案内。次の撮影か、利用者が閉じるまで残す。
     @Published private(set) var lossNotice: String?
     @Published private(set) var isWorking = false
+    /// 再コピー中だけ保持する直前の失敗内容。取消で画像を保持したまま戻すために使う。
+    @Published private var retryingProblem: SingleCaptureProblem?
+    var isRetryingCopy: Bool { retryingProblem != nil }
+    static let stalledCancellationText = "画面の取得が応答していません。続く場合はOneClipを終了して開き直してください"
 
     #if DEBUG
     // Fixed, in-memory test facts only. No screen contents, ranges or event history.
@@ -227,6 +238,8 @@ final class SingleCaptureCoordinator: ObservableObject {
     let securityTrace: CaptureSecurityTrace
     private var operationID: UUID?
     private var worker: Task<Void, Never>?
+    private let stallDelay: @Sendable () async throws -> Void
+    private var stallWatch: Task<Void, Never>?
     private var workerImageBytes = 0
     private var selectionDisplay: CaptureDisplaySnapshot?
     private var captureResultID = UUID()
@@ -252,6 +265,7 @@ final class SingleCaptureCoordinator: ObservableObject {
          preferences: CapturePreferences = .shared,
          limits: M0ImageLimits = .init(),
          securityTrace: CaptureSecurityTrace = .disabled,
+         stallDelay: @escaping @Sendable () async throws -> Void = { try await Task.sleep(for: .seconds(10)) },
          encode: (@Sendable (M0ImageAsset) async throws -> M0CompositionResult)? = nil) {
         self.workSlot = workSlot
         self.capturer = capturer
@@ -264,6 +278,7 @@ final class SingleCaptureCoordinator: ObservableObject {
         self.preferences = preferences
         self.limits = limits
         self.securityTrace = securityTrace
+        self.stallDelay = stallDelay
         if let encode {
             self.encode = { asset, _ in try await encode(asset) }
         } else {
@@ -379,8 +394,27 @@ final class SingleCaptureCoordinator: ObservableObject {
         begin(rememberOrigin: false) // Explicit retry; preserve the task's return target across hiding the guide.
     }
 
+    func showPendingPrompt() {
+        guard phase == .onboarding || phase == .permission, !isStopping, validateEnvironment() else { return }
+        interface.focusCapturePrompt()
+    }
+
     func cancel() {
         guard phase != .writing else { return }
+        // 再コピーの取消は処理だけを止める。保持中の画像の破棄は確認付きの「破棄…」だけが行う。
+        if let previous = retryingProblem, worker != nil, hasRetainedImage {
+            guard validateEnvironment() else { return }
+            operationID = nil
+            retryingProblem = nil
+            worker?.cancel()
+            problem = SingleCaptureProblem(stage: previous.stage,
+                                           message: "再コピーを取り消しました。取得画像は保持しています。",
+                                           clipboardMayHaveChanged: previous.clipboardMayHaveChanged)
+            phase = .failure
+            statusText = "未コピーの画像があります"
+            interface.showFeedback("再コピーを取り消しました。画像は保持しています")
+            return
+        }
         invalidate(message: worker == nil ? "取り消しました。コピーしていません" : "取り消しています…")
         if interface.isOneClipActive { interface.returnToExternalApplication() }
     }
@@ -397,10 +431,24 @@ final class SingleCaptureCoordinator: ObservableObject {
         worker?.cancel()
         retainedAsset = nil
         retainedPNG = nil
+        retryingProblem = nil
         problem = nil
         phase = worker == nil ? .idle : .cancelling
         statusText = message
         interface.dismissAll()
+        watchStalledCancellation()
+    }
+
+    /// 取得処理が戻らない間も枠は解放しない。理由と抜け出し方だけを一度案内する。
+    private func watchStalledCancellation() {
+        guard phase == .cancelling, worker != nil, !isStopping, stallWatch == nil else { return }
+        let delay = stallDelay
+        stallWatch = Task { [weak self] in
+            do { try await delay() } catch { return }
+            guard !Task.isCancelled, let self, self.phase == .cancelling, !self.isStopping else { return }
+            self.statusText = Self.stalledCancellationText
+            self.interface.showFeedback(Self.stalledCancellationText)
+        }
     }
 
     func environmentDidChange(_ event: CaptureEnvironmentEvent) {
@@ -440,7 +488,8 @@ final class SingleCaptureCoordinator: ObservableObject {
     }
 
     func retrySelection() {
-        guard !isWorking, !hasRetainedImage, !isStopping, !interface.captureEntryBlocked else { return }
+        guard !isWorking, !hasRetainedImage, !isStopping else { return }
+        guard !interface.captureEntryBlocked else { interface.showFeedback(interface.captureBlockedExplanation); return }
         interface.hideProblem()
         problem = nil
         phase = .idle
@@ -448,14 +497,17 @@ final class SingleCaptureCoordinator: ObservableObject {
     }
 
     func retryCopy() {
-        guard !isWorking, !isStopping, !interface.captureEntryBlocked else { return }
+        guard !isWorking, !isStopping else { return }
+        guard !interface.captureEntryBlocked else { interface.showFeedback(interface.captureBlockedExplanation); return }
         guard validateEnvironment(), let asset = retainedAsset else { return }
         interface.rememberExternalApplication()
         interface.hideProblem()
         let identifier = UUID()
         operationID = identifier
         let expectedCount = clipboard.changeCount
+        let previous = problem
         startWorker(identifier: identifier, expectedCount: expectedCount, existing: asset, request: nil)
+        if worker != nil { retryingProblem = previous }
     }
 
     func discard() {
@@ -492,14 +544,19 @@ final class SingleCaptureCoordinator: ObservableObject {
             // A cancelled quit must not leave a stale "capturing/selecting" notice behind.
             statusText = worker == nil ? Self.initialStatusText : "取り消しています…"
         }
+        retryingProblem = nil
+        watchStalledCancellation()
     }
 
     func waitForWorker() async { await worker?.value }
 
     private func confirm(_ selection: CaptureSelection, operationID identifier: UUID) {
-        guard phase == .selecting, self.operationID == identifier, worker == nil,
-              !interface.captureEntryBlocked,
-              selection.display == selectionDisplay else { return }
+        guard phase == .selecting, self.operationID == identifier else { return }
+        // 選択画面は確定後の入力を受け付けないため、ここから先は必ず閉じて結果を示す。
+        guard worker == nil, !interface.captureEntryBlocked, selection.display == selectionDisplay else {
+            fail("ほかの操作と重なったため、撮影せずに中止しました。もう一度選んでください。", stage: .selection)
+            return
+        }
         guard validateEnvironment(), self.operationID == identifier else { return }
         let geometry: RegionCapturePlan
         do { geometry = try RegionGeometry.plan(selection: selection, filterScale: selection.display.scale) }
@@ -570,9 +627,14 @@ final class SingleCaptureCoordinator: ObservableObject {
                 self.workerImageBytes = 0
                 self.worker = nil
                 self.isWorking = false
+                self.retryingProblem = nil
+                self.stallWatch?.cancel()
+                self.stallWatch = nil
                 if self.phase == .cancelling {
                     self.phase = .idle
-                    if self.statusText == "取り消しています…" { self.statusText = "取り消しました。コピーしていません" }
+                    if self.statusText == "取り消しています…" || self.statusText == Self.stalledCancellationText {
+                        self.statusText = "取り消しました。コピーしていません"
+                    }
                 }
             }
             do {

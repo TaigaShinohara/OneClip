@@ -136,7 +136,11 @@ struct CaptureResultControllerTests {
         print("PASS RESULT-17 Posting does nothing while guarded or after invalidation")
         try await testPostUsesEditingCopy(root: root, png: png)
         print("PASS RESULT-18 Posting copies the Preview editing copy and never falls back to the original")
-        print("PASS 18 result groups; synthetic files, disabled previews and injected launch services only")
+        var guided: [String] = []
+        CaptureResultController.SocialPostServices.live(guide: { guided.append($0) }).announce("⌘Vで画像を貼り付けて投稿")
+        try expect(guided == ["⌘Vで画像を貼り付けて投稿"], "Post guidance did not reach the on-screen presenter")
+        print("PASS RESULT-19 live post guidance goes to the visible presenter")
+        print("PASS 19 result groups; synthetic files, disabled previews and injected launch services only")
     }
 
     static func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
