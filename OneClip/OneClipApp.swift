@@ -59,8 +59,13 @@ struct OneClipApp: App {
                 Label("範囲をコピー", systemImage: "viewfinder")
             }
                 .disabled(!OneClipModeActions.canStartSingle)
-            if capture.isWorking || capture.phase == .selecting {
-                Button("撮影を取り消す") { capture.cancel() }
+            if capture.phase == .onboarding || capture.phase == .permission {
+                Button(capture.phase == .onboarding ? "撮影の案内を表示…" : "画面収録の許可画面を表示…") {
+                    capture.showPendingPrompt()
+                }
+            }
+            if capture.isWorking || [.selecting, .onboarding, .permission].contains(capture.phase) {
+                Button(capture.isRetryingCopy ? "再コピーを取り消す" : "撮影を取り消す") { capture.cancel() }
                     .disabled(capture.phase == .writing)
             }
             if capture.problem != nil {
@@ -111,7 +116,7 @@ struct OneClipApp: App {
             }
                 .disabled(capture.isWorking || capture.phase == .selecting || capture.phase == .permission || capture.phase == .onboarding || NativeCaptureInterface.shared.hasDiscardConfirmation || collection.isWorking || collection.phase == .selecting || collection.phase == .onboarding || collection.phase == .permission || NativeCaptureInterface.shared.collectionPresentationBlocksEntry)
                 .keyboardShortcut(",")
-            Button("使い方…") { NativeCaptureInterface.shared.showUsageGuide() }
+            Button("使い方…") { OneClipModeActions.usageGuide() }
                 .disabled(NativeCaptureInterface.shared.hasDiscardConfirmation || capture.isWorking || collection.isWorking
                           || capture.phase == .selecting || collection.phase == .selecting)
             #if DEBUG
@@ -297,11 +302,11 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
         }.store(in: &stateSubscriptions)
         let keys = ProductHotKeyController.shared
         keys.deliveryAllowed = {
-            OneClipModeActions.canStartSingle
+            OneClipModeActions.entry(canStart: OneClipModeActions.canStartSingle) != .ignore
         }
         keys.onPressed = { OneClipModeActions.single() }
         keys.collectionDeliveryAllowed = {
-            OneClipModeActions.canStartCollection
+            OneClipModeActions.entry(canStart: OneClipModeActions.canStartCollection) != .ignore
         }
         keys.onCollectionPressed = { OneClipModeActions.collection() }
         #if DEBUG
@@ -390,8 +395,9 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
         let interface = NativeCaptureInterface.shared
         if interface.hasDiscardConfirmation || interface.collectionConfirmationPending { return true }
         if capture.problem != nil { capture.showCurrentProblem() }
+        else if capture.phase == .onboarding || capture.phase == .permission { capture.showPendingPrompt() }
         else if collection.isActive || collection.invalidationNotice != nil { collection.showPanel() }
-        else if !capture.isWorking && !collection.isWorking && capture.phase != .selecting { interface.showUsageGuide() }
+        else if !capture.isWorking && !collection.isWorking && capture.phase != .selecting { OneClipModeActions.usageGuide() }
         return true
     }
 
@@ -433,12 +439,46 @@ enum OneClipModeActions {
         if collection.assets.count == 4 { return "集めた素材を確認…" }
         return collection.isActive ? "収集に追加…" : "集めてコピー…"
     }
+    /// 開始できない撮影操作を無言で捨てず、止めている画面へ案内する。
+    enum Entry: Equatable { case start, showEditor, showPrompt, ignore }
+    static func entry(canStart: Bool, editing: Bool, promptPending: Bool, interactionBlocked: Bool) -> Entry {
+        if canStart { return .start }
+        if interactionBlocked { return .ignore }
+        if editing { return .showEditor }
+        return promptPending ? .showPrompt : .ignore
+    }
+    static func entry(canStart: Bool) -> Entry {
+        let phase = SingleCaptureCoordinator.shared.phase
+        return entry(canStart: canStart, editing: CaptureAnnotationController.shared.blocksCapture,
+                     promptPending: phase == .onboarding || phase == .permission,
+                     interactionBlocked: AppUpdateController.shared.isInstalling
+                        || NativeCaptureInterface.shared.hasDiscardConfirmation
+                        || NativeCaptureInterface.shared.collectionConfirmationPending)
+    }
+    private static func explain(_ entry: Entry, editorMessage: String) {
+        switch entry {
+        case .showEditor: NativeCaptureInterface.shared.explainAnnotationBlock(editorMessage)
+        case .showPrompt: SingleCaptureCoordinator.shared.showPendingPrompt()
+        case .start, .ignore: break
+        }
+    }
+    private static let editingCaptureMessage = "コメント・記号の編集中は撮影できません。編集画面を閉じてください"
     static func single() {
-        guard canStartSingle else { return }
+        let route = entry(canStart: canStartSingle)
+        guard route == .start else { explain(route, editorMessage: editingCaptureMessage); return }
         SingleCaptureCoordinator.shared.begin()
     }
+    static func usageGuide() {
+        let route = entry(canStart: false)
+        guard route == .ignore else {
+            explain(route, editorMessage: "コメント・記号の編集中は使い方を開けません。編集画面を閉じてください")
+            return
+        }
+        NativeCaptureInterface.shared.showUsageGuide()
+    }
     static func collection() {
-        guard canStartCollection else { return }
+        let route = entry(canStart: canStartCollection)
+        guard route == .start else { explain(route, editorMessage: editingCaptureMessage); return }
         #if DEBUG
         if M2FailureLab.isEnabled { return }
         #endif

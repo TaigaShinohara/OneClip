@@ -26,6 +26,7 @@ struct CaptureEnvironmentIntegrationTests {
             ("ENV-12 nine native routes fence actual annotation load and render workers", testRealAnnotationWorkerRoutes),
             ("ENV-13 only a real screen configuration change invalidates", testScreenConfiguration),
             ("ENV-14 loss notices name what was discarded and idle owners stay quiet", testLossNotices),
+            ("STUCK-ENV-01 editor blocks explain themselves and saving names its recovery", testBlockedExplanations),
             ("UPDATE-ENV-01 installation lock blocks both capture modes and restores admission", testUpdateInstallationAdmission)
         ]
         for (name, body) in groups {
@@ -657,6 +658,29 @@ struct CaptureEnvironmentIntegrationTests {
 
     /// The update lock is an isolated dependency. This test never constructs the
     /// shared updater, performs a network check, or invokes an installer or real UI.
+    @MainActor
+    static func testBlockedExplanations() async throws {
+        final class Explained { var messages: [String] = [] }
+        let explained = Explained()
+        final class State { var editing = false; var saving = false }
+        let state = State()
+        let cg = SessionBackend(), sc = ConsoleBackend()
+        let native = NativeCaptureInterface(environmentSources: .init(workspace: NotificationCenter(), application: NotificationCenter()),
+            sessionBackend: cg.backend, consoleBackend: sc.backend, startMonitoring: false,
+            resultServices: .init(blocksCapture: { state.saving }, invalidate: { _ in }, dismissPreview: {}),
+            annotationServices: .init(blocksCapture: { state.editing }, invalidate: { _ in },
+                                      explainBlocked: { explained.messages.append($0) }))
+        native.explainAnnotationBlock("unused")
+        try expect(explained.messages.isEmpty, "Idle editor was brought forward")
+        state.editing = true
+        native.explainAnnotationBlock("editing")
+        try expect(explained.messages == ["editing"], "Editing block was silent")
+        let general = native.captureBlockedExplanation
+        state.saving = true
+        try expect(native.captureBlockedExplanation != general && native.captureBlockedExplanation.contains("保存"),
+                   "Pending save did not explain why recopy waits")
+    }
+
     @MainActor
     static func testUpdateInstallationAdmission() async throws {
         final class UpdateLock { var isInstalling = false }

@@ -93,17 +93,18 @@ final class CaptureResultController: ObservableObject {
         let announce: @MainActor @Sendable (String) -> Void
         let presentError: (@MainActor @Sendable (String, String) -> Void)?
 
-        static var live: SocialPostServices {
+        /// `guide` は投稿画面を開いた後の案内。画面表示と読み上げの両方を担う。
+        static func live(guide: @escaping @MainActor @Sendable (String) -> Void = {
+            // ブラウザが前面になるまでの時間を含めて読めるように、通常より長く残す。
+            NativeCaptureInterface.shared.showFeedback($0, duration: .seconds(6))
+        }) -> SocialPostServices {
             SocialPostServices(copy: { png in
                     let clipboard = GeneralCaptureClipboard()
                     return clipboard.writePNG(png, expectedChangeCount: clipboard.changeCount).writeAccepted
                 }, open: { NSWorkspace.shared.open($0) },
                 isBlocked: {
                     AppUpdateController.shared.isInstalling || CaptureAnnotationController.shared.blocksCapture
-                }, announce: { text in
-                    NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                                         userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
-                }, presentError: nil)
+                }, announce: guide, presentError: nil)
         }
     }
 
@@ -176,7 +177,7 @@ final class CaptureResultController: ObservableObject {
          saver: (@Sendable (Data) throws -> URL)? = nil,
          opener: (@MainActor (URL) -> Void)? = nil,
          previewServices: PreviewServices = .live,
-         postServices: SocialPostServices = .live,
+         postServices: SocialPostServices = .live(),
          preferences: CapturePreferences = .shared) {
         self.archive = archive
         self.previewsEnabled = previewsEnabled

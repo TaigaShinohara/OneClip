@@ -389,8 +389,13 @@ final class CollectionCaptureCoordinator: ObservableObject {
     }
 
     private func confirm(_ selection: CaptureSelection, token: UUID) {
-        guard phase == .selecting, revision == token, selection.display == selectionDisplay,
-              worker == nil, !interface.captureEntryBlocked, environmentAvailable() else { return }
+        guard phase == .selecting, revision == token else { return }
+        // 選択画面は確定後の入力を受け付けないため、ここから先は必ず閉じて結果を示す。
+        guard selection.display == selectionDisplay, worker == nil, !interface.captureEntryBlocked else {
+            fail("ほかの操作と重なったため、取得せずに中止しました。素材は保持しています。範囲を選び直してください")
+            return
+        }
+        guard environmentAvailable() else { return }
         do {
             let geometry = try RegionGeometry.plan(selection: selection, filterScale: selection.display.scale)
             let (stride, overflow) = geometry.pixelWidth.multipliedReportingOverflow(by: 4)
