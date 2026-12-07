@@ -10,8 +10,6 @@ import OneClipAgentCore
 // Contract: docs/AGENT_GUIDE.md. All machine output is one JSON envelope on
 // stdout; human notes go to stderr. Reads are side-effect free.
 
-let appVersion = "1.0.1"
-let appBuild = "4"
 let agentLevel = 1
 
 struct Options {
@@ -25,6 +23,8 @@ struct Options {
     var bundleID: String = "local.OneClip"
     var limit: Int = 50
     var testData = false
+    var all = false
+    var appPath: String?
     var help = false
     var positionals: [String] = []
 }
@@ -36,7 +36,7 @@ USAGE:
   oneclip-agent <command> [arguments] [flags]
 
 COMMANDS:
-  status                 App version, data locations, archive summary (read)
+  status                 Installed app version, data locations, archive summary (read)
   list                   List saved captures (read)
   get <id>               Show one saved capture's metadata (read)
   settings list          List known preference keys and values (read)
@@ -46,6 +46,7 @@ COMMANDS:
   verify                 Verify archive integrity (read)
   export <id> --to <dir> Copy a saved capture out of the archive (write)
   delete <id> --yes      Move a saved capture to .trash (write, recoverable)
+  purge <id>|--all --yes Permanently remove files from .trash (write, NOT recoverable)
   seed                   Create deterministic test fixtures (test roots only)
   reset --test-data      Clear a seeded test root (test roots only)
 
@@ -56,9 +57,11 @@ COMMON FLAGS:
                          Env: ONECLIP_AGENT_ROOT
   --timeout <sec>        Scan timeout (default 30)
   --dry-run              Report what a write would do, without doing it
-  --yes                  Confirm a destructive write (required for delete)
+  --yes                  Confirm a destructive write (required for delete and purge)
   --idempotency-key <k>  Make a write safe to retry: same key returns the
-                         first result instead of duplicating the operation
+                         first result instead of duplicating the operation.
+                         Reusing it for another ID or destination is a conflict
+  --app <OneClip.app>    App bundle status reads the version from (default: standard locations)
   --help                 Show help for the command
 
 EXIT CODES: 0 success / 1 input error / 2 app failure / 3 permission / 4 not found
@@ -66,7 +69,7 @@ Image contents are never printed. Items are metadata only.
 """
 
 let commandHelp: [String: String] = [
-    "status": "status — app version, data root, archive counts, preference domains, history availability.\nExample: oneclip-agent status --json",
+    "status": "status [--app <OneClip.app>] — installed app version (null when it cannot be read), data root, archive counts, preference domains, history availability.\nExample: oneclip-agent status --json",
     "list": "list — all saved captures with stable IDs, kind (original/edited), filename timestamp and size.\nExample: oneclip-agent list --json",
     "get": "get <id> — metadata for one saved capture, including its file path and PNG signature check.\nExample: oneclip-agent get 11111111-1111-4111-8111-111111111111 --json",
     "settings": "settings list | settings get <key> [--bundle-id <id>] — read the app's preferences domain (default local.OneClip). Binary values are reported as presence + byte count.\nExample: oneclip-agent settings get OneClip.hasSeenWelcome --json",
@@ -75,6 +78,7 @@ let commandHelp: [String: String] = [
     "verify": "verify — archive integrity: filename grammar, PNG signatures, no symlinks. Exit 2 when it fails.\nExample: oneclip-agent verify --json",
     "export": "export <id> --to <dir> [--dry-run] [--idempotency-key <k>] — copy a saved capture to a directory. Never overwrites.\nExample: oneclip-agent export <id> --to ~/Desktop/out --dry-run",
     "delete": "delete <id> --yes [--dry-run] [--idempotency-key <k>] — move a saved capture into Captures/.trash (recoverable). --yes is required.\nExample: oneclip-agent delete <id> --yes",
+    "purge": "purge <id> | purge --all, with --yes [--dry-run] [--idempotency-key <k>] — permanently remove files that delete moved into Captures/.trash. Cannot be undone. --dry-run lists them.\nExample: oneclip-agent purge --all --dry-run",
     "seed": "seed — create deterministic fixture captures in an explicit --root test directory. Refuses the real data root.\nExample: oneclip-agent seed --root /tmp/oneclip-test",
     "reset": "reset --test-data — remove fixtures and CLI history from a seeded test root. Requires the seed marker; refuses the real data root.\nExample: oneclip-agent reset --test-data --root /tmp/oneclip-test",
 ]
@@ -115,6 +119,8 @@ func parseOptions(_ args: [String]) throws -> (command: [String], options: Optio
             }
             options.limit = limit
         case "--test-data": options.testData = true
+        case "--all": options.all = true
+        case "--app": options.appPath = try value(after: arg)
         default:
             if arg.hasPrefix("--") {
                 throw AgentError.invalidInput("Unknown flag: \(arg). See --help for supported flags.")
@@ -186,16 +192,19 @@ func run(command: [String], options: Options, requestID: String) throws -> (Agen
     }
 
     /// Runs a write command with idempotency replay + history recording.
-    func write(_ name: String, body: () throws -> AgentJSONValue) throws -> (AgentJSONValue, [(String, AgentJSONValue)]) {
-        if let key = options.idempotencyKey, !options.dryRun,
-           let prior = history.successfulEntry(idempotencyKey: key, command: name), let summary = prior.summary {
+    func write(_ name: String, request: [(String, AgentJSONValue)] = [],
+               body: () throws -> AgentJSONValue) throws -> (AgentJSONValue, [(String, AgentJSONValue)]) {
+        let request = AgentJSONValue.object(request)
+        if let key = options.idempotencyKey,
+           let prior = try history.replay(idempotencyKey: key, command: name, request: request),
+           !options.dryRun, let summary = prior.summary {
             return (summary, [("idempotent_replay", .bool(true))])
         }
         do {
             let result = try body()
             if !options.dryRun {
                 history.append(command: name, requestID: requestID, ok: true, errorCode: nil,
-                               idempotencyKey: options.idempotencyKey, summary: result)
+                               idempotencyKey: options.idempotencyKey, request: request, summary: result)
             }
             return (result, [])
         } catch let error as AgentError {
@@ -203,10 +212,14 @@ func run(command: [String], options: Options, requestID: String) throws -> (Agen
             // anywhere, including the history file.
             if !options.dryRun && error.code != .productionGuard {
                 history.append(command: name, requestID: requestID, ok: false, errorCode: error.code.rawValue,
-                               idempotencyKey: options.idempotencyKey, summary: nil)
+                               idempotencyKey: options.idempotencyKey, request: request, summary: nil)
             }
             throw error
         }
+    }
+
+    if options.all && head != "purge" {
+        throw AgentError.invalidInput("--all is only supported by purge.")
     }
 
     switch head {
@@ -219,10 +232,15 @@ func run(command: [String], options: Options, requestID: String) throws -> (Agen
                      ("present", .bool(PreferencesReader(store: store).domainExists(bundleID: bundleID)))])
         }
         let historyInfo = history.entries(limit: 0)
+        let apps = options.appPath.map { [URL(fileURLWithPath: ($0 as NSString).expandingTildeInPath)] }
+            ?? AppBundleInfo.standardLocations
+        let app = AppBundleInfo.find(bundleID: options.bundleID, candidates: apps)
         return (.object([
             ("app", .string("OneClip")),
-            ("app_version", .string(appVersion)),
-            ("build", .string(appBuild)),
+            ("app_version", app.map { .string($0.version) } ?? .null),
+            ("build", app.map { .string($0.build) } ?? .null),
+            ("app_version_source", .string(app == nil ? "unknown" : "app_bundle")),
+            ("app_path", app.map { .string($0.path) } ?? .null),
             ("agent_level", .int(agentLevel)),
             ("root", .string(store.root.path)),
             ("is_default_root", .bool(store.isDefaultRoot)),
@@ -405,7 +423,8 @@ func run(command: [String], options: Options, requestID: String) throws -> (Agen
             throw AgentError.invalidInput("export requires --to <dir>.")
         }
         let destination = URL(fileURLWithPath: (destinationRaw as NSString).expandingTildeInPath, isDirectory: true)
-        return try write("export") {
+        return try write("export", request: [("id", .string(id)),
+                                             ("destination_directory", .string(HistoryStore.canonicalPath(destination)))]) {
             let item = try store.item(id: id, deadline: deadline)
             if options.dryRun {
                 return .object([("id", .string(item.id)), ("file_name", .string(item.fileName)),
@@ -425,7 +444,7 @@ func run(command: [String], options: Options, requestID: String) throws -> (Agen
                              message: "delete is destructive. Re-run with --yes to confirm, or --dry-run to preview.",
                              exitCode: .invalidInput)
         }
-        return try write("delete") {
+        return try write("delete", request: [("id", .string(id))]) {
             let item = try store.item(id: id, deadline: deadline)
             if options.dryRun {
                 return .object([("id", .string(item.id)), ("file_name", .string(item.fileName)),
@@ -434,6 +453,39 @@ func run(command: [String], options: Options, requestID: String) throws -> (Agen
             let trashPath = try store.quarantine(item: item)
             return .object([("id", .string(item.id)), ("file_name", .string(item.fileName)),
                             ("trash_path", .string(trashPath)), ("dry_run", .bool(false))])
+        }
+
+    case "purge":
+        let id: String?
+        if options.all {
+            guard options.positionals.isEmpty else {
+                throw AgentError.invalidInput("purge takes either <id> or --all, not both.")
+            }
+            id = nil
+        } else {
+            id = try requireID()
+        }
+        if !options.dryRun && !options.yes {
+            throw AgentError(code: .confirmationRequired,
+                             message: "purge permanently removes files. Re-run with --yes to confirm, or --dry-run to preview.",
+                             exitCode: .invalidInput)
+        }
+        let target: (String, AgentJSONValue) = id.map { ("id", .string($0)) } ?? ("all", .bool(true))
+        return try write("purge", request: [target]) {
+            let trash = try store.trashedItems(deadline: deadline)
+            let items = trash.items.filter { id == nil || $0.id == id }
+            if let id, items.isEmpty {
+                throw AgentError.notFound("No file in .trash with id \(id). purge only removes captures that delete moved there.",
+                                          details: ["id": .string(id)])
+            }
+            if !options.dryRun {
+                try store.purge(items)
+            }
+            return .object([("files", .array(items.map { .string($0.fileName) })),
+                            ("count", .int(items.count)),
+                            ("bytes", .int(items.reduce(0) { $0 + $1.bytes })),
+                            ("skipped_count", .int(trash.skipped)),
+                            ("dry_run", .bool(options.dryRun))])
         }
 
     case "seed":

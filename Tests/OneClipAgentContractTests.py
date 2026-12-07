@@ -8,6 +8,7 @@ platform-bound suites behave on machines without the toolchain.
 
 import json
 import os
+import plistlib
 import subprocess
 import tempfile
 import unittest
@@ -110,6 +111,81 @@ class OneClipAgentContractTests(unittest.TestCase):
 
         code, payload = run_cli(self.root, "list")
         self.assertEqual(payload["data"]["count"], 3)
+
+    def captures(self) -> Path:
+        return self.root / "Application Support" / "OneClip" / "Captures"
+
+    def assert_conflict(self, *args: str) -> None:
+        code, payload = run_cli(self.root, *args)
+        self.assertEqual(code, 2, payload)
+        self.assertEqual(payload["error"]["code"], "conflict")
+
+    def test_idempotency_key_is_bound_to_its_target(self) -> None:
+        key = ("--idempotency-key", "contract-delete-1")
+        code, first = run_cli(self.root, "delete", FIXTURE_ID, "--yes", *key)
+        self.assertEqual(code, 0, first)
+        code, replay = run_cli(self.root, "delete", FIXTURE_ID, "--yes", *key)
+        self.assertEqual(code, 0, replay)
+        self.assertTrue(replay["meta"]["idempotent_replay"])
+
+        # Another ID, command or preview under the same key must not report success.
+        self.assert_conflict("delete", EDITED_ID, "--yes", *key)
+        self.assert_conflict("delete", EDITED_ID, "--dry-run", *key)
+        self.assert_conflict("purge", FIXTURE_ID, "--yes", *key)
+        code, payload = run_cli(self.root, "get", EDITED_ID)
+        self.assertEqual(code, 0, payload)
+
+        out = Path(self._tmp.name) / "out"
+        other = Path(self._tmp.name) / "other"
+        export_key = ("--idempotency-key", "contract-export-2")
+        code, payload = run_cli(self.root, "export", EDITED_ID, "--to", str(out), *export_key)
+        self.assertEqual(code, 0, payload)
+        self.assert_conflict("export", EDITED_ID, "--to", str(other), *export_key)
+        self.assertFalse(other.exists())
+
+    def test_purge_is_confirmed_previewable_and_permanent(self) -> None:
+        run_cli(self.root, "delete", FIXTURE_ID, "--yes")
+        run_cli(self.root, "delete", EDITED_ID, "--yes")
+        trash = self.captures() / ".trash"
+
+        code, payload = run_cli(self.root, "purge", FIXTURE_ID)
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["error"]["code"], "confirmation_required")
+        code, payload = run_cli(self.root, "purge", "--yes")
+        self.assertEqual(code, 1)
+        self.assertEqual(payload["error"]["code"], "invalid_input")
+        code, payload = run_cli(self.root, "purge", "--all", "--dry-run")
+        self.assertEqual((code, payload["data"]["count"]), (0, 2), payload)
+        self.assertEqual(len(list(trash.iterdir())), 2)
+
+        code, payload = run_cli(self.root, "purge", FIXTURE_ID, "--yes")
+        self.assertEqual((code, payload["data"]["count"]), (0, 1), payload)
+        self.assertEqual(len(list(trash.iterdir())), 1)
+        code, payload = run_cli(self.root, "purge", FIXTURE_ID, "--yes")
+        self.assertEqual(code, 4, payload)
+
+        code, payload = run_cli(self.root, "purge", "--all", "--yes")
+        self.assertEqual((code, payload["data"]["count"]), (0, 1), payload)
+        self.assertEqual(list(trash.iterdir()), [])
+        code, payload = run_cli(self.root, "list")
+        self.assertEqual(payload["data"]["count"], 2)
+
+    def test_status_version_comes_from_app_bundle_or_is_unknown(self) -> None:
+        app = Path(self._tmp.name) / "OneClip.app"
+        code, payload = run_cli(self.root, "status", "--app", str(app))
+        self.assertEqual(code, 0, payload)
+        self.assertEqual(payload["data"]["app_version_source"], "unknown")
+        self.assertIsNone(payload["data"]["app_version"])
+        self.assertIsNone(payload["data"]["build"])
+
+        (app / "Contents").mkdir(parents=True)
+        with (app / "Contents" / "Info.plist").open("wb") as handle:
+            plistlib.dump({"CFBundleIdentifier": "local.OneClip",
+                           "CFBundleShortVersionString": "9.8.7", "CFBundleVersion": "65"}, handle)
+        code, payload = run_cli(self.root, "status", "--app", str(app))
+        data = payload["data"]
+        self.assertEqual((data["app_version_source"], data["app_version"], data["build"]),
+                         ("app_bundle", "9.8.7", "65"))
 
     def test_history_records_writes_only(self) -> None:
         run_cli(self.root, "list")

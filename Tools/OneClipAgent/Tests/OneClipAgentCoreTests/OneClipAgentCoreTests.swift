@@ -122,8 +122,9 @@ final class OneClipAgentCoreTests: XCTestCase {
         XCTAssertEqual(scan.items.count, 0)
     }
 
-    func testHistoryRoundTripAndIdempotencyLookup() {
+    func testHistoryRoundTripAndIdempotencyLookup() throws {
         let history = HistoryStore(store: store)
+        // No `request`: the shape written by earlier builds.
         history.append(command: "export", requestID: "req-1", ok: true, errorCode: nil,
                        idempotencyKey: "key-1",
                        summary: .object([("id", .string("abc")), ("destination", .string("/tmp/x.png"))]))
@@ -132,10 +133,62 @@ final class OneClipAgentCoreTests: XCTestCase {
         let result = history.entries(limit: 0)
         XCTAssertEqual(result.entries.count, 2)
         XCTAssertEqual(result.skippedLines, 0)
-        let hit = history.successfulEntry(idempotencyKey: "key-1", command: "export")
-        XCTAssertNotNil(hit)
+        func request(_ id: String, _ directory: String) -> AgentJSONValue {
+            .object([("id", .string(id)),
+                     ("destination_directory", .string(HistoryStore.canonicalPath(URL(fileURLWithPath: directory))))])
+        }
+        let hit = try history.replay(idempotencyKey: "key-1", command: "export", request: request("abc", "/tmp"))
         XCTAssertEqual(hit?.summary, .object([("destination", .string("/tmp/x.png")), ("id", .string("abc"))]))
-        XCTAssertNil(history.successfulEntry(idempotencyKey: "key-1", command: "delete"))
+        XCTAssertNil(try history.replay(idempotencyKey: "key-2", command: "export", request: request("abc", "/tmp")))
+        for (command, other) in [("export", request("def", "/tmp")), ("export", request("abc", "/var")),
+                                 ("delete", AgentJSONValue.object([("id", .string("abc"))]))] {
+            XCTAssertThrowsError(try history.replay(idempotencyKey: "key-1", command: command, request: other)) { error in
+                XCTAssertEqual((error as? AgentError)?.code, .conflict)
+            }
+        }
+    }
+
+    func testPurgeRemovesOnlyTrashedCaptures() throws {
+        _ = try TestFixtures.seed(store: store)
+        let first = try store.item(id: "11111111-1111-4111-8111-111111111111", deadline: deadline)
+        _ = try store.quarantine(item: first)
+        try TestFixtures.pngData.write(to: store.capturesDirectory.appendingPathComponent(first.fileName))
+        _ = try store.quarantine(item: first) // collides, gets "-2"
+        let outside = tempRoot.appendingPathComponent("keep.png")
+        try Data([1]).write(to: outside)
+        try FileManager.default.createSymbolicLink(
+            at: store.trashDirectory.appendingPathComponent(TestFixtures.fileNames[1]), withDestinationURL: outside)
+        try Data([1]).write(to: store.trashDirectory.appendingPathComponent("foreign.txt"))
+
+        let trash = try store.trashedItems(deadline: deadline)
+        XCTAssertEqual(trash.items.map(\.id), [first.id, first.id])
+        XCTAssertEqual(trash.skipped, 2)
+        try store.purge(trash.items)
+        XCTAssertEqual(try store.trashedItems(deadline: deadline).items.count, 0)
+        XCTAssertTrue(FileManager.default.fileExists(atPath: outside.path))
+        XCTAssertEqual(try store.scan(deadline: deadline).items.count, 3)
+    }
+
+    func testPurgeRefusesSymlinkedTrash() throws {
+        _ = try TestFixtures.seed(store: store)
+        try FileManager.default.createSymbolicLink(at: store.trashDirectory,
+                                                   withDestinationURL: store.capturesDirectory)
+        XCTAssertThrowsError(try store.trashedItems(deadline: deadline)) { error in
+            XCTAssertEqual((error as? AgentError)?.code, .permissionDenied)
+        }
+    }
+
+    func testAppBundleInfoRequiresMatchingBundle() throws {
+        let app = tempRoot.appendingPathComponent("OneClip.app", isDirectory: true)
+        let contents = app.appendingPathComponent("Contents", isDirectory: true)
+        try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
+        let info: [String: Any] = ["CFBundleIdentifier": "local.OneClip",
+                                   "CFBundleShortVersionString": "9.8.7", "CFBundleVersion": "65"]
+        try PropertyListSerialization.data(fromPropertyList: info, format: .xml, options: 0)
+            .write(to: contents.appendingPathComponent("Info.plist"))
+        XCTAssertEqual(AppBundleInfo.find(bundleID: "local.OneClip", candidates: [app])?.version, "9.8.7")
+        XCTAssertNil(AppBundleInfo.find(bundleID: "com.example.other", candidates: [app]))
+        XCTAssertNil(AppBundleInfo.find(bundleID: "local.OneClip", candidates: [tempRoot]))
     }
 
     func testPreferencesRendering() throws {
