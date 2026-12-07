@@ -5,6 +5,8 @@ Never signs, launches, installs, publishes, changes quarantine, or reads credent
 Tool diagnostics, paths and signer identities never enter the JSON report. The
 old single-executable policy remains separate and unchanged. This policy permits
 only Sparkle's five known nested code owners and fixed framework aliases.
+The update public key is pinned. A candidate's build must exceed every build in
+the appcast; --release-state published instead re-checks a build listed there.
 """
 import argparse
 import base64
@@ -19,6 +21,7 @@ import re
 import stat
 import struct
 import sys
+from xml.etree import ElementTree
 
 _SPEC = importlib.util.spec_from_file_location(
     "oneclip_minimal_distribution_policy", Path(__file__).with_name("verify_distribution.py"))
@@ -32,6 +35,13 @@ checked_tool = minimal.checked_tool
 POLICY = "oneclip-sparkle-2.10.1-v1"
 MANIFEST_ALGORITHM = "oneclip-update-bundle-manifest-sha256-v1"
 FEED_URL = "https://raw.githubusercontent.com/TaigaShinohara/OneClip/main/updates/appcast.xml"
+# Installed clients only trust this key. Rotating it is a deliberate, reviewed change.
+PUBLIC_ED_KEY = "mpdaegPUDzWLyKL1bQopkhKzlCLC4VQebO6VOhvfKKc="
+APPCAST = Path(__file__).resolve().parents[1] / "updates/appcast.xml"
+MAX_APPCAST_BYTES = 1024 * 1024
+SPARKLE_NAMESPACE = "{http://www.andymatuschak.org/xml-namespaces/sparkle}"
+RELEASE_STATES = ("candidate", "published")
+BUILD_PATTERN = r"[1-9][0-9]{0,17}"
 FRAMEWORK = "Contents/Frameworks/Sparkle.framework"
 VERSION = FRAMEWORK + "/Versions/B"
 ALIASES = {FRAMEWORK + "/Versions/Current": "B"}
@@ -55,7 +65,7 @@ BUNDLE_INFOS = (
 )
 
 SAFE_FAILURES = frozenset("""
-app_invalid approved_bundle_id_required approved_team_required architecture_unsupported
+app_invalid appcast_invalid approved_bundle_id_required approved_team_required architecture_unsupported
 artifact_changed artifact_or_result_unreadable autoupdate_application_identifier_required
 bundle_entry_limit bundle_entry_unsupported bundle_metadata_invalid bundle_unreadable
 developer_id_required entitlements_missing_or_ambiguous entitlement_identity_mismatch
@@ -63,12 +73,12 @@ executable_invalid executable_not_allowed executable_type_invalid explicit_stage
 framework_alias_missing gatekeeper_disabled_or_unknown hardened_runtime_required
 known_executable_missing manual_only_update_settings_required metadata_invalid
 metadata_missing_or_ambiguous nested_code_not_allowed notarized_policy_verdict_required
-plist_invalid plist_missing_or_ambiguous plist_missing_or_oversized plist_not_dictionary
+plist_invalid plist_missing_or_ambiguous plist_missing_or_oversized plist_not_dictionary published_build_not_in_appcast
 sandbox_required secure_timestamp_required secure_update_setting_required signed_feed_expiry_forbidden
 signer_or_identifier_mismatch sparkle_bundle_version_or_identity_mismatch sparkle_mach_names_mismatch
 symlink_not_allowed tool_output_limit tool_rejected tool_result_invalid tool_timeout tool_unavailable
-unexpected_entitlement universal_release_required update_channel_invalid update_feed_mismatch
-update_public_key_invalid update_version_invalid verification_unexpected_error
+unexpected_entitlement universal_release_required update_build_not_newer update_channel_invalid update_feed_mismatch
+update_public_key_invalid update_public_key_mismatch update_version_invalid verification_unexpected_error
 """.split())
 
 
@@ -90,6 +100,8 @@ class Artifact:
     bundle_id: str
     codes: tuple
     digest: bytes
+    build: str
+    display: str
 
 
 def _read_info(path):
@@ -104,7 +116,7 @@ def validate_settings(info, bundle_id):
         raise VerificationFailure("bundle_metadata_invalid")
     build = info.get("CFBundleVersion")
     display = info.get("CFBundleShortVersionString")
-    if (type(build) is not str or not re.fullmatch(r"[1-9][0-9]{0,17}", build) or int(build) < 2
+    if (type(build) is not str or not re.fullmatch(BUILD_PATTERN, build) or int(build) < 2
             or type(display) is not str or len(display) > 64
             or not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?(?:\+[0-9A-Za-z]+(?:[.-][0-9A-Za-z]+)*)?", display)):
         raise VerificationFailure("update_version_invalid")
@@ -118,6 +130,8 @@ def validate_settings(info, bundle_id):
             raise ValueError()
     except (ValueError, TypeError):
         raise VerificationFailure("update_public_key_invalid") from None
+    if key != PUBLIC_ED_KEY:
+        raise VerificationFailure("update_public_key_mismatch")
     required_true = ("SUEnableInstallerLauncherService", "SUEnableDownloaderService",
                      "SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction")
     required_false = ("SUEnableAutomaticChecks", "SUAutomaticallyUpdate", "SUAllowsAutomaticUpdates",
@@ -128,6 +142,43 @@ def validate_settings(info, bundle_id):
         raise VerificationFailure("manual_only_update_settings_required")
     if type(info.get("SUSignedFeedFailureExpirationInterval")) is not int or info["SUSignedFeedFailureExpirationInterval"] != 0:
         raise VerificationFailure("signed_feed_expiry_forbidden")
+
+
+def appcast_builds(path):
+    """Return {build: display version} for every channel; anything unclear fails closed."""
+    try:
+        with Path(path).open("rb") as handle:
+            data = handle.read(MAX_APPCAST_BYTES + 1)
+        if len(data) > MAX_APPCAST_BYTES or b"<!DOCTYPE" in data or b"<!ENTITY" in data:
+            raise ValueError()
+        builds = {}
+        for item in ElementTree.fromstring(data.decode("utf-8")).iter("item"):
+            values = []
+            for name in ("version", "shortVersionString"):
+                found = [element.text for element in item.findall(SPARKLE_NAMESPACE + name)]
+                found += [element.get(SPARKLE_NAMESPACE + name) for element in item.findall("enclosure")
+                          if element.get(SPARKLE_NAMESPACE + name) is not None]
+                if len(found) != 1 or type(found[0]) is not str:
+                    raise ValueError()
+                values.append(found[0])
+            build, display = values
+            if not re.fullmatch(BUILD_PATTERN, build) or int(build) in builds:
+                raise ValueError()
+            builds[int(build)] = display
+        if not builds:
+            raise ValueError()
+        return builds
+    except (OSError, ValueError, ElementTree.ParseError):
+        raise VerificationFailure("appcast_invalid") from None
+
+
+def validate_release_build(artifact, appcast, release_state):
+    builds = appcast_builds(appcast)
+    if release_state == "published":
+        if builds.get(int(artifact.build)) != artifact.display:
+            raise VerificationFailure("published_build_not_in_appcast")
+    elif int(artifact.build) <= max(builds):
+        raise VerificationFailure("update_build_not_newer")
 
 
 def _thin(handle, offset, size, expected_type):
@@ -205,7 +256,8 @@ def inspect_artifact(app, bundle_id):
                 raise VerificationFailure("bundle_entry_limit")
     if not REQUIRED_ALIASES.issubset(links):
         raise VerificationFailure("framework_alias_missing")
-    validate_settings(_read_info(root / "Contents/Info.plist"), bundle_id)
+    main_info = _read_info(root / "Contents/Info.plist")
+    validate_settings(main_info, bundle_id)
     for relative, identifier, executable, kind in BUNDLE_INFOS:
         info = _read_info(root / relative)
         if (info.get("CFBundleIdentifier") != identifier or info.get("CFBundleExecutable") != executable
@@ -240,7 +292,8 @@ def inspect_artifact(app, bundle_id):
         if set(architectures) != {"arm64", "x86_64"}:
             raise VerificationFailure("universal_release_required")
         codes.append(Code(label, root / owner, path, identifier or bundle_id, architectures))
-    return Artifact(root, bundle_id, tuple(codes), digest.digest())
+    return Artifact(root, bundle_id, tuple(codes), digest.digest(),
+                    main_info["CFBundleVersion"], main_info["CFBundleShortVersionString"])
 
 
 def entitlement_dictionary(result):
@@ -278,9 +331,11 @@ def validate_entitlements(result, code, team, bundle_id):
         raise VerificationFailure("entitlement_identity_mismatch")
 
 
-def verify_app(app, *, stage, expected_team_id, expected_bundle_id, runner=run_tool, policy=POLICY):
+def verify_app(app, *, stage, expected_team_id, expected_bundle_id, runner=run_tool, policy=POLICY,
+               release_state="candidate", appcast=APPCAST):
     report = {"schema": "oneclip-update-distribution-preflight-v1", "policy": POLICY,
               "stage": stage if stage in {"signed", "distribution"} else "invalid", "status": "failed", "checks": [],
+              "release_state": release_state if release_state in RELEASE_STATES else "invalid",
               "signed_preflight_passed": False, "distribution_preflight_passed": False,
               "distribution_acceptance_complete": False, "fresh_install_launch_verified": False,
               "offline_launch_verified": False, "update_roundtrip_verified": False, "atomic_inspection": False,
@@ -293,7 +348,7 @@ def verify_app(app, *, stage, expected_team_id, expected_bundle_id, runner=run_t
         report["checks"].append({"check": name, "passed": True, "reason": "verified"})
         return value
     try:
-        if stage not in {"signed", "distribution"} or policy != POLICY:
+        if stage not in {"signed", "distribution"} or policy != POLICY or release_state not in RELEASE_STATES:
             raise VerificationFailure("explicit_stage_and_policy_required")
         if type(expected_team_id) is not str or not re.fullmatch(r"[A-Z0-9]{10}", expected_team_id):
             raise VerificationFailure("approved_team_required")
@@ -303,6 +358,7 @@ def verify_app(app, *, stage, expected_team_id, expected_bundle_id, runner=run_t
         report["expected_bundle_id_sha256"] = hashlib.sha256(expected_bundle_id.encode()).hexdigest()
         artifact = check("closed_sparkle_bundle_inventory", lambda: inspect_artifact(app, expected_bundle_id))
         report["artifact_manifest_sha256"] = artifact.digest.hex()
+        check("update_build_against_appcast", lambda: validate_release_build(artifact, appcast, release_state))
         for code in artifact.codes:
             requirement = ('=identifier "' + code.identifier + '" and anchor apple generic '
                            'and certificate leaf[field.1.2.840.113635.100.6.1.13] exists '
@@ -353,10 +409,13 @@ def main(arguments=None):
     parser.add_argument("--expected-team-id", required=True)
     parser.add_argument("--expected-bundle-id", required=True)
     parser.add_argument("--policy", choices=(POLICY,), default=POLICY)
+    parser.add_argument("--release-state", choices=RELEASE_STATES, default="candidate")
+    parser.add_argument("--appcast", type=Path, default=APPCAST)
     try:
         options = parser.parse_args(arguments)
         result = verify_app(options.app, stage=options.stage, expected_team_id=options.expected_team_id,
-                            expected_bundle_id=options.expected_bundle_id, policy=options.policy)
+                            expected_bundle_id=options.expected_bundle_id, policy=options.policy,
+                            release_state=options.release_state, appcast=options.appcast)
     except VerificationFailure:
         result = {"schema": "oneclip-update-distribution-preflight-v1", "policy": POLICY,
                   "status": "failed", "failure": "invalid_arguments", "signed_preflight_passed": False,

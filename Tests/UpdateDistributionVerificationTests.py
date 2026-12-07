@@ -41,10 +41,16 @@ def metadata(identifier):
 def secure_info():
     return {"CFBundlePackageType": "APPL", "CFBundleIdentifier": BUNDLE, "CFBundleExecutable": "OneClip",
             "CFBundleVersion": "2", "CFBundleShortVersionString": "0.2.0", "OneClipUpdateChannel": "stable",
-            "SUFeedURL": verification.FEED_URL, "SUPublicEDKey": base64.b64encode(bytes(range(32))).decode(),
+            "SUFeedURL": verification.FEED_URL, "SUPublicEDKey": verification.PUBLIC_ED_KEY,
             **{key: True for key in ("SUEnableInstallerLauncherService", "SUEnableDownloaderService", "SURequireSignedFeed", "SUVerifyUpdateBeforeExtraction")},
             **{key: False for key in ("SUEnableAutomaticChecks", "SUAutomaticallyUpdate", "SUAllowsAutomaticUpdates", "SUEnableSystemProfiling", "SUEnableJavaScript", "SUShowReleaseNotes")},
             "SUSignedFeedFailureExpirationInterval": 0}
+
+
+def feed(*items):
+    return ('<?xml version="1.0"?><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0"><channel>'
+            + "".join("<item><sparkle:version>" + build + "</sparkle:version><sparkle:shortVersionString>" + display
+                      + "</sparkle:shortVersionString></item>" for build, display in items) + "</channel></rss>")
 
 
 class FakeTools:
@@ -117,9 +123,12 @@ class UpdateDistributionVerificationTests(unittest.TestCase):
         self.resource = self.app / verification.VERSION / "Resources/synthetic.txt"
         self.resource.write_text("synthetic resource")
         self.tools = FakeTools(self.app)
+        self.appcast = Path(self.temporary.name) / "appcast.xml"
+        self.appcast.write_text(feed(("1", "0.1.0")))
 
     def verify(self, stage="signed", **kwargs):
-        args = {"stage": stage, "expected_team_id": TEAM, "expected_bundle_id": BUNDLE, "runner": self.tools}
+        args = {"stage": stage, "expected_team_id": TEAM, "expected_bundle_id": BUNDLE, "runner": self.tools,
+                "appcast": self.appcast}
         args.update(kwargs)
         result = verification.verify_app(self.app, **args)
         output = json.dumps(result)
@@ -247,6 +256,50 @@ class UpdateDistributionVerificationTests(unittest.TestCase):
             self.update_info(**changes); self.failed(self.verify()); self.info.write_bytes(original)
         self.update_info(OneClipUpdateChannel="development", CFBundleShortVersionString="0.2.1-dev.1", CFBundleVersion="3")
         self.assertEqual(self.verify()["status"], "passed_signed_preflight")
+
+    def test_pinned_key_matches_product_and_other_valid_keys_are_rejected(self):
+        product = Path(__file__).resolve().parents[1] / "OneClip/Info.plist"
+        self.assertEqual(plistlib.loads(product.read_bytes())["SUPublicEDKey"], verification.PUBLIC_ED_KEY)
+        self.update_info(SUPublicEDKey=base64.b64encode(bytes(range(32))).decode())
+        result = self.verify()
+        self.failed(result)
+        self.assertEqual(result["checks"][-1]["reason"], "update_public_key_mismatch")
+
+    def test_candidate_build_must_exceed_every_published_build(self):
+        self.update_info(CFBundleVersion="4", CFBundleShortVersionString="1.0.1")
+        for items in ((("4", "1.0.1"), ("3", "1.0.0")), (("3", "1.0.0"), ("5", "1.1.0"))):
+            self.appcast.write_text(feed(*items))
+            result = self.verify()
+            self.failed(result)
+            self.assertEqual(result["failure"], "update_build_not_newer")
+        self.appcast.write_text(feed(("3", "1.0.0"), ("2", "0.2.0")))
+        self.assertEqual(self.verify()["status"], "passed_signed_preflight")
+
+    def test_published_state_requires_the_listed_build_and_version(self):
+        self.update_info(CFBundleVersion="4", CFBundleShortVersionString="1.0.1")
+        self.appcast.write_text(feed(("5", "1.1.0"), ("4", "1.0.1")))
+        result = self.verify("distribution", release_state="published")
+        self.assertEqual(result["status"], "passed_distribution_preflight")
+        self.assertEqual(result["release_state"], "published")
+        for items in ((("3", "1.0.0"),), (("4", "1.0.2"),)):
+            self.appcast.write_text(feed(*items))
+            result = self.verify(release_state="published")
+            self.failed(result)
+            self.assertEqual(result["failure"], "published_build_not_in_appcast")
+        self.failed(self.verify(release_state="other"))
+
+    def test_unreadable_or_ambiguous_appcast_fails_closed(self):
+        valid = feed(("1", "0.1.0"))
+        for content in ("", "<rss>", feed(), feed(("x", "0.1.0")), feed(("1", "0.1.0"), ("1", "0.1.1")),
+                        valid.replace("<sparkle:version>1</sparkle:version>", ""),
+                        valid.replace("?>", "?><!DOCTYPE rss>")):
+            self.appcast.write_text(content)
+            self.assertEqual(self.verify()["failure"], "appcast_invalid")
+        self.appcast.unlink()
+        self.assertEqual(self.verify()["failure"], "appcast_invalid")
+
+    def test_repository_appcast_is_readable(self):
+        self.assertIn(4, verification.appcast_builds(verification.APPCAST))
 
     def test_artifact_mutation_during_tools_is_rejected(self):
         changed = []

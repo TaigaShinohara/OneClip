@@ -11,7 +11,7 @@ AI エージェント向けの使い方メモ。このファイルが、OneClip 
 
 - レベル: **L1（読み取り可能）＋ 保存データ管理の書き込み**
 - 読み取り: 可（状態・保存画像・設定・履歴・点検・検証）
-- 操作: 一部可（保存画像の書き出しと隔離削除のみ。撮影・収集・注釈は人間専用 — 理由は `docs/AGENT_OPERATIONS.md`）
+- 操作: 一部可（保存画像の書き出し・隔離削除・隔離分の完全削除のみ。撮影・収集・注釈は人間専用 — 理由は `docs/AGENT_OPERATIONS.md`）
 - 検証: 可（`verify`、ドライラン、決定的なテスト fixture）
 
 撮影が機械化できない理由: 画面収録許可（TCC）は GUI アプリのプロセスに紐づき許可ダイアログは人間にだけ出ること、範囲選択は人間のドラッグそのものであること、撮影系の Coordinator は GUI セッション内の状態で動くこと。
@@ -44,7 +44,7 @@ $BIN status --json
 
 | コマンド | 種別 | 説明 | 例 |
 |---|---|---|---|
-| `status` | 読み取り | 版数・保存先・保存件数と容量・設定ドメインの有無・履歴の有無 | `oneclip-agent status --json` |
+| `status` | 読み取り | インストール済みアプリの版数（読めなければ不明）・保存先・保存件数と容量・設定ドメインの有無・履歴の有無 | `oneclip-agent status --json` |
 | `list` | 読み取り | 保存画像の一覧（安定 ID・種別・日時・バイト数） | `oneclip-agent list --json` |
 | `get <id>` | 読み取り | 1 件の詳細（パスと PNG 署名の検査結果を含む） | `oneclip-agent get <UUID> --json` |
 | `settings list` | 読み取り | 既知の設定キーと値（`--bundle-id` でドメイン切替、既定 `local.OneClip`） | `oneclip-agent settings list --json` |
@@ -54,10 +54,14 @@ $BIN status --json
 | `verify` | 読み取り | 保存データの整合性（ファイル名文法・PNG 署名・リンク混入） | `oneclip-agent verify --json` |
 | `export <id> --to <dir>` | 書き込み | 保存画像を指定フォルダへコピー（上書きしない） | `oneclip-agent export <UUID> --to ~/out --dry-run` |
 | `delete <id> --yes` | 書き込み（破壊的・復元可能） | 保存画像を `Captures/.trash/` へ移動。`--yes` 必須 | `oneclip-agent delete <UUID> --yes` |
+| `purge <id>` / `purge --all` | 書き込み（破壊的・**復元不可**） | `Captures/.trash/` のファイルを完全に消す。`--yes` 必須 | `oneclip-agent purge --all --dry-run` |
 | `seed` | 書き込み（テスト専用） | 決定的な fixture を試験用ルートに作る。本番ルートでは拒否 | `oneclip-agent seed --root /tmp/oc-test` |
 | `reset --test-data` | 書き込み（テスト専用） | seed した試験用ルートを初期化。seed の目印が無いルートでは拒否 | `oneclip-agent reset --test-data --root /tmp/oc-test` |
 
-共通フラグ: `--json`（既定）/ `--human` / `--root <dir>` / `--timeout <sec>`（既定 30）/ `--dry-run`（書き込み系）/ `--yes`（破壊的操作の確認）/ `--idempotency-key <key>`（書き込み系。再実行しても二重に実行せず最初の結果を返す）/ `--help`（各コマンドにもある）。
+共通フラグ: `--json`（既定）/ `--human` / `--root <dir>` / `--timeout <sec>`（既定 30）/ `--dry-run`（書き込み系）/ `--yes`（破壊的操作の確認）/ `--idempotency-key <key>`（書き込み系。同じコマンド・同じ対象の再実行は二重に実行せず最初の結果を返す）/ `--help`（各コマンドにもある）。
+
+- `--idempotency-key` は 1 つの操作にだけ使う。コマンド、ID（`purge` は `--all` かどうか）、`export` の書き出し先フォルダのどれかが違えば、何も実行せず `conflict` を返す（`details` に先の操作。`--dry-run` でも同じ）。
+- `status` の `app_version` / `build` は `--bundle-id` が一致する OneClip.app の `Info.plist` から読む（`/Applications`、`~/Applications` の順。別の場所は `--app <OneClip.app>`）。読めたら `app_version_source` は `app_bundle` で `app_path` を併記し、読めなければ `unknown` で版数は `null`。ディスク上のアプリの版数であり、起動中プロセスの版数とは限らない。
 
 未対応の組み合わせは黙って無視せずエラーになる（例: 未知のフラグは `invalid_input`）。
 
@@ -89,6 +93,18 @@ oneclip-agent verify --json
 
 削除も同じ作法: `delete <id> --dry-run` → `delete <id> --yes`。削除は完全削除ではなく `.trash/` への移動で、復元は Finder か手作業のファイル移動で行う。
 
+画像を完全に消すときは、`delete` の後に `purge` を使う。
+
+```bash
+oneclip-agent purge --all --dry-run --json   # 消える対象を確認
+oneclip-agent purge <id> --yes --json        # 1件（同じ ID の隔離分すべて）
+oneclip-agent purge --all --yes --json       # 隔離分すべて
+```
+
+- `purge` は取り消せない。対象は `.trash/` 直下の、ファイル名文法に合う通常ファイルだけ。それ以外（リンク、フォルダ、無関係な名前）は触らず `skipped_count` に数える。
+- 注釈の編集コピーは別の ID を持つ。元画像を消しても編集コピーは残るので、必要なら同じように `delete` → `purge` する。
+- 消えるのは `.trash/` 内のファイルだけで、安全消去ではない。`export` したコピー、クリップボード、バックアップやスナップショットには残りうる。`history` にはファイル名と ID が残る（画像内容は残らない）。
+
 ### 3. 失敗したときに調べる
 
 ```bash
@@ -113,9 +129,9 @@ oneclip-agent verify --json         # 保存データ側の破損・混入
 | コード | 意味 | 再試行 | 対処 |
 |---|---|---|---|
 | `invalid_input` | 引数・フラグ・ID 形式の誤り | 不可 | `--help` で形式を確認する |
-| `not_found` | 対象の ID・キー・ドメインが無い | 不可 | `list` / `settings list` で実在を確認する |
+| `not_found` | 対象の ID・キー・ドメインが無い（`purge` は `.trash/` に無い） | 不可 | `list` / `settings list` で実在を確認する |
 | `app_failure` | アプリ側の失敗（IO 失敗、`verify` / `doctor` の不合格、上書き競合は `conflict`） | 内容による | `details` の理由を見る |
-| `conflict` | 書き出し先に同名ファイルが既にある | 不可 | 別の書き出し先を使う（上書きはしない） |
+| `conflict` | 書き出し先に同名ファイルが既にある、または別の操作に使った `--idempotency-key` を再利用した | 不可 | 別の書き出し先を使う（上書きはしない）。操作ごとに新しいキーを使う |
 | `permission_denied` | 保存先などへアクセスできない | 不可 | 対象フォルダの権限を人間が確認する |
 | `production_guard` | 本番ルートへの `seed` / `reset` を拒否した | 不可 | `--root` で試験用フォルダを明示する |
 | `confirmation_required` | 破壊的操作に `--yes` が無い | 不可 | `--dry-run` で確認してから `--yes` を付ける |
