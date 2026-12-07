@@ -7,7 +7,7 @@ OneClipメニューと設定の「アップデートを確認…」から更新�
 ## 利用するチャンネル
 
 - 通常のボタンは公開版だけを対象にします。「公開版」は配布区分で、安定性の認定ではありません。
-- 設定の「開発用」から「開発版を確認…」を押した回だけ、開発版も候補に含めます。選択は永続化せず、次の通常確認は公開版へ戻ります。
+- 設定の「アップデート」にある「更新について」を開き、「開発版を確認…」を押した回だけ、開発版も候補に含めます。選択は永続化せず、次の通常確認は公開版へ戻ります。
 - 版の比較はSparkleへ委ねます。開発版より古い公開版へ自動降格せず、公開版が新しくなった後で通常の更新を使います。
 - `CFBundleVersion`は全チャンネルで単調増加させます。同じ番号の再配布や、同じtagのZIP差し替えは行いません。`CFBundleShortVersionString`は表示用です。
 
@@ -54,6 +54,8 @@ python3 scripts/verify_update_distribution.py --app "$ONECLIP_UPDATE_APP" \
   --stage distribution --policy oneclip-sparkle-2.10.1-v1 \
   --expected-team-id "$ONECLIP_EXPECTED_TEAM_ID" --expected-bundle-id local.OneClip
 ```
+
+preflightは、`SUPublicEDKey`が現行の公開鍵と一致することと、build番号を`updates/appcast.xml`と照合することも確認します。公開前の候補（既定の`--release-state candidate`）は、全チャンネルの最大build番号より大きい必要があります。このため、最新の`main`のフィードを使い、手順7でフィードへ新itemを加える前に実行します。公開済みの版（手順10の再取得物や配置後のアプリ、フィードへ追加した後の候補）を再検証する場合は`--release-state published`を追加し、同じbuild番号と表示版のitemがあることを確認します。この指定は配布物のbytesの一致までは確認しません。別のフィードを照合する場合は`--appcast`でパスを指定します。
 
 ## 未完了の確認を維持する
 

@@ -1,7 +1,7 @@
 import AppKit
 import Combine
 import Foundation
-#if canImport(Sparkle)
+#if !APP_STORE && canImport(Sparkle)
 import Sparkle
 #endif
 
@@ -30,7 +30,7 @@ final class AppUpdateController: NSObject, ObservableObject {
     private var hasDownloadedUpdate = false
     private var updateTerminationExpected = false
     private var deferredInstall: (() -> Void)?
-    #if canImport(Sparkle)
+    #if !APP_STORE && canImport(Sparkle)
     private var sdkUpdater: SPUUpdater?
     private var userDriver: AppUpdateAuthorizingUserDriver?
     private var canCheckObservation: NSKeyValueObservation?
@@ -41,14 +41,14 @@ final class AppUpdateController: NSObject, ObservableObject {
         currentVersion = CurrentAppVersion(bundle: bundle)
         state = AppUpdateSessionState(currentVersion: currentVersion)
         super.init()
-        #if !canImport(Sparkle)
+        #if APP_STORE || !canImport(Sparkle)
         statusOverride = "このビルドにはアップデート機能が含まれていません。"
         #endif
     }
 
     var statusText: String {
         if let statusOverride { return statusOverride }
-        #if canImport(Sparkle)
+        #if !APP_STORE && canImport(Sparkle)
         if !configurationIsValid { return "アップデートの配信設定を確認できませんでした。" }
         #endif
         return state.statusText
@@ -56,7 +56,7 @@ final class AppUpdateController: NSObject, ObservableObject {
     var checkBlockReason: String? { activityProvider().checkBlockReason }
     var installBlockReason: String? { installationActivity().installBlockReason }
     var canCheckForUpdates: Bool {
-        #if canImport(Sparkle)
+        #if !APP_STORE && canImport(Sparkle)
         configurationIsValid && activeSessionID == nil && !isInstalling && checkBlockReason == nil
         #else
         false
@@ -80,7 +80,7 @@ final class AppUpdateController: NSObject, ObservableObject {
         hasDownloadedUpdate = false
         updateTerminationExpected = false
         deferredInstall = nil
-        #if canImport(Sparkle)
+        #if !APP_STORE && canImport(Sparkle)
         guard configurationIsValid else {
             finishFailure("アップデートの配信設定を確認できませんでした。現在のアプリは変更していません。", identifier: identifier)
             return
@@ -118,7 +118,7 @@ final class AppUpdateController: NSObject, ObservableObject {
             deferredInstall = nil
             install()
         } else {
-            #if canImport(Sparkle)
+            #if !APP_STORE && canImport(Sparkle)
             // Some Sparkle paths do not invoke the postponement delegate. Re-open the
             // existing ready-update UI; its final quit still uses the method below.
             sdkUpdater?.checkForUpdates()
@@ -218,7 +218,7 @@ final class AppUpdateController: NSObject, ObservableObject {
         isInstalling = false
     }
 
-    #if canImport(Sparkle)
+    #if !APP_STORE && canImport(Sparkle)
     private var configurationIsValid: Bool {
         let fixedURL = "https://raw.githubusercontent.com/TaigaShinohara/OneClip/main/updates/appcast.xml"
         guard bundle.object(forInfoDictionaryKey: "SUFeedURL") as? String == fixedURL,
@@ -287,7 +287,7 @@ final class AppUpdateController: NSObject, ObservableObject {
     #endif
 }
 
-#if canImport(Sparkle)
+#if !APP_STORE && canImport(Sparkle)
 extension AppUpdateController: SPUUpdaterDelegate {
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
         guard liveIdentifier(for: updater) != nil, updateCheck == .updates,
@@ -447,7 +447,7 @@ extension AppUpdateController: SPUUpdaterDelegate {
 }
 #endif
 
-#if canImport(Sparkle)
+#if !APP_STORE && canImport(Sparkle)
 /// Keep Sparkle's standard dialogs while filtering a resumed artifact before the
 /// user can install it. Delegate rejection alone does not cancel an installer
 /// already waiting for host termination; the driver's skip response does.
