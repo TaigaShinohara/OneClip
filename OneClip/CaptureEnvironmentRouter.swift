@@ -5,12 +5,33 @@ import Foundation
 /// backends as dependencies. Tests use private centers/fake backends, never post OS notifications.
 @MainActor
 final class CaptureEnvironmentRouter {
+    /// 撮影内容の位置と解像度を決める値だけ。Dockやメニューバーで変わる表示可能領域は含めない。
+    struct ScreenIdentity: Equatable {
+        let id: UInt32
+        let frame: CGRect
+        let scale: CGFloat
+    }
+
     struct NotificationSources {
         let workspace: NotificationCenter
         let application: NotificationCenter
+        /// nilは構成を確認できないことを表し、通知を構成変更として扱う。
+        var screens: @MainActor () -> [ScreenIdentity]? = { nil }
 
         static var live: NotificationSources {
-            NotificationSources(workspace: NSWorkspace.shared.notificationCenter, application: .default)
+            NotificationSources(workspace: NSWorkspace.shared.notificationCenter, application: .default,
+                                screens: { liveScreens() })
+        }
+
+        @MainActor private static func liveScreens() -> [ScreenIdentity]? {
+            var result: [ScreenIdentity] = []
+            for screen in NSScreen.screens {
+                guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber,
+                      number.uint32Value != 0 else { return nil }
+                result.append(ScreenIdentity(id: number.uint32Value, frame: screen.frame,
+                                             scale: screen.backingScaleFactor))
+            }
+            return result.isEmpty ? nil : result.sorted { $0.id < $1.id }
         }
     }
 
@@ -19,6 +40,7 @@ final class CaptureEnvironmentRouter {
     private let delivered: @MainActor (CaptureEnvironmentEvent) -> Void
     private var observers: [(NotificationCenter, NSObjectProtocol)] = []
     private var notificationGeneration: UUID?
+    private var knownScreens: [ScreenIdentity]?
     private var sessionMonitor: CaptureSessionMonitor!
     private var consoleUserMonitor: CaptureConsoleUserMonitor!
 
@@ -49,6 +71,7 @@ final class CaptureEnvironmentRouter {
         if notificationGeneration == nil {
             let generation = UUID()
             notificationGeneration = generation
+            knownScreens = sources.screens()
             observe(NSWorkspace.willSleepNotification, on: sources.workspace, event: .systemSleep, generation: generation)
             observe(NSWorkspace.screensDidSleepNotification, on: sources.workspace, event: .displaySleep, generation: generation)
             observe(NSWorkspace.sessionDidResignActiveNotification, on: sources.workspace, event: .sessionResigned, generation: generation)
@@ -101,10 +124,18 @@ final class CaptureEnvironmentRouter {
             // Preserve synchronous invalidation on main delivery, without an extra Task hop.
             MainActor.assumeIsolated {
                 guard let self, self.notificationGeneration == generation else { return }
+                guard event != .displayChanged || self.screensDidChange() else { return }
                 self.receive(event)
             }
         }
         observers.append((center, observer))
+    }
+
+    /// 画面パラメーターの通知は、構成が同じままでも届く。
+    private func screensDidChange() -> Bool {
+        let current = sources.screens()
+        defer { knownScreens = current }
+        return current == nil || current != knownScreens
     }
 
     private static func tracedSession(_ backend: CaptureSessionMonitor.Backend,

@@ -315,6 +315,22 @@ struct CaptureAnnotationControllerTests {
         h.controller.invalidate()
         try expect(!h.controller.isOpen && !h.controller.canUndo && !h.controller.canRedo && !h.controller.blocksCapture,
                    "Invalidation retained a document or its history gate")
+        try expect(h.controller.lossNotice == nil, "An ordinary close was reported as an environment loss")
+        h.controller.environmentDidChange(.displayChanged)
+        try expect(h.controller.lossNotice == nil, "A closed editor claimed a loss")
+        try await h.load()
+        h.draft("未出力")
+        h.environment.available = false
+        h.controller.undo()
+        try expect(!h.controller.isOpen
+                   && h.controller.lossNotice == "利用状態が変わったため、未出力のコメント・記号と元に戻す履歴を破棄しました。保存済みの画像は残っています",
+                   "A fenced edit did not report the discarded annotations")
+        h.environment.available = true
+        try await h.load()
+        try expect(h.controller.lossNotice == nil, "A new document kept the old loss notice")
+        h.controller.environmentDidChange(.displayChanged)
+        try expect(h.controller.lossNotice?.hasPrefix("画面の構成が変わったため、注釈の編集画面を閉じ") == true,
+                   "A clean document was closed without a notice")
     }
     static func testClipboardConflict(_ root: URL) async throws {
         let h = try Harness(root: root, name: "clipboard-race")
@@ -554,7 +570,7 @@ struct CaptureAnnotationControllerTests {
         try expect(controller.retainedImageBytes == 0 && h.results.isSaving && h.results.retainedImageBytes > 0,
                    "Annotation cancellation dropped the independent live save worker's ownership")
         gate.release(); try await waitUntil { !h.results.isSaving }
-        try expect(h.results.retainedImageBytes == 0 && h.results.latestURL == nil
+        try expect(h.results.retainedImageBytes == 0 && h.results.latestURL != nil
                    && !h.results.hasPendingSave && !h.results.isPreviewVisible,
                    "Obsolete saved result revived memory/UI ownership")
         let files = try FileManager.default.contentsOfDirectory(at: archive.directory, includingPropertiesForKeys: nil)

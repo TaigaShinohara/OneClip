@@ -41,7 +41,15 @@ struct OneClipApp: App {
             #if DEBUG
             if M2FailureLab.isEnabled || M3FailureLab.isEnabled { Text("安全な試験モード・一般コピーなし") }
             #endif
-            if capture.hasStatusNotice { Text(capture.statusText) }
+            let lossNotices = [capture.lossNotice, annotation.lossNotice, result.lossNotice].compactMap { $0 }
+            if capture.hasStatusNotice, capture.statusText != capture.lossNotice { Text(capture.statusText) }
+            if !lossNotices.isEmpty {
+                // 同じ失効で複数の持ち主が破棄しても、それぞれ失ったものを示す。
+                ForEach(lossNotices, id: \.self) { Text($0) }
+                Button("破棄の案内を閉じる") {
+                    capture.acknowledgeLoss(); annotation.acknowledgeLoss(); result.acknowledgeLoss()
+                }
+            }
             if result.hasPendingSave {
                 Text(result.message)
                 Button(result.isSaving ? "画像を保存中…" : "画像の保存を再試行") { result.retrySave() }.disabled(result.isSaving)
