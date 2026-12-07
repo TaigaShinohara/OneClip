@@ -17,6 +17,13 @@
 		300000000000000000000004 /* ScreenshotService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000003 /* ScreenshotService.swift */; };
 		300000000000000000000006 /* SingleCaptureCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000005 /* SingleCaptureCoordinator.swift */; };
 		300000000000000000000008 /* NativeCaptureInterface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000007 /* NativeCaptureInterface.swift */; };
+		320000000000000000000007 /* CapturePracticeWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000007 /* CapturePracticeWindow.swift */; };
+		320000000000000000000006 /* CaptureOnboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000006 /* CaptureOnboarding.swift */; };
+		320000000000000000000005 /* CaptureDialogs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000005 /* CaptureDialogs.swift */; };
+		320000000000000000000004 /* CapturePermission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000004 /* CapturePermission.swift */; };
+		320000000000000000000003 /* CaptureGuides.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000003 /* CaptureGuides.swift */; };
+		320000000000000000000002 /* CaptureSelectionOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000002 /* CaptureSelectionOverlay.swift */; };
+		320000000000000000000001 /* CaptureWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000001 /* CaptureWindows.swift */; };
 		30875ABA30AB105700B8BDC7 /* AppUpdateViews.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000005 /* AppUpdateViews.swift */; };
 		30875ABB30AB105700B8BDC7 /* AppUpdateController.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000003 /* AppUpdateController.swift */; };
 		30875ABC30AB105700B8BDC7 /* AppUpdateModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = A10000000000000000000001 /* AppUpdateModel.swift */; };
@@ -43,6 +50,13 @@
 		30875AD130AB105700B8BDC7 /* ScreenshotService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000003 /* ScreenshotService.swift */; };
 		30875AD230AB105700B8BDC7 /* SingleCaptureCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000005 /* SingleCaptureCoordinator.swift */; };
 		30875AD330AB105700B8BDC7 /* NativeCaptureInterface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000007 /* NativeCaptureInterface.swift */; };
+		330000000000000000000007 /* CapturePracticeWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000007 /* CapturePracticeWindow.swift */; };
+		330000000000000000000006 /* CaptureOnboarding.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000006 /* CaptureOnboarding.swift */; };
+		330000000000000000000005 /* CaptureDialogs.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000005 /* CaptureDialogs.swift */; };
+		330000000000000000000004 /* CapturePermission.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000004 /* CapturePermission.swift */; };
+		330000000000000000000003 /* CaptureGuides.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000003 /* CaptureGuides.swift */; };
+		330000000000000000000002 /* CaptureSelectionOverlay.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000002 /* CaptureSelectionOverlay.swift */; };
+		330000000000000000000001 /* CaptureWindows.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000001 /* CaptureWindows.swift */; };
 		30875AD430AB105700B8BDC7 /* M0ImageCore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000001 /* M0ImageCore.swift */; };
 		30875AD530AB105700B8BDC7 /* M0ClipboardProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000003 /* M0ClipboardProbe.swift */; };
 		30875AD630AB105700B8BDC7 /* M0HotKeyProbe.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000005 /* M0HotKeyProbe.swift */; };
@@ -95,6 +109,13 @@
 		300000000000000000000003 /* ScreenshotService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotService.swift; sourceTree = "<group>"; };
 		300000000000000000000005 /* SingleCaptureCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SingleCaptureCoordinator.swift; sourceTree = "<group>"; };
 		300000000000000000000007 /* NativeCaptureInterface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCaptureInterface.swift; sourceTree = "<group>"; };
+		310000000000000000000007 /* CapturePracticeWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapturePracticeWindow.swift; sourceTree = "<group>"; };
+		310000000000000000000006 /* CaptureOnboarding.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureOnboarding.swift; sourceTree = "<group>"; };
+		310000000000000000000005 /* CaptureDialogs.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureDialogs.swift; sourceTree = "<group>"; };
+		310000000000000000000004 /* CapturePermission.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapturePermission.swift; sourceTree = "<group>"; };
+		310000000000000000000003 /* CaptureGuides.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureGuides.swift; sourceTree = "<group>"; };
+		310000000000000000000002 /* CaptureSelectionOverlay.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSelectionOverlay.swift; sourceTree = "<group>"; };
+		310000000000000000000001 /* CaptureWindows.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureWindows.swift; sourceTree = "<group>"; };
 		400000000000000000000001 /* ProductHotKey.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ProductHotKey.swift; sourceTree = "<group>"; };
 		400000000000000000000003 /* CapturePreferences.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapturePreferences.swift; sourceTree = "<group>"; };
 		400000000000000000000005 /* CaptureSettings.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureSettings.swift; sourceTree = "<group>"; };
@@ -184,6 +205,13 @@
 				300000000000000000000003 /* ScreenshotService.swift */,
 				300000000000000000000005 /* SingleCaptureCoordinator.swift */,
 				300000000000000000000007 /* NativeCaptureInterface.swift */,
+				310000000000000000000007 /* CapturePracticeWindow.swift */,
+				310000000000000000000006 /* CaptureOnboarding.swift */,
+				310000000000000000000005 /* CaptureDialogs.swift */,
+				310000000000000000000004 /* CapturePermission.swift */,
+				310000000000000000000003 /* CaptureGuides.swift */,
+				310000000000000000000002 /* CaptureSelectionOverlay.swift */,
+				310000000000000000000001 /* CaptureWindows.swift */,
 				200000000000000000000001 /* M0ImageCore.swift */,
 				200000000000000000000003 /* M0ClipboardProbe.swift */,
 				200000000000000000000005 /* M0HotKeyProbe.swift */,
@@ -333,6 +361,13 @@
 				300000000000000000000004 /* ScreenshotService.swift in Sources */,
 				300000000000000000000006 /* SingleCaptureCoordinator.swift in Sources */,
 				300000000000000000000008 /* NativeCaptureInterface.swift in Sources */,
+				320000000000000000000007 /* CapturePracticeWindow.swift in Sources */,
+				320000000000000000000006 /* CaptureOnboarding.swift in Sources */,
+				320000000000000000000005 /* CaptureDialogs.swift in Sources */,
+				320000000000000000000004 /* CapturePermission.swift in Sources */,
+				320000000000000000000003 /* CaptureGuides.swift in Sources */,
+				320000000000000000000002 /* CaptureSelectionOverlay.swift in Sources */,
+				320000000000000000000001 /* CaptureWindows.swift in Sources */,
 				200000000000000000000002 /* M0ImageCore.swift in Sources */,
 				200000000000000000000004 /* M0ClipboardProbe.swift in Sources */,
 				200000000000000000000006 /* M0HotKeyProbe.swift in Sources */,
@@ -372,6 +407,13 @@
 				30875AD130AB105700B8BDC7 /* ScreenshotService.swift in Sources */,
 				30875AD230AB105700B8BDC7 /* SingleCaptureCoordinator.swift in Sources */,
 				30875AD330AB105700B8BDC7 /* NativeCaptureInterface.swift in Sources */,
+				330000000000000000000007 /* CapturePracticeWindow.swift in Sources */,
+				330000000000000000000006 /* CaptureOnboarding.swift in Sources */,
+				330000000000000000000005 /* CaptureDialogs.swift in Sources */,
+				330000000000000000000004 /* CapturePermission.swift in Sources */,
+				330000000000000000000003 /* CaptureGuides.swift in Sources */,
+				330000000000000000000002 /* CaptureSelectionOverlay.swift in Sources */,
+				330000000000000000000001 /* CaptureWindows.swift in Sources */,
 				30875AD430AB105700B8BDC7 /* M0ImageCore.swift in Sources */,
 				30875AD530AB105700B8BDC7 /* M0ClipboardProbe.swift in Sources */,
 				30875AD630AB105700B8BDC7 /* M0HotKeyProbe.swift in Sources */,

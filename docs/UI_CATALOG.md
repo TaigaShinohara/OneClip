@@ -12,17 +12,17 @@
 | `OneClipHeading` | バッジ＋見出し＋サブタイトルの画面ヘッダー | `OneClip/OneClipStyle.swift` | 使用中 |
 | `OneClipCard` (`.oneClipCard()`) | 連続角丸 20pt の標準カードコンテナ | `OneClip/OneClipStyle.swift` | 使用中 |
 | `OneClipWindow` (`.oneClipWindow()`) | 余白 28pt の標準ウィンドウコンテナ | `OneClip/OneClipStyle.swift` | 使用中 |
-| `CaptureDataNotice` | 保存先とクリップボード扱いの共通注記 | `OneClip/NativeCaptureInterface.swift` | 使用中 |
+| `CaptureDataNotice` | 保存先とクリップボード扱いの共通注記 | `OneClip/CaptureGuides.swift` | 使用中 |
 | `ShortcutKeycaps` | ショートカットキーのキートップ表示 | `OneClip/CaptureSettings.swift` | 使用中 |
 | `AppUpdateSettingsSection` | 設定画面内の手動アップデート確認セクション | `OneClip/AppUpdateViews.swift` | 使用中（`.oneClipCard()` へ統一） |
 | `CaptureResultView` | 撮影後の右下フローティング小画像プレビュー | `OneClip/CaptureResultController.swift` | 使用中（`.continuous` 角丸・高コントラスト対応へ統一） |
 | `CollectionPanelView` | まとめ撮り（1〜4枚）の編集・合成パネル | `OneClip/CollectionPanel.swift` | 使用中 |
 | `CaptureAnnotationEditorView` | コメント・囲み・番号の注釈エディタ | `OneClip/CaptureAnnotationEditor.swift` | 使用中 |
-| `CapturePermissionContent` | 画面収録の許可案内コンテンツ | `OneClip/NativeCaptureInterface.swift` | 使用中 |
-| `CaptureGuideView` / `CaptureUsageGuideView` | 撮影前案内・使い方案内 | `OneClip/NativeCaptureInterface.swift` | 使用中 |
-| `OneClipOnboardingView` / `OnboardingWindowDotsView` | 初回ガイド（全5ページ、進捗ドット、用途選択と架空の範囲選択） | `OneClip/NativeCaptureInterface.swift` | 使用中（`OneClipStyle`・`ART_DIRECTION.md` 準拠） |
-| `CaptureProblemView` / `CaptureFeedbackView` | 問題発生時・状態フィードバック表示 | `OneClip/NativeCaptureInterface.swift` | 使用中 |
-| `CaptureDiscardConfirmationView` / `CollectionConfirmationView` | 破棄・撮り直し確認ダイアログ | `OneClip/NativeCaptureInterface.swift`, `OneClip/CollectionPanel.swift` | 使用中 |
+| `CapturePermissionContent` | 画面収録の許可案内コンテンツ | `OneClip/CapturePermission.swift` | 使用中 |
+| `CaptureGuideView` / `CaptureUsageGuideView` | 撮影前案内・使い方案内 | `OneClip/CaptureGuides.swift` | 使用中 |
+| `OneClipOnboardingView` / `OnboardingWindowDotsView` | 初回ガイド（全5ページ、進捗ドット、用途選択と架空の範囲選択） | `OneClip/CaptureOnboarding.swift` | 使用中（`OneClipStyle`・`ART_DIRECTION.md` 準拠） |
+| `CaptureProblemView` / `CaptureFeedbackView` | 問題発生時・状態フィードバック表示 | `OneClip/CaptureDialogs.swift` | 使用中 |
+| `CaptureDiscardConfirmationView` / `CollectionConfirmationView` | 破棄・撮り直し確認ダイアログ | `OneClip/CaptureDialogs.swift`, `OneClip/CollectionPanel.swift` | 使用中 |
 
 ## 主要パーツ詳細
 
