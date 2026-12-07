@@ -42,6 +42,12 @@ public enum AgentISO8601 {
     }
 }
 
+public struct TrashedItem: Sendable, Equatable {
+    public let id: String
+    public let fileName: String
+    public let bytes: Int
+}
+
 public struct ArchiveScan: Sendable {
     public let items: [ArchiveItem]
     public let nonconformingNames: [String]
@@ -281,8 +287,62 @@ public struct ArchiveStore: Sendable {
         return ".trash/\(targetName)"
     }
 
+    /// Regular files in `.trash` that `quarantine` could have put there. Links,
+    /// directories and foreign names are counted as skipped and never touched.
+    public func trashedItems(deadline: AgentDeadline) throws -> (items: [TrashedItem], skipped: Int) {
+        var info = stat()
+        guard lstat(trashDirectory.path, &info) == 0 else {
+            if errno == ENOENT { return ([], 0) }
+            throw AgentError.permission("Cannot read the trash directory: \(String(cString: strerror(errno)))")
+        }
+        guard (info.st_mode & S_IFMT) == S_IFDIR else {
+            throw AgentError.permission("The trash path is not a real directory. Nothing was removed.")
+        }
+        let names: [String]
+        do {
+            names = try FileManager.default.contentsOfDirectory(atPath: trashDirectory.path)
+        } catch {
+            throw AgentError.permission("Cannot read the trash directory: \(error.localizedDescription)")
+        }
+        var items: [TrashedItem] = []
+        var skipped = 0
+        for name in names.sorted() where name != ".DS_Store" {
+            try deadline.check()
+            var entry = stat()
+            guard let id = Self.trashedID(fileName: name),
+                  lstat(trashDirectory.appendingPathComponent(name).path, &entry) == 0,
+                  (entry.st_mode & S_IFMT) == S_IFREG else {
+                skipped += 1
+                continue
+            }
+            items.append(TrashedItem(id: id, fileName: name, bytes: Int(entry.st_size)))
+        }
+        return (items, skipped)
+    }
+
+    /// The stable ID of a trashed file, allowing the `-<n>` suffix `quarantine` adds on collision.
+    static func trashedID(fileName: String) -> String? {
+        if let parsed = parse(fileName: fileName) { return parsed.id }
+        guard let suffix = fileName.range(of: "-[0-9]+\\.png$", options: .regularExpression) else { return nil }
+        return parse(fileName: fileName[..<suffix.lowerBound] + ".png")?.id
+    }
+
+    /// Permanently removes trashed files. `unlink` never recurses or follows a link.
+    public func purge(_ items: [TrashedItem]) throws {
+        var removed: [String] = []
+        for item in items {
+            guard unlink(trashDirectory.appendingPathComponent(item.fileName).path) == 0 else {
+                throw AgentError(code: .appFailure,
+                                 message: "Purge failed: \(String(cString: strerror(errno)))",
+                                 exitCode: .appFailure, retryable: true,
+                                 details: ["purged": .array(removed.map { .string($0) })])
+            }
+            removed.append(item.fileName)
+        }
+    }
+
     public func trashedCount() -> Int {
         guard let names = try? FileManager.default.contentsOfDirectory(atPath: trashDirectory.path) else { return 0 }
-        return names.count
+        return names.filter { $0 != ".DS_Store" }.count
     }
 }
