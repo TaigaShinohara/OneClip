@@ -331,6 +331,7 @@ GitHub Releasesでの一般向け配布を先行した。Mac App Store版は別�
 品質は[App Review Guidelines](https://developer.apple.com/app-store/review/guidelines/)の
 完成度・安定性・データ保護・適切な権限利用を目安に、主要機能と基本操作が通常利用できる水準までとする。
 App Storeの審査合格は実際の提出結果と区別する。Store版は `OneClipStore` schemeを使用し、App Sandboxを有効にしてSparkleと独自更新画面を含めず、更新はApp Storeを使う。署名、保存データ・権限の互換性、実機動作、ストア情報、審査提出は別途確認する。
+ストア情報の案は[掲載内容](store/metadata-ja.md)と[申告・審査メモ](store/submission-notes.md)に置く。
 
 | 分野 | 公開に必要な確認 |
 | --- | --- |
