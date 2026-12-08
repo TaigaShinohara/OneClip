@@ -156,6 +156,14 @@ struct OneClipApp: App {
             }
             Divider()
             #endif
+            Button("OneClipについて") {
+                // メニューバー常駐アプリは前面化しないと情報パネルが裏に開く。
+                NSApp.activate(ignoringOtherApps: true)
+                NSApp.orderFrontStandardAboutPanel(nil)
+            }
+            Link("サポート…", destination: URL(string: "https://github.com/TaigaShinohara/OneClip/issues")!)
+            Link("プライバシーポリシー…", destination: URL(string: "https://github.com/TaigaShinohara/OneClip/blob/main/PRIVACY.md")!)
+            Divider()
             Button("OneClipを終了") {
                 NSApplication.shared.terminate(nil)
             }

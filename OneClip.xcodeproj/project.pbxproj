@@ -64,7 +64,6 @@
 		30875AD830AB105700B8BDC7 /* M0RuntimeChecks.swift in Sources */ = {isa = PBXBuildFile; fileRef = 200000000000000000000009 /* M0RuntimeChecks.swift */; };
 		30875AD930AB105700B8BDC7 /* OneClipApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = 100000000000000000000001 /* OneClipApp.swift */; };
 		30875ADA30AB105700B8BDC7 /* Assets.xcassets in Resources */ = {isa = PBXBuildFile; fileRef = A40000000000000000000001 /* Assets.xcassets */; };
-		30875ADB30AB105700B8BDC7 /* THIRD_PARTY_NOTICES.md in Resources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000001 /* THIRD_PARTY_NOTICES.md */; };
 		30875ADC30AB105700B8BDC7 /* LICENSE in Resources */ = {isa = PBXBuildFile; fileRef = A30000000000000000000004 /* LICENSE */; };
 		400000000000000000000002 /* ProductHotKey.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000001 /* ProductHotKey.swift */; };
 		400000000000000000000004 /* CapturePreferences.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000003 /* CapturePreferences.swift */; };
@@ -322,7 +321,6 @@
 			buildActionMask = 2147483647;
 			files = (
 				30875ADA30AB105700B8BDC7 /* Assets.xcassets in Resources */,
-				30875ADB30AB105700B8BDC7 /* THIRD_PARTY_NOTICES.md in Resources */,
 				30875ADC30AB105700B8BDC7 /* LICENSE in Resources */,
 				B1000000000000000000000A /* PrivacyInfo.xcprivacy in Resources */,
 			);
