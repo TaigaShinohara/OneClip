@@ -10,7 +10,7 @@ mkdir -p "$ONECLIP_TEST_DIR"
 preflight() {
     local processes
     processes="$(ps -axo pid=,comm=)"
-    if printf '%s\n' "$processes" | rg 'xcodebuild|swift-frontend|swift-build|GradleDaemon|ninja'; then
+    if printf '%s\n' "$processes" | grep -E 'xcodebuild|swift-frontend|swift-build|GradleDaemon|ninja'; then
         echo 'Another build is active; retry after it finishes.' >&2
         exit 1
     fi
