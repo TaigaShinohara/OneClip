@@ -56,6 +56,11 @@ struct ClipEditorView: View {
                     Button("取消") { controller.cancelExport() }
                         .keyboardShortcut(.cancelAction)
                 } else {
+                    if controller.canCopyAgain {
+                        Button("もう一度コピー") { controller.copyAgain() }
+                            .keyboardShortcut("c", modifiers: [.command, .shift])
+                            .help("最後に保存した動画を、書き出し直さずにもう一度コピーします（⇧⌘C）")
+                    }
                     Button("保存してコピー") { controller.saveAndCopy() }
                         .keyboardShortcut("s", modifiers: .command)
                         .buttonStyle(.borderedProminent)

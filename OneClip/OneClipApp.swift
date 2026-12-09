@@ -132,6 +132,10 @@ struct OneClipApp: App {
                 Button("保存フォルダを開く") { result.openFolder() }
                 Button("最新の録画をFinderで表示") { recording.revealLatest() }
                     .disabled(recording.latestRecordingURL == nil)
+                Button("編集した動画をFinderで表示") {
+                    if let url = clipEditor.lastExportURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                }
+                    .disabled(clipEditor.lastExportURL == nil)
                 Button("録画の保存フォルダを開く") { recording.openFolder() }
                 PostLatestImageMenu(destinations: preferences.postDestinations,
                     disabled: result.latestURL == nil || result.isSaving || result.hasPendingSave

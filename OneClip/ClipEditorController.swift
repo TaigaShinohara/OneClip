@@ -32,7 +32,10 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
     @Published private(set) var isExporting = false
     @Published private(set) var statusText = ""
     @Published private(set) var thumbnails: [CGImage] = []
+    /// 最後に「保存してコピー」で保存した動画。閉じても、次の書き出しまで覚えておく（メニューから表示できる）。
     @Published private(set) var lastExportURL: URL?
+    /// 保存できたがコピーに失敗した。保存済みの動画でコピーだけをやり直せる（3.6）。
+    @Published private(set) var copyFailed = false
     @Published private(set) var history = ClipEditHistory()
 
     let player = AVPlayer()
@@ -345,6 +348,7 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
         exportJob = job
         exportID = identifier
         isExporting = true
+        copyFailed = false
         statusText = "書き出しています…"
         let segments = timeline.segments
         let frames = keyframes
@@ -360,6 +364,25 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
             }
             self.exportFinished(result, exportID: identifier, segments: segments)
         }
+    }
+
+    /// 貼り付け先と、ファイルを動かした場合の案内（4.2・5.3）。
+    static let pasteNotice = "ファイルを貼り付けられるアプリへ貼り付けてください。保存した動画を移動・削除すると貼り付けられません"
+
+    /// 保存済みの動画で、コピーだけをやり直す。書き出しはしない。
+    var canCopyAgain: Bool {
+        guard !isExporting, let url = lastExportURL else { return false }
+        return FileManager.default.fileExists(atPath: url.path)
+    }
+
+    func copyAgain() {
+        guard canCopyAgain, let url = lastExportURL else {
+            if lastExportURL != nil, !isExporting { statusText = "保存した動画が見つかりません。もう一度「保存してコピー」してください" }
+            return
+        }
+        copyFailed = !services.copyFile(url)
+        statusText = copyFailed ? "コピーできませんでした。少し待ってから再試行してください"
+            : "コピーしました。" + Self.pasteNotice
     }
 
     func cancelExport() {
@@ -384,9 +407,10 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
             savedSegments = segments
             let length = RecordingCoordinator.clock(Int(ClipTimeline(sourceDuration: timeline?.sourceDuration ?? 0,
                                                                      segments: segments)?.outputDuration.rounded() ?? 0))
-            statusText = services.copyFile(output.url)
-                ? "保存してコピーしました（\(length)）。チャットなどに貼り付けられます"
-                : "保存しましたが、コピーできませんでした（\(length)）。保存フォルダから使えます"
+            copyFailed = !services.copyFile(output.url)
+            statusText = copyFailed
+                ? "保存しましたが、コピーできませんでした（\(length)）。「もう一度コピー」で再試行できます"
+                : "保存してコピーしました（\(length)）。" + Self.pasteNotice
         case .failure(let error):
             statusText = error.message
         }

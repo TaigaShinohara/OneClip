@@ -255,8 +255,14 @@ final class RecordingCoordinator: ObservableObject {
             let length = Self.clock(Int(output.duration.rounded()))
             let saved = "録画を保存しました（\(length)）"
             statusText = output.reason.notice.map { $0 + saved } ?? saved
-            interface.showFeedback(statusText)
-            onRecorded(output.url)
+            // ロック・スリープ等で止まった場合は、その場で編集画面を出さない。復帰後にメニューから開く（D22）。
+            if output.reason == .environmentChanged {
+                statusText += "。メニューの「最新の録画を編集…」から編集できます"
+                interface.showFeedback(statusText)
+            } else {
+                interface.showFeedback(statusText)
+                onRecorded(output.url)
+            }
         case .failure(let error):
             statusText = Self.message(for: error)
             interface.showFeedback(statusText)
