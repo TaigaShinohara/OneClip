@@ -307,3 +307,20 @@ final class CapturePreferences: ObservableObject {
         onboardingEvents.append(.skipped(fromPageIndex: pageIndex))
     }
 }
+
+/// 編集画面のカスタム色だけを保存する。選択中の色は毎回メインカラーから始める。
+/// 旧版で保存された色名（red など）や壊れた値は読み捨て、既定のカスタム色に戻す。
+struct AnnotationColorPreference {
+    static let key = "annotationCustomColor"
+    private let defaults: UserDefaults
+    init(defaults: UserDefaults = .standard) { self.defaults = defaults }
+
+    var customColor: AnnotationRGB {
+        get {
+            if let stored = defaults.string(forKey: Self.key),
+               case .custom(let rgb)? = AnnotationColor(storedValue: stored) { return rgb }
+            return AnnotationColor.defaultCustomRGB
+        }
+        nonmutating set { defaults.set(newValue.hexString, forKey: Self.key) }
+    }
+}

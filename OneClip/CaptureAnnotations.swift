@@ -5,44 +5,97 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-enum AnnotationColor: String, Sendable, CaseIterable, Equatable {
-    case red, blue, green, yellow, orange, black, white
+/// sRGB（0...1）。範囲外や非有限値は丸めて、描画側へ不正な値を渡さない。
+struct AnnotationRGB: Sendable, Equatable {
+    let red: Double, green: Double, blue: Double
+    init(red: Double, green: Double, blue: Double) {
+        func clamp(_ v: Double) -> Double { v.isFinite ? min(1, max(0, v)) : 0 }
+        self.red = clamp(red); self.green = clamp(green); self.blue = clamp(blue)
+    }
+    init(hex value: UInt32) {
+        self.init(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
+    }
+    /// "#RRGGBB"。それ以外は nil。
+    init?(hexString: String) {
+        guard hexString.count == 7, hexString.hasPrefix("#"), let v = UInt32(hexString.dropFirst(), radix: 16) else { return nil }
+        self.init(hex: v)
+    }
+    var hexString: String {
+        func byte(_ v: Double) -> Int { Int((v * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", byte(red), byte(green), byte(blue))
+    }
+    /// WCAG の相対輝度。
+    var luminance: Double {
+        func lin(_ c: Double) -> Double { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(red) + 0.7152 * lin(green) + 0.0722 * lin(blue)
+    }
+    var cgColor: CGColor { CGColor(srgbRed: red, green: green, blue: blue, alpha: 1) }
+    static func contrast(_ a: Double, _ b: Double) -> Double { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
+}
+
+/// 編集画面の色は「メイン・白・黒・カスタム」の4種。
+/// メインは普段のスクショやUIでほぼ使われないマゼンタ（#E4007C）。赤や青の中にあっても見つけやすい。
+enum AnnotationColor: Sendable, Equatable {
+    case main, white, black
+    case custom(AnnotationRGB)
+
+    static let mainRGB = AnnotationRGB(hex: 0xE4007C)
+    static let whiteRGB = AnnotationRGB(hex: 0xFAFAFA)
+    static let blackRGB = AnnotationRGB(hex: 0x141414)
+    /// カスタムの初期値（メインと区別できる色）。
+    static let defaultCustomRGB = AnnotationRGB(hex: 0x00A6A6)
+    static let presets: [AnnotationColor] = [.main, .white, .black]
+
+    var isCustom: Bool { if case .custom = self { return true } else { return false } }
 
     var displayName: String {
         switch self {
-        case .red: return "赤"
-        case .blue: return "青"
-        case .green: return "緑"
-        case .yellow: return "黄"
-        case .orange: return "橙"
-        case .black: return "黒"
+        case .main: return "メインカラー"
         case .white: return "白"
+        case .black: return "黒"
+        case .custom: return "カスタム"
         }
     }
 
-    var cgColor: CGColor {
+    var rgb: AnnotationRGB {
         switch self {
-        case .red: return CGColor(srgbRed: 0.88, green: 0.08, blue: 0.12, alpha: 1)
-        case .blue: return CGColor(srgbRed: 0.05, green: 0.45, blue: 0.95, alpha: 1)
-        case .green: return CGColor(srgbRed: 0.12, green: 0.68, blue: 0.28, alpha: 1)
-        case .yellow: return CGColor(srgbRed: 0.96, green: 0.76, blue: 0.06, alpha: 1)
-        case .orange: return CGColor(srgbRed: 0.95, green: 0.48, blue: 0.06, alpha: 1)
-        case .black: return CGColor(gray: 0.08, alpha: 1)
-        case .white: return CGColor(gray: 0.98, alpha: 1)
+        case .main: return Self.mainRGB
+        case .white: return Self.whiteRGB
+        case .black: return Self.blackRGB
+        case .custom(let value): return value
         }
     }
 
+    var cgColor: CGColor { rgb.cgColor }
+
+    private static let dark = CGColor(gray: 0.08, alpha: 1)
+    private static let light = CGColor(gray: 1, alpha: 1)
+
+    /// 色の上や縁取りに使う、コントラスト比が高い方（白または黒）。
     var contrastColor: CGColor {
+        let l = rgb.luminance
+        return AnnotationRGB.contrast(l, 1) >= AnnotationRGB.contrast(l, 0.0075) ? Self.light : Self.dark
+    }
+    var textOnColor: CGColor { contrastColor }
+
+    /// 保存形式: "main" / "white" / "black" / "#RRGGBB"。旧版の色名（red など）や不正値は nil。
+    var storedValue: String {
         switch self {
-        case .yellow, .white: return CGColor(gray: 0.08, alpha: 1)
-        default: return CGColor(gray: 1, alpha: 1)
+        case .main: return "main"
+        case .white: return "white"
+        case .black: return "black"
+        case .custom(let value): return value.hexString
         }
     }
-
-    var textOnColor: CGColor {
-        switch self {
-        case .yellow, .white: return CGColor(gray: 0.08, alpha: 1)
-        default: return CGColor(gray: 1, alpha: 1)
+    init?(storedValue: String?) {
+        switch storedValue {
+        case "main": self = .main
+        case "white": self = .white
+        case "black": self = .black
+        case let v? where v.hasPrefix("#"):
+            guard let rgb = AnnotationRGB(hexString: v) else { return nil }
+            self = .custom(rgb)
+        default: return nil
         }
     }
 }
@@ -59,7 +112,7 @@ struct CaptureAnnotation: Sendable, Identifiable, Equatable {
     var color: AnnotationColor
     var points: [CGPoint]
     init(id: UUID = UUID(), kind: Kind, start: CGPoint, end: CGPoint,
-         text: String = "", number: Int = 1, color: AnnotationColor = .red,
+         text: String = "", number: Int = 1, color: AnnotationColor = .main,
          points: [CGPoint] = []) {
         self.id = id; self.kind = kind; self.start = start; self.end = end
         self.text = text; self.number = number; self.color = color
@@ -88,8 +141,7 @@ enum CaptureAnnotationError: Error, Equatable, LocalizedError, Sendable {
 enum CaptureAnnotationRenderer {
     static let maximumAnnotations = 100
     static let maximumCommentCharacters = 500
-    private static var red: CGColor { CGColor(srgbRed: 0.88, green: 0.08, blue: 0.12, alpha: 1) }
-    private static var white: CGColor { CGColor(gray: 1, alpha: 1) }
+        private static var white: CGColor { CGColor(gray: 1, alpha: 1) }
     private static var black: CGColor { CGColor(gray: 0.08, alpha: 1) }
 
     /// Metadata and file-size checks precede full decode. Normalize into an owned RGBA
@@ -179,6 +231,51 @@ enum CaptureAnnotationRenderer {
         }
         try checkCancellation()
         return result
+    }
+
+    /// 正規化した切り抜き範囲を、画像内の整数画素の範囲へ丸める。小さすぎる範囲は最小8pxへ広げる。
+    static func pixelCropRect(_ crop: CGRect, width: Int, height: Int) -> CGRect {
+        let w = CGFloat(width), h = CGFloat(height)
+        let minimum: CGFloat = 8
+        var x0 = (crop.minX * w).rounded(), x1 = (crop.maxX * w).rounded()
+        var y0 = (crop.minY * h).rounded(), y1 = (crop.maxY * h).rounded()
+        x0 = min(max(x0, 0), w); x1 = min(max(x1, 0), w)
+        y0 = min(max(y0, 0), h); y1 = min(max(y1, 0), h)
+        if x1 - x0 < minimum { x1 = min(w, x0 + minimum); x0 = max(0, x1 - minimum) }
+        if y1 - y0 < minimum { y1 = min(h, y0 + minimum); y0 = max(0, y1 - minimum) }
+        return CGRect(x: x0, y: y0, width: max(1, x1 - x0), height: max(1, y1 - y0))
+    }
+
+    /// 注釈を焼き込んだ全体画像から、整数画素の範囲だけを新しいPNGへ切り出す。
+    /// 注釈は元画像の座標で描いた後に切るため、残る注釈の位置は変わらない。
+    static func cropped(_ result: M0CompositionResult, to rect: CGRect, limits: M0ImageLimits = .init(),
+                        retainingExtraBytes: Int = 0) throws -> M0CompositionResult {
+        let source = result.image
+        let bounds = CGRect(x: 0, y: 0, width: source.width, height: source.height)
+        let rect = rect.integral.intersection(bounds)
+        guard rect.width >= 1, rect.height >= 1 else { throw CaptureAnnotationError.invalidAnnotation }
+        let width = Int(rect.width), height = Int(rect.height)
+        let plan = try makePlan(width: width, height: height, sourceStride: source.bytesPerRow,
+                                annotationReserve: 0, limits: limits, extra: retainingExtraBytes)
+        return try autoreleasepool {
+            guard let context = makeContext(width: width, height: height, stride: try multiply(width, 4)) else {
+                throw M0ImageError.contextCreationFailed
+            }
+            context.interpolationQuality = .none
+            // CGImage.cropping は左上原点の画素座標。元画像を共有せず、新しい所有バッファへ描き直す。
+            guard let piece = source.cropping(to: rect) else { throw M0ImageError.contextCreationFailed }
+            context.draw(piece, in: CGRect(x: 0, y: 0, width: width, height: height))
+            guard let output = context.makeImage() else { throw M0ImageError.contextCreationFailed }
+            let buffer = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(buffer as CFMutableData,
+                    UTType.png.identifier as CFString, 1, nil) else { throw M0ImageError.encodingFailed }
+            CGImageDestinationAddImage(destination, output, nil)
+            guard CGImageDestinationFinalize(destination) else { throw M0ImageError.encodingFailed }
+            let retained = try M0ImageComposer.validateEncodedBytes(plan: plan, pngByteCount: buffer.length,
+                                                                    isSingleImage: true, limits: limits)
+            return M0CompositionResult(image: output, pngData: Data(referencing: buffer), plan: plan,
+                                       actualImageBytes: retained)
+        }
     }
 
     /// Shared by hit testing, selection frames and final output. Includes visible outlines.

@@ -1,6 +1,26 @@
 import AppKit
 import SwiftUI
 
+/// ツールバーのツール。並び順が数字キー（左から1、2、3…）の割り当てになる。
+/// ツールを足す時はこの配列に追加するだけで、ボタンと数字キーの両方へ反映される。
+enum EditorTool {
+    struct Item { let kind: CaptureAnnotation.Kind?; let title: String; let symbol: String }
+    static let all: [Item] = [
+        Item(kind: nil, title: "選択", symbol: "cursorarrow"),
+        Item(kind: .comment, title: "コメント", symbol: "text.bubble"),
+        Item(kind: .rectangle, title: "四角囲み", symbol: "rectangle"),
+        Item(kind: .freehand, title: "手書き囲み", symbol: "scribble"),
+        Item(kind: .number, title: "番号", symbol: "number.circle"),
+    ]
+
+    /// 修飾キーなしの数字キー1〜9に対応するツール。範囲外はnil。
+    static func item(forKey characters: String?) -> Item? {
+        guard let characters, characters.count == 1, let digit = Int(characters),
+              digit >= 1, digit <= 9, digit <= all.count else { return nil }
+        return all[digit - 1]
+    }
+}
+
 /// A single annotation document; the canvas and export share the pixel renderer.
 struct CaptureAnnotationEditorView: View {
     @ObservedObject var controller: CaptureAnnotationController
@@ -47,11 +67,22 @@ struct CaptureAnnotationEditorView: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            toolButton(nil, title: "選択", symbol: "cursorarrow")
-            toolButton(.comment, title: "コメント", symbol: "text.bubble")
-            toolButton(.rectangle, title: "四角囲み", symbol: "rectangle")
-            toolButton(.freehand, title: "手書き囲み", symbol: "scribble")
-            toolButton(.number, title: "番号", symbol: "number.circle")
+            ForEach(Array(EditorTool.all.enumerated()), id: \.offset) { index, item in
+                toolButton(item.kind, title: item.title, symbol: item.symbol, number: index + 1)
+            }
+            Button {
+                controller.beginCrop(); commentFocused = false
+            } label: {
+                Label("トリミング", systemImage: "crop").font(.callout)
+            }
+            .background {
+                if controller.isCropping {
+                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.accentColor.opacity(0.16))
+                }
+            }
+            .disabled(!(controller.canBeginCrop || controller.isCropping))
+            .accessibilityValue(controller.isCropping ? "調整中" : (controller.crop != nil ? "適用済み" : ""))
+            .help("残す範囲を選んで切り抜きます。注釈の位置は変わりません。")
             Divider().frame(height: 20).padding(.horizontal, 4)
             colorPalette
             Spacer(minLength: 12)
@@ -68,34 +99,53 @@ struct CaptureAnnotationEditorView: View {
 
     private var colorPalette: some View {
         HStack(spacing: 6) {
-            ForEach(AnnotationColor.allCases, id: \.self) { color in
+            ForEach(AnnotationColor.presets, id: \.displayName) { color in
                 Button {
                     controller.setColor(color)
-                } label: {
-                    ZStack {
-                        Circle()
-                            .fill(Color(cgColor: color.cgColor))
-                            .frame(width: 18, height: 18)
-                        Circle()
-                            .strokeBorder(color == .white ? Color.gray.opacity(0.4) : Color.white.opacity(0.6), lineWidth: 1)
-                            .frame(width: 18, height: 18)
-                        if controller.selectedColor == color {
-                            Circle()
-                                .strokeBorder(Color.accentColor, lineWidth: 2.5)
-                                .frame(width: 24, height: 24)
-                        }
-                    }
-                    .frame(width: 24, height: 24)
-                }
+                } label: { swatch(color, selected: controller.selectedColor == color) }
                 .buttonStyle(.plain)
                 .help(color.displayName)
                 .accessibilityLabel(color.displayName)
                 .accessibilityAddTraits(controller.selectedColor == color ? .isSelected : [])
             }
+            customSwatch
         }
     }
 
-    private func toolButton(_ kind: CaptureAnnotation.Kind?, title: String, symbol: String) -> some View {
+    private func swatch(_ color: AnnotationColor, selected: Bool) -> some View {
+        ZStack {
+            Circle().fill(Color(cgColor: color.cgColor)).frame(width: 18, height: 18)
+            Circle().strokeBorder(Color.gray.opacity(0.5), lineWidth: 1).frame(width: 18, height: 18)
+            if selected {
+                Circle().strokeBorder(Color.accentColor, lineWidth: 2.5).frame(width: 24, height: 24)
+            }
+        }
+        .frame(width: 24, height: 24)
+    }
+
+    /// 丸い見本を押すとシステムの色パネルが開く。選んだ色はそのまま注釈へ適用する。
+    private var customSwatch: some View {
+        let selected = controller.selectedColor.isCustom
+        return ZStack {
+            ColorPicker("カスタム", selection: Binding(
+                get: { Color(cgColor: controller.customColor.cgColor) },
+                set: { if let rgb = Self.rgb(from: $0) { controller.setCustomColor(rgb) } }
+            ), supportsOpacity: false)
+            .labelsHidden().opacity(0.02).frame(width: 24, height: 24)
+            swatch(.custom(controller.customColor), selected: selected).allowsHitTesting(false)
+        }
+        .frame(width: 24, height: 24)
+        .help("カスタム（\(controller.customColor.hexString)）")
+        .accessibilityLabel("カスタム")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private static func rgb(from color: Color) -> AnnotationRGB? {
+        guard let c = NSColor(color).usingColorSpace(.sRGB) else { return nil }
+        return AnnotationRGB(red: Double(c.redComponent), green: Double(c.greenComponent), blue: Double(c.blueComponent))
+    }
+
+    private func toolButton(_ kind: CaptureAnnotation.Kind?, title: String, symbol: String, number: Int) -> some View {
         Button {
             controller.selectTool(kind)
             commentFocused = false
@@ -108,7 +158,9 @@ struct CaptureAnnotationEditorView: View {
             }
         }
         .disabled(controller.isWorking || controller.image == nil)
+        .help(number <= 9 ? "\(title)（\(number)）" : title)
         .accessibilityValue(controller.tool == kind ? "選択中" : "")
+        .accessibilityHint(number <= 9 ? "数字キーの\(number)でも選べます" : "")
     }
 
     private var workspace: some View {
@@ -178,7 +230,9 @@ struct CaptureAnnotationEditorView: View {
                     }
                     Divider()
                 }
-                if let selected = controller.selectedAnnotation {
+                if controller.isCropping {
+                    cropPanel
+                } else if let selected = controller.selectedAnnotation {
                     Label(kindTitle(selected.kind) + "を選択中", systemImage: "checkmark.circle")
                         .font(.callout.weight(.medium))
                     Text("「選択」でドラッグすると移動、色の変更ができます。画像を選択中は矢印キーで移動、Deleteで削除、⌘Zで元に戻せます。")
@@ -187,6 +241,7 @@ struct CaptureAnnotationEditorView: View {
                     Button("選択した注釈を削除", role: .destructive) { controller.deleteSelected() }
                         .disabled(controller.isWorking)
                 } else if !canEditComment {
+                    if controller.crop != nil { cropAppliedPanel }
                     Text(toolHelp).font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -194,13 +249,50 @@ struct CaptureAnnotationEditorView: View {
                     Divider()
                     keyboardActions
                     Divider()
-                    Text("\(image.image.width) × \(image.image.height) px")
+                    Text(sizeText(image))
                         .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.automatic)
+    }
+
+    private func sizeText(_ image: M0ImageAsset) -> String {
+        let original = "\(image.image.width) × \(image.image.height) px"
+        guard let out = controller.outputPixelSize, controller.crop != nil else { return original }
+        return "元 " + original + "\n出力 \(Int(out.width)) × \(Int(out.height)) px"
+    }
+
+    private var cropPanel: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("トリミング中", systemImage: "crop").font(.headline)
+            Text("枠の角や辺をドラッグして残す範囲を調整します。枠の中をドラッグすると動かせます。")
+                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            if let size = controller.cropDraftPixelSize {
+                Text("\(Int(size.width)) × \(Int(size.height)) px")
+                    .font(.callout.monospacedDigit())
+            }
+            Button { controller.applyCrop() } label: {
+                HStack(spacing: 8) {
+                    Text("適用"); Spacer(minLength: 0); keyCap("↩").accessibilityHidden(true)
+                }.frame(maxWidth: .infinity)
+            }
+            .buttonStyle(.borderedProminent).controlSize(.large)
+            .help("この範囲に切り抜く（Return）")
+            Button("取り消す") { controller.cancelCrop() }
+                .help("トリミングの調整をやめる（Esc）")
+        }
+    }
+
+    private var cropAppliedPanel: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Label("トリミング済み", systemImage: "crop").font(.callout.weight(.medium))
+            Text("暗い部分は保存・コピーされません。元に戻す（⌘Z）でも戻せます。")
+                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Button("トリミングを解除") { controller.resetCrop() }
+                .disabled(controller.isWorking)
+        }
     }
 
     private func keyCap(_ symbol: String) -> some View {
@@ -378,6 +470,10 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
     private var moving = false
     private var movingTail = false
     private var freehandPoints: [CGPoint] = []
+    private enum CropDrag { case move, edges(left: Bool, right: Bool, top: Bool, bottom: Bool) }
+    private var cropDrag: CropDrag?
+    private var cropDragOrigin = CGPoint.zero
+    private var cropDragRect = CGRect.zero
 
     override var isFlipped: Bool { true }
     override var acceptsFirstResponder: Bool { true }
@@ -441,6 +537,7 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         try? CaptureAnnotationRenderer.draw(controller.annotations, in: context, imageSize: imageSize,
                                               backdrop: image)
         controller.recordImageDraw()
+        drawCrop(controller, in: context, imageSize: imageSize)
 
         context.setStrokeColor(NSColor.controlAccentColor.cgColor)
         context.setLineWidth(1.5 / zoom)
@@ -491,6 +588,90 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         }
     }
 
+    /// 切り抜き範囲の外を暗くし、調整中は枠と8つのつまみを描く。
+    private func drawCrop(_ controller: CaptureAnnotationController, in context: CGContext, imageSize: CGSize) {
+        let active = controller.isCropping
+        guard active || controller.crop != nil else { return }
+        let normalized = active ? controller.cropDraft : controller.crop!
+        let rect = CGRect(x: normalized.minX * imageSize.width, y: normalized.minY * imageSize.height,
+                          width: normalized.width * imageSize.width, height: normalized.height * imageSize.height)
+        context.saveGState()
+        context.setLineDash(phase: 0, lengths: [])
+        context.setFillColor(NSColor.black.withAlphaComponent(0.5).cgColor)
+        let whole = CGRect(origin: .zero, size: imageSize)
+        context.addRect(whole); context.addRect(rect)
+        context.fillPath(using: .evenOdd)
+        context.setStrokeColor(NSColor.white.cgColor)
+        context.setLineWidth(1.5 / zoom)
+        context.stroke(rect)
+        if active {
+            context.setStrokeColor(NSColor.controlAccentColor.cgColor)
+            context.setLineWidth(1 / zoom)
+            context.stroke(rect.insetBy(dx: 1 / zoom, dy: 1 / zoom))
+            let r = 5 / zoom
+            for p in cropHandlePoints(rect) {
+                let handle = CGRect(x: p.x - r, y: p.y - r, width: 2 * r, height: 2 * r)
+                context.setFillColor(NSColor.white.cgColor); context.fill(handle)
+                context.setStrokeColor(NSColor.controlAccentColor.cgColor)
+                context.setLineWidth(1.5 / zoom); context.stroke(handle)
+            }
+        }
+        context.restoreGState()
+    }
+
+    private func cropHandlePoints(_ r: CGRect) -> [CGPoint] {
+        [CGPoint(x: r.minX, y: r.minY), CGPoint(x: r.midX, y: r.minY), CGPoint(x: r.maxX, y: r.minY),
+         CGPoint(x: r.minX, y: r.midY), CGPoint(x: r.maxX, y: r.midY),
+         CGPoint(x: r.minX, y: r.maxY), CGPoint(x: r.midX, y: r.maxY), CGPoint(x: r.maxX, y: r.maxY)]
+    }
+
+    /// 画面上で約12pt以内にある辺・角をつかむ。枠の中なら移動。
+    private func cropHit(_ point: CGPoint, rect: CGRect) -> CropDrag? {
+        let tolerance = 12 / zoom
+        let nearL = abs(point.x - rect.minX) <= tolerance, nearR = abs(point.x - rect.maxX) <= tolerance
+        let nearT = abs(point.y - rect.minY) <= tolerance, nearB = abs(point.y - rect.maxY) <= tolerance
+        let inX = point.x >= rect.minX - tolerance && point.x <= rect.maxX + tolerance
+        let inY = point.y >= rect.minY - tolerance && point.y <= rect.maxY + tolerance
+        let left = nearL && inY, right = nearR && inY && !left
+        let top = nearT && inX, bottom = nearB && inX && !top
+        if left || right || top || bottom { return .edges(left: left, right: right, top: top, bottom: bottom) }
+        return rect.contains(point) ? .move : nil
+    }
+
+    private func cropMouseDown(_ controller: CaptureAnnotationController, _ point: CGPoint, _ imageSize: CGSize) {
+        let draft = controller.cropDraft
+        let rect = CGRect(x: draft.minX * imageSize.width, y: draft.minY * imageSize.height,
+                          width: draft.width * imageSize.width, height: draft.height * imageSize.height)
+        let pixel = pixelPoint(point, size: imageSize)
+        cropDragOrigin = point
+        cropDragRect = draft
+        if let hit = cropHit(pixel, rect: rect) {
+            cropDrag = hit
+        } else {
+            // 枠の外から新しく描き直す。
+            cropDrag = .edges(left: false, right: true, top: false, bottom: true)
+            cropDragRect = CGRect(origin: point, size: .zero)
+            controller.updateCropDraft(CGRect(origin: point, size: CGSize(width: 0.001, height: 0.001)))
+        }
+    }
+
+    private func cropMouseDragged(_ controller: CaptureAnnotationController, _ point: CGPoint) {
+        guard let drag = cropDrag else { return }
+        var r = cropDragRect
+        let dx = point.x - cropDragOrigin.x, dy = point.y - cropDragOrigin.y
+        switch drag {
+        case .move:
+            r.origin.x += dx; r.origin.y += dy
+        case let .edges(left, right, top, bottom):
+            // 反対側を越えたら反転して扱う。
+            var x0 = r.minX, x1 = r.maxX, y0 = r.minY, y1 = r.maxY
+            if left { x0 += dx }; if right { x1 += dx }
+            if top { y0 += dy }; if bottom { y1 += dy }
+            r = CGRect(x: min(x0, x1), y: min(y0, y1), width: abs(x1 - x0), height: abs(y1 - y0))
+        }
+        controller.updateCropDraft(r)
+    }
+
     override func resetCursorRects() {
         guard controller?.isWorking == false, controller?.isOpen == true else { return }
         addCursorRect(imageRect, cursor: controller?.tool == nil ? .arrow : .crosshair)
@@ -512,6 +693,11 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         guard let controller, controller.isOpen, !controller.isWorking,
               let point = normalizedPoint(event, clamped: false) else { return }
         window?.makeFirstResponder(self)
+        if controller.isCropping, let imageSize {
+            cropMouseDown(controller, point, imageSize)
+            needsDisplay = true
+            return
+        }
         gestureStart = point
         gestureEnd = point
         previousPoint = point
@@ -553,6 +739,11 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
     }
 
     override func mouseDragged(with event: NSEvent) {
+        if let controller, controller.isCropping, cropDrag != nil, let point = normalizedPoint(event, clamped: true) {
+            cropMouseDragged(controller, point)
+            needsDisplay = true
+            return
+        }
         guard let controller, controller.isOpen, !controller.isWorking,
               gestureStart != nil, let point = normalizedPoint(event, clamped: true) else { return }
         if movingTail, let previousPoint {
@@ -568,6 +759,7 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
     }
 
     override func mouseUp(with event: NSEvent) {
+        if cropDrag != nil { cropDrag = nil; needsDisplay = true; return }
         guard let controller, controller.isOpen, !controller.isWorking else {
             finishGesture()
             return
@@ -623,8 +815,20 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
             if modifiers.contains(.shift) { controller.redo() } else { controller.undo() }
             return
         }
+        // 数字キーでツール切替。キャンバスが入力先の時だけ届くため、コメント入力中は通常の入力になる。
+        if modifiers.subtracting(.numericPad).isEmpty, !event.isARepeat,
+           let item = EditorTool.item(forKey: event.charactersIgnoringModifiers) {
+            controller.selectTool(item.kind)
+            return
+        }
         if event.keyCode == 51 || event.keyCode == 117 {
             controller.deleteSelected()
+            return
+        }
+        if controller.isCropping {
+            if event.keyCode == 53 { controller.cancelCrop(); return }
+            if event.keyCode == 36 || event.keyCode == 76 { controller.applyCrop(); return }
+            super.keyDown(with: event)
             return
         }
         if event.keyCode == 53 {
