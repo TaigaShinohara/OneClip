@@ -395,6 +395,13 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
             OneClipModeActions.entry(canStart: OneClipModeActions.canStartCollection) != .ignore
         }
         keys.onCollectionPressed = { OneClipModeActions.collection() }
+        keys.recordingDeliveryAllowed = {
+            // 録画中の再押下は停止。未出力の編集は理由を示して編集画面を前面へ戻すため届ける。
+            let clipEditor = ClipEditorController.shared
+            return RecordingCoordinator.shared.isActive || clipEditor.isExporting || clipEditor.isDirty
+                || OneClipModeActions.entry(canStart: RecordingCoordinator.shared.canBegin) != .ignore
+        }
+        keys.onRecordingPressed = { OneClipModeActions.recordingKey() }
         #if DEBUG
         keys.reservedChords = {
             M0LabController.shared.hotKey.isRegistered
@@ -567,6 +574,11 @@ enum OneClipModeActions {
             ? "録画中は撮影できません。メニューか録画中の表示から停止してください"
             : "録画の準備・保存中は撮影できません")
         return true
+    }
+    /// 録画キー：録画していなければ開始、選択・カウントダウン・録画中なら停止（選択・カウントダウンは取消）。
+    static func recordingKey() {
+        let recording = RecordingCoordinator.shared
+        if recording.isActive { recording.stop() } else { self.recording() }
     }
     static func recording() {
         let recording = RecordingCoordinator.shared
