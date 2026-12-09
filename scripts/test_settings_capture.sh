@@ -37,7 +37,7 @@ if [[ ${#tests[@]} == 0 ]]; then
 fi
 for test in "${tests[@]}"; do
     case "$test" in
-        AppUpdateModelTests|ProductHotKeyTests|SettingsCaptureScopeTests|SingleCaptureCoordinatorTests|CollectionCaptureCoordinatorTests|CollectionPreviewNavigationTests|RegionGeometryTests|ScreenshotBudgetTests|M0ImageCoreTests|CaptureSessionMonitorTests|CaptureConsoleUserMonitorTests|CaptureSessionNotificationTests|M0ClipboardProbeTests|CaptureEnvironmentIntegrationTests|CaptureBoundarySecurityTests|ClipboardLifetimeTests|CaptureViewSecurityTests|CaptureArchiveTests|CaptureResultControllerTests|TrustedPreviewApplicationTests|CaptureAnnotationsTests|CaptureAnnotationControllerTests) ;;
+        AppUpdateModelTests|ProductHotKeyTests|SettingsCaptureScopeTests|SingleCaptureCoordinatorTests|CollectionCaptureCoordinatorTests|CollectionPreviewNavigationTests|RegionGeometryTests|ScreenshotBudgetTests|M0ImageCoreTests|CaptureSessionMonitorTests|CaptureConsoleUserMonitorTests|CaptureSessionNotificationTests|M0ClipboardProbeTests|CaptureEnvironmentIntegrationTests|CaptureBoundarySecurityTests|ClipboardLifetimeTests|CaptureViewSecurityTests|CaptureArchiveTests|CaptureResultControllerTests|TrustedPreviewApplicationTests|CaptureAnnotationsTests|CaptureAnnotationControllerTests|CaptureAnnotationShortcutTests) ;;
         *) echo "Unknown test suite: $test" >&2; exit 1 ;;
     esac
     preflight

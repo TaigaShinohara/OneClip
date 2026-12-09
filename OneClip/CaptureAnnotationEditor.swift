@@ -216,7 +216,7 @@ struct CaptureAnnotationEditorView: View {
             Button("中央に追加（⌘N）") { controller.placeAtCenter() }
                 .keyboardShortcut("n", modifiers: .command)
                 .disabled(!controller.canPlaceAtCenter)
-                .help("選んでいるコメント・四角囲み・番号を画像の中央へ置きます")
+                .help("選んでいるコメント・四角囲み・番号（「選択」中は直前に使ったもの）を画像の中央へ置きます")
             Button("前の注釈を選択（⌘[）") { controller.selectAdjacent(-1) }
                 .keyboardShortcut("[", modifiers: .command)
                 .disabled(controller.annotations.isEmpty || controller.isWorking)
@@ -363,7 +363,7 @@ private final class AnnotationScrollView: NSScrollView {
 
 /// A flipped, top-left canvas that never owns an image outside its controller.
 @MainActor
-private final class AnnotationCanvasView: NSView {
+private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
     weak var controller: CaptureAnnotationController?
     var zoomPercent: Int?
     var onFitPercent: ((Int) -> Void)?
@@ -601,6 +601,19 @@ private final class AnnotationCanvasView: NSView {
 
     func cancelGestureIfUnavailable() {
         if controller?.isOpen != true || controller?.isWorking != false { finishGesture() }
+    }
+
+    // メニューバーを持たない常駐アプリでも、標準の「編集」メニュー（⌘Z／⇧⌘Z）が先にキーを受けて
+    // キャンバスへ届かなくなる。メニューの「取り消し／やり直し」をキャンバスの履歴に結び付ける。
+    @objc func undo(_ sender: Any?) { controller?.undo() }
+    @objc func redo(_ sender: Any?) { controller?.redo() }
+
+    func validateMenuItem(_ menuItem: NSMenuItem) -> Bool {
+        switch menuItem.action {
+        case #selector(undo(_:)): return controller?.canUndo ?? false
+        case #selector(redo(_:)): return controller?.canRedo ?? false
+        default: return true
+        }
     }
 
     override func keyDown(with event: NSEvent) {

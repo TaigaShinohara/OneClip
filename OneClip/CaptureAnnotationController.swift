@@ -211,6 +211,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     /// 入力中のコメントは失わないよう、そのまま残す。
     func selectTool(_ kind: CaptureAnnotation.Kind?) {
         tool = kind
+        if let kind, kind != .freehand { lastPlacementTool = kind }
         if kind != nil { deselectUnlessDrafting() }
     }
 
@@ -219,10 +220,14 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     }
 
     /// マウスを使わない配置。手書き囲みはドラッグ専用。
-    var canPlaceAtCenter: Bool { isOpen && image != nil && !isWorking && tool != nil && tool != .freehand }
+    /// 「選択」に戻っていても、⌘Nは直前に使った作成ツール（初期はコメント）で追加できる。
+    private var lastPlacementTool: CaptureAnnotation.Kind = .comment
+    var canPlaceAtCenter: Bool { isOpen && image != nil && !isWorking && tool != .freehand }
 
     func placeAtCenter() {
-        guard canPlaceAtCenter, let tool else { return }
+        guard canPlaceAtCenter else { return }
+        if tool == nil { selectTool(lastPlacementTool) }
+        guard let tool else { return }
         if hasMarkedComposition { statusText = "日本語の変換を確定してから追加してください。"; return }
         var center = CGPoint(x: 0.5, y: 0.5)
         // 続けて追加しても完全には重ねない。
