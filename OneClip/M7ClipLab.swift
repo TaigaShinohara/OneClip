@@ -294,6 +294,7 @@ final class M7RecordLab: RecordingInterface {
         try? archive.prepareDirectory()
         let services = RecordingCoordinator.Services(
             permissionGranted: { CGPreflightScreenCaptureAccess() },
+            requestPermission: {}, // 試験モードはOSの許可を求めない。
             displayAtPointer: { display },
             makeSource: { selection, plan in try await ScreenCaptureFrameSource.make(selection: selection, plan: plan) },
             countdownTick: { try await Task.sleep(nanoseconds: 1_000_000_000) },
@@ -385,6 +386,12 @@ final class M7RecordLab: RecordingInterface {
         Task { @MainActor in selected(selection) }
     }
     func hideRecordingSelection() {}
+    /// 試験モードは許可を求めず、未許可なら取り消して結果に残す。
+    func showRecordingPermission() {
+        feedback.append("permission required")
+        Task { @MainActor [weak self] in self?.coordinator?.cancel() }
+    }
+    func hideRecordingPermission() {}
     func confirmRecordingDownscale(factor: Double) -> Bool { false }
     func showRecordingHUD(selection: CaptureSelection, state: RecordingHUDState,
                           stop: @escaping @MainActor () -> Void, cancel: @escaping @MainActor () -> Void) {

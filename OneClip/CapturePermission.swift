@@ -25,6 +25,28 @@ extension NativeCaptureInterface {
         show(permissionWindow)
     }
 
+    /// 録画用の許可画面。表示と文言の構成は単発・まとめ撮りと共通で、主語だけを録画に変える。
+    func showRecordingPermission() {
+        permissionOwner = .recording
+        guard let recordingCoordinator else { return }
+        if permissionWindow == nil {
+            permissionWindow = makeWindow(title: "OneClip — 画面収録の許可", size: NSSize(width: 460, height: 340))
+        }
+        permissionWindow?.contentView = NSHostingView(rootView: RecordingPermissionView(coordinator: recordingCoordinator,
+            contentSizeChanged: { [weak self] in self?.refitPermissionContent(owner: .recording) }))
+        show(permissionWindow)
+    }
+
+    func hideRecordingPermission() { hidePermission(owner: .recording) }
+
+    /// 許可画面が他のウィンドウの後ろに隠れた時、前面へ戻す。
+    func focusRecordingPermission() {
+        guard permissionOwner == .recording, let window = permissionWindow else { return }
+        window.deminiaturize(nil)
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate(ignoringOtherApps: true)
+    }
+
     private func refitPermissionContent(owner: CaptureUIOwner) {
         // Never activate over System Settings when a status changes.
         refitContent { $0.permissionOwner == owner ? $0.permissionWindow : nil }
@@ -85,12 +107,55 @@ struct CollectionPermissionView: View {
     }
 }
 
+struct RecordingPermissionView: View {
+    @ObservedObject var coordinator: RecordingCoordinator
+    let contentSizeChanged: () -> Void
+    var body: some View {
+        CapturePermissionContent(status: coordinator.permissionStatus, message: coordinator.permissionMessage,
+                                 tone: .neutral, simulated: false, purpose: .recording,
+                                 requested: { coordinator.requestPermission() },
+                                 selected: { coordinator.retryPermission() },
+                                 cancelled: { coordinator.cancel() }, contentSizeChanged: contentSizeChanged,
+                                 checked: { coordinator.refreshPermissionStatus() })
+            .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                coordinator.refreshPermissionStatus()
+            }
+    }
+}
+
+/// 許可画面の用途。見出しの副題と保存の説明だけが変わる。
+enum CapturePermissionPurpose {
+    case single, collection, recording
+
+    var subtitle: String {
+        switch self {
+        case .single: return "範囲をコピー"
+        case .collection: return "集めてコピー"
+        case .recording: return "範囲を録画"
+        }
+    }
+
+    var storageNote: String {
+        self == .recording ? "録画した動画はこのMacに保存します。外部送信は行いません。"
+            : "撮影した画像はこのMacに保存します。外部送信は行いません。"
+    }
+
+    var systemName: String { self == .recording ? "record.circle" : "rectangle.on.rectangle" }
+
+    /// 設定から戻った後の案内。録画は許可を確かめても自動では始めない。
+    var returnNote: String {
+        let action = self == .recording ? "録画" : "撮影"
+        return "設定から戻っても\(action)は始まりません。「許可を確認」で状態を確かめ、許可を確認できたら「範囲を選ぶ」で進みます。"
+    }
+}
+
 /// Shared presentation never interprets an unconfirmed preflight as a denied request.
 private struct CapturePermissionContent: View {
     let status: CapturePermissionStatus
     let message: String
     let tone: OneClipTone
     let simulated: Bool
+    let purpose: CapturePermissionPurpose
     let requested: () -> Void
     let selected: () -> Void
     let cancelled: () -> Void
@@ -100,9 +165,10 @@ private struct CapturePermissionContent: View {
     @Environment(\.colorScheme) private var colorScheme
 
     init(status: CapturePermissionStatus, message: String, tone: OneClipTone, simulated: Bool,
-         requested: @escaping () -> Void, selected: @escaping () -> Void, cancelled: @escaping () -> Void,
+         purpose: CapturePermissionPurpose? = nil, requested: @escaping () -> Void, selected: @escaping () -> Void, cancelled: @escaping () -> Void,
          contentSizeChanged: @escaping () -> Void, checked: @escaping () -> Void = {}) {
         self.status = status; self.message = message; self.tone = tone; self.simulated = simulated
+        self.purpose = purpose ?? (tone == .collection ? .collection : .single)
         self.requested = requested; self.selected = selected; self.cancelled = cancelled
         self.contentSizeChanged = contentSizeChanged; self.checked = checked
     }
@@ -111,11 +177,11 @@ private struct CapturePermissionContent: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            OneClipHeading(title: "画面収録の許可", subtitle: tone == .collection ? "集めてコピー" : "範囲をコピー",
-                           systemName: "rectangle.on.rectangle", tone: tone)
+            OneClipHeading(title: "画面収録の許可", subtitle: purpose.subtitle,
+                           systemName: purpose.systemName, tone: tone)
             VStack(alignment: .leading, spacing: 12) {
                 Text(message).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
-                Label("撮影した画像はこのMacに保存します。外部送信は行いません。", systemImage: "lock")
+                Label(purpose.storageNote, systemImage: "lock")
                     .font(.callout).foregroundStyle(.secondary)
             }
             .oneClipCard()
@@ -134,7 +200,7 @@ private struct CapturePermissionContent: View {
                     }
                     if needsSettings { Button("もう一度許可を求める", action: requested) }
                     Button("許可を確認", action: checked)
-                    Text("設定から戻っても撮影は始まりません。「許可を確認」で状態を確かめ、許可を確認できたら「範囲を選ぶ」で進みます。")
+                    Text(purpose.returnNote)
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.callout).lineSpacing(3).padding(.top, 10)

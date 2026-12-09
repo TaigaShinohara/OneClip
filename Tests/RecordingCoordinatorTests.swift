@@ -23,6 +23,8 @@ struct RecordingCoordinatorTests {
         var downscaleAnswer = false
         var downscaleAsked: Double?
         var prepareAllowed = true
+        var permissionVisible = false
+        var permissionShown = 0
 
         func prepareForRecordingSelection() -> Bool { prepareAllowed }
         func showRecordingSelection(on display: CaptureDisplaySnapshot,
@@ -31,6 +33,8 @@ struct RecordingCoordinatorTests {
             self.selected = selected; self.cancelled = cancelled; selectionVisible = true
         }
         func hideRecordingSelection() { selectionVisible = false }
+        func showRecordingPermission() { permissionVisible = true; permissionShown += 1 }
+        func hideRecordingPermission() { permissionVisible = false }
         func confirmRecordingDownscale(factor: Double) -> Bool { downscaleAsked = factor; return downscaleAnswer }
         func showRecordingHUD(selection: CaptureSelection, state: RecordingHUDState,
                               stop: @escaping @MainActor () -> Void, cancel: @escaping @MainActor () -> Void) {
@@ -80,6 +84,9 @@ struct RecordingCoordinatorTests {
         let interface = FakeInterface()
         let gate = Gate()
         var permission = true
+        var permissionRequests = 0
+        /// 「許可を求める」で許可されたことにするか。
+        var grantOnRequest = false
         var sources: [Source] = []
         var plans: [RecordingOutputPlan] = []
         var sourceError: RecordingError?
@@ -96,6 +103,11 @@ struct RecordingCoordinatorTests {
             let box = Box()
             services = RecordingCoordinator.Services(
                 permissionGranted: { box.harness?.permission ?? false },
+                requestPermission: {
+                    guard let harness = box.harness else { return }
+                    harness.permissionRequests += 1
+                    if harness.grantOnRequest { harness.permission = true }
+                },
                 displayAtPointer: { display },
                 makeSource: { _, plan in
                     guard let harness = box.harness else { throw RecordingError.sourceFailed }
@@ -146,8 +158,10 @@ struct RecordingCoordinatorTests {
             let h = Harness(root: root, display: display)
             h.permission = false
             h.coordinator.begin()
-            try expect(h.coordinator.phase == .idle && !h.interface.selectionVisible, "no selection without permission")
-            try expect(h.interface.feedback.last?.contains("画面収録の許可") == true, "permission is explained")
+            try expect(h.coordinator.phase == .permission && !h.interface.selectionVisible, "no selection without permission")
+            try expect(h.interface.permissionVisible && h.permissionRequests == 0, "permission screen without an OS request")
+            h.coordinator.cancel()
+            try expect(h.coordinator.phase == .idle && !h.interface.permissionVisible, "permission screen cancelled")
             h.permission = true
             h.coordinator.externalBlocked = { true }
             h.coordinator.begin()
@@ -263,6 +277,57 @@ struct RecordingCoordinatorTests {
             try expect(!h.interface.hudVisible && h.coordinator.latestRecordingURL == nil, "nothing kept")
         }
         pass("RC-06 a source that cannot start returns to idle with a reason")
+
+        // RC-08 録画用の許可画面：OSの要求はボタンだけ、確認できるまで範囲選択へ進まない。
+        do {
+            let h = Harness(root: root, display: display)
+            h.permission = false
+            h.coordinator.begin()
+            try expect(h.coordinator.phase == .permission && h.coordinator.isActive, "permission phase blocks other captures")
+            try expect(h.coordinator.permissionStatus == .notConfirmed && h.permissionRequests == 0, "not requested on entry")
+            try expect(h.coordinator.permissionMessage == RecordingCoordinator.permissionNeededMessage, "purpose shown")
+            h.coordinator.begin()
+            try expect(h.interface.permissionShown == 1, "begin again does not reopen")
+            h.coordinator.refreshPermissionStatus()
+            try expect(h.permissionRequests == 0 && h.coordinator.phase == .permission, "refresh never requests")
+            h.coordinator.retryPermission()
+            try expect(h.coordinator.phase == .permission && !h.interface.selectionVisible, "retry waits for permission")
+            h.coordinator.requestPermission()
+            try expect(h.permissionRequests == 1 && h.coordinator.permissionStatus == .requestUnconfirmed,
+                       "denied request stays unconfirmed")
+            try expect(h.coordinator.phase == .permission && !h.interface.selectionVisible, "no recording after request")
+            h.permission = true
+            h.coordinator.refreshPermissionStatus()
+            try expect(h.coordinator.permissionStatus == .granted && h.coordinator.phase == .permission,
+                       "returning from settings only refreshes")
+            h.coordinator.retryPermission()
+            try expect(h.coordinator.phase == .selecting && h.interface.selectionVisible && !h.interface.permissionVisible,
+                       "explicit retry moves to selection")
+            h.interface.cancelled?()
+            try expect(h.coordinator.phase == .idle, "selection cancelled")
+
+            // 一度許可を確認した後に失われた場合は、許可が外れたことを示す。
+            h.permission = false
+            h.coordinator.begin()
+            try expect(h.coordinator.permissionStatus == .noLongerAvailable
+                       && h.coordinator.permissionMessage.contains("以前の許可"), "lost permission explained")
+            h.coordinator.environmentDidChange()
+            try expect(h.coordinator.phase == .idle && !h.interface.permissionVisible, "environment change closes it")
+
+            // 許可を求めた結果すぐ許可された場合も、範囲選択は「範囲を選ぶ」まで始めない。
+            h.grantOnRequest = true
+            h.coordinator.begin()
+            h.coordinator.stop()
+            try expect(h.coordinator.phase == .idle && !h.interface.permissionVisible, "stop cancels the permission screen")
+            h.coordinator.begin()
+            h.coordinator.requestPermission()
+            try expect(h.coordinator.permissionStatus == .granted && h.coordinator.phase == .permission
+                       && !h.interface.selectionVisible, "granted request still waits for the explicit choice")
+            h.coordinator.prepareToQuit()
+            try expect(h.coordinator.phase == .idle && !h.interface.permissionVisible, "quit closes it")
+            try expect(h.sources.isEmpty && h.recorded.isEmpty, "no source started")
+        }
+        pass("RC-08 recording permission screen requests only on demand and starts selection only on retry")
 
         try expect(RecordingCoordinator.clock(65) == "1:05" && RecordingCoordinator.clock(-3) == "0:00", "clock")
         pass("RC-07 elapsed time format")
