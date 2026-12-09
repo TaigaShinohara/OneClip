@@ -115,16 +115,30 @@ protocol HotKeyPreferenceStoring: AnyObject {
 }
 
 enum CaptureHotKeyRole: String, CaseIterable, Identifiable, Sendable {
-    case single, collection
+    // 並び順は起動時の復元の優先順位でもある（先の役割が重複した保存値を保持する）。
+    case single, collection, recording
     var id: Self { self }
-    var title: String { self == .single ? "範囲をコピー" : "集めてコピー" }
-    var keyName: String { self == .single ? "撮影キー" : "まとめ撮りキー" }
+    var title: String {
+        switch self {
+        case .single: "範囲をコピー"
+        case .collection: "集めてコピー"
+        case .recording: "範囲を録画"
+        }
+    }
+    var keyName: String {
+        switch self {
+        case .single: "撮影キー"
+        case .collection: "まとめ撮りキー"
+        case .recording: "録画キー"
+        }
+    }
 }
 
 @MainActor
 final class UserDefaultsHotKeyPreferenceStore: HotKeyPreferenceStoring {
     static let singleKey = "OneClip.singleCaptureHotKey.v1"
     static let collectionKey = "OneClip.collectionCaptureHotKey.v1"
+    static let recordingKey = "OneClip.recordingHotKey.v1"
     private let defaults: UserDefaults
     private let key: String
 
@@ -219,8 +233,9 @@ protocol ProductHotKeyBackend: AnyObject {
 /// The saved preference is adopted only after a complete OS registration transaction succeeds.
 @MainActor
 final class ProductHotKeyController: ObservableObject {
-    static let shared = ProductHotKeyController(collectionStore:
-        UserDefaultsHotKeyPreferenceStore(key: UserDefaultsHotKeyPreferenceStore.collectionKey))
+    static let shared = ProductHotKeyController(
+        collectionStore: UserDefaultsHotKeyPreferenceStore(key: UserDefaultsHotKeyPreferenceStore.collectionKey),
+        recordingStore: UserDefaultsHotKeyPreferenceStore(key: UserDefaultsHotKeyPreferenceStore.recordingKey))
 
     @Published private(set) var desiredChord: HotKeyChord?
     @Published private(set) var activeChord: HotKeyChord?
@@ -228,13 +243,18 @@ final class ProductHotKeyController: ObservableObject {
     @Published private(set) var desiredCollectionChord: HotKeyChord?
     @Published private(set) var activeCollectionChord: HotKeyChord?
     @Published private(set) var collectionStatusText = "まとめ撮りキーは未設定です。メニューから使えます"
+    @Published private(set) var desiredRecordingChord: HotKeyChord?
+    @Published private(set) var activeRecordingChord: HotKeyChord?
+    @Published private(set) var recordingStatusText = "録画キーは未設定です。メニューから使えます"
     @Published private(set) var isStarted = false
     @Published private(set) var hasPendingCleanup = false
     var onPressed: (@MainActor () -> Void)?
     var onCollectionPressed: (@MainActor () -> Void)?
+    var onRecordingPressed: (@MainActor () -> Void)?
     /// The application supplies its settings/sheet/capture-state gate before calling start().
     var deliveryAllowed: @MainActor () -> Bool = { false }
     var collectionDeliveryAllowed: @MainActor () -> Bool = { false }
+    var recordingDeliveryAllowed: @MainActor () -> Bool = { false }
     var reservedChords: @MainActor () -> [HotKeyChord] = { [] }
     /// Only editing/diagnostics block delivery; merely viewing settings does not.
     @Published var settingsInteractionBlocked = false {
@@ -248,7 +268,8 @@ final class ProductHotKeyController: ObservableObject {
     private let backend: any ProductHotKeyBackend
     private let store: any HotKeyPreferenceStoring
     private let collectionStore: any HotKeyPreferenceStoring
-    // Both roles share this controller, Carbon handler and monotonically allocated ID space.
+    private let recordingStore: any HotKeyPreferenceStoring
+    // All roles share this controller, Carbon handler and monotonically allocated ID space.
     private var registrations: [CaptureHotKeyRole: HotKeyRegistration] = [:]
     private var pendingCleanup: [HotKeyRegistration] = []
     private var pendingHandlerCleanup = false
@@ -273,6 +294,7 @@ final class ProductHotKeyController: ObservableObject {
     init(backend: any ProductHotKeyBackend = CarbonProductHotKeyBackend(),
          store: any HotKeyPreferenceStoring = UserDefaultsHotKeyPreferenceStore(),
          collectionStore: (any HotKeyPreferenceStoring)? = nil,
+         recordingStore: (any HotKeyPreferenceStoring)? = nil,
          eventTimeNow: @escaping @MainActor () -> EventTime = { GetCurrentEventTime() }) {
         self.backend = backend
         self.store = store
@@ -280,11 +302,14 @@ final class ProductHotKeyController: ObservableObject {
         // Injected/standalone controllers do not read a second global setting. The shared product
         // controller explicitly supplies the persistent collection store above.
         self.collectionStore = collectionStore ?? MemoryHotKeyPreferenceStore()
+        self.recordingStore = recordingStore ?? MemoryHotKeyPreferenceStore()
         desiredChord = store.loadChord()
         desiredCollectionChord = self.collectionStore.loadChord()
+        desiredRecordingChord = self.recordingStore.loadChord()
         backend.onPressed = { [weak self] press in self?.receive(press) }
         if desiredChord != nil { statusText = "保存した撮影キーは、まだ登録していません" }
         if desiredCollectionChord != nil { collectionStatusText = "保存したまとめ撮りキーは、まだ登録していません" }
+        if desiredRecordingChord != nil { recordingStatusText = "保存した録画キーは、まだ登録していません" }
     }
 
     /// No constructor registration. Startup restoration and retry are explicit lifecycle operations.
@@ -292,11 +317,13 @@ final class ProductHotKeyController: ObservableObject {
         isStarted = true
         restoring = true
         defer { restoring = false }
-        // Preserve the existing single-key assignment if corrupted/old preferences contain a
-        // duplicate. Keep the desired collection value visible, without registering it.
-        _ = setChord(desiredChord, for: .single)
-        guard !hasPendingCleanup else { return }
-        _ = setChord(desiredCollectionChord, for: .collection)
+        // Preserve the earlier role's assignment if corrupted/old preferences contain a
+        // duplicate. Keep the later desired value visible, without registering it.
+        // The first role retries any pending cleanup itself; later roles wait for it to finish.
+        for (index, role) in CaptureHotKeyRole.allCases.enumerated() {
+            if index > 0, hasPendingCleanup { return }
+            _ = setChord(desiredChord(for: role), for: role)
+        }
     }
 
     /// Returns true only if the requested preference and the effective OS state agree.
@@ -310,16 +337,33 @@ final class ProductHotKeyController: ObservableObject {
         setChord(chord, for: .collection)
     }
 
+    @discardableResult
+    func setRecordingChord(_ chord: HotKeyChord?) -> Bool {
+        setChord(chord, for: .recording)
+    }
+
     func desiredChord(for role: CaptureHotKeyRole) -> HotKeyChord? {
-        role == .single ? desiredChord : desiredCollectionChord
+        switch role {
+        case .single: desiredChord
+        case .collection: desiredCollectionChord
+        case .recording: desiredRecordingChord
+        }
     }
 
     func activeChord(for role: CaptureHotKeyRole) -> HotKeyChord? {
-        role == .single ? activeChord : activeCollectionChord
+        switch role {
+        case .single: activeChord
+        case .collection: activeCollectionChord
+        case .recording: activeRecordingChord
+        }
     }
 
     func statusText(for role: CaptureHotKeyRole) -> String {
-        role == .single ? statusText : collectionStatusText
+        switch role {
+        case .single: statusText
+        case .collection: collectionStatusText
+        case .recording: recordingStatusText
+        }
     }
 
     /// Hide only the canonical, redundant summary. Failures remain visible even if the keys agree.
@@ -350,9 +394,11 @@ final class ProductHotKeyController: ObservableObject {
         cancelShortcutRecording()
         if let chord {
             if let reason = chord.validationMessage { setStatus(reason, for: role); return false }
-            let other: CaptureHotKeyRole = role == .single ? .collection : .single
-            let conflictingWish = !(restoring && role == .single) && desiredChord(for: other) == chord
-            if reservedChords().contains(chord) || activeChord(for: other) == chord || conflictingWish {
+            let others = CaptureHotKeyRole.allCases.filter { $0 != role }
+            // While restoring, only an earlier role's saved wish wins a duplicate.
+            let wishOwners = restoring ? Array(CaptureHotKeyRole.allCases.prefix { $0 != role }) : others
+            if reservedChords().contains(chord) || others.contains(where: { activeChord(for: $0) == chord })
+                || wishOwners.contains(where: { desiredChord(for: $0) == chord }) {
                 setStatus("OneClip内の別のキーと重なっています。別の組合せを選んでください", for: role)
                 return false
             }
@@ -397,7 +443,7 @@ final class ProductHotKeyController: ObservableObject {
                 registrations.removeValue(forKey: role)
                 setActive(nil, for: role)
                 refreshCleanupState()
-                setStatus("変更を完了できず、2件の登録解除が必要です\(rollbackError.displayDetail)。両方の撮影キーを停止しています。「解除」か登録の再試行を選んでください", for: role)
+                setStatus("変更を完了できず、2件の登録解除が必要です\(rollbackError.displayDetail)。すべてのキーを停止しています。「解除」か登録の再試行を選んでください", for: role)
             } else {
                 setStatus("以前のキーを解除できませんでした\(error.displayDetail)。設定を変更せず、以前のキーを使います", for: role)
             }
@@ -416,12 +462,10 @@ final class ProductHotKeyController: ObservableObject {
         cancelShortcutRecording()
         pendingCleanup.append(contentsOf: registrations.values)
         registrations.removeAll()
-        setActive(nil, for: .single)
-        setActive(nil, for: .collection)
+        for role in CaptureHotKeyRole.allCases { setActive(nil, for: role) }
         refreshCleanupState()
         if retryPendingCleanup() {
-            statusText = "撮影キーを停止しました"
-            collectionStatusText = "まとめ撮りキーを停止しました"
+            for role in CaptureHotKeyRole.allCases { setStatus("\(role.keyName)を停止しました", for: role) }
         }
     }
 
@@ -490,7 +534,7 @@ final class ProductHotKeyController: ObservableObject {
                let chord = activeChord(for: role) {
                 submitShortcutCandidate(chord, occurredAt: press.occurredAt, recording: lease.identifier)
             }
-            return // Editing presses never fall through to either product capture action.
+            return // Editing presses never fall through to any product action.
         }
         guard press.occurredAt > deliveryNotBefore else { return }
         if registrations[.single]?.identifier == identifier, activeChord != nil, deliveryAllowed() {
@@ -498,6 +542,9 @@ final class ProductHotKeyController: ObservableObject {
         } else if registrations[.collection]?.identifier == identifier,
                   activeCollectionChord != nil, collectionDeliveryAllowed() {
             onCollectionPressed?()
+        } else if registrations[.recording]?.identifier == identifier,
+                  activeRecordingChord != nil, recordingDeliveryAllowed() {
+            onRecordingPressed?()
         }
     }
 
@@ -511,9 +558,8 @@ final class ProductHotKeyController: ObservableObject {
         if pendingCleanup.isEmpty { finishIfUnused() }
         refreshCleanupState()
         guard !hasPendingCleanup else {
-            let text = "登録解除を完了できません。両方の撮影キーは停止中です。解除か登録の再試行を選んでください"
-            statusText = text
-            collectionStatusText = text
+            let text = "登録解除を完了できません。すべてのキーは停止中です。解除か登録の再試行を選んでください"
+            for role in CaptureHotKeyRole.allCases { setStatus(text, for: role) }
             return false
         }
         if isStarted {
@@ -527,8 +573,8 @@ final class ProductHotKeyController: ObservableObject {
         pendingHandlerCleanup = backend.finish() != nil
         refreshCleanupState()
         if pendingHandlerCleanup {
-            statusText = "キーの終了処理が完了していません。両方の撮影キーは停止中です。解除か登録の再試行を選んでください"
-            collectionStatusText = statusText
+            let text = "キーの終了処理が完了していません。すべてのキーは停止中です。解除か登録の再試行を選んでください"
+            for role in CaptureHotKeyRole.allCases { setStatus(text, for: role) }
         }
     }
 
@@ -551,24 +597,36 @@ final class ProductHotKeyController: ObservableObject {
     }
 
     private func setActive(_ chord: HotKeyChord?, for role: CaptureHotKeyRole) {
-        if role == .single { activeChord = chord } else { activeCollectionChord = chord }
+        switch role {
+        case .single: activeChord = chord
+        case .collection: activeCollectionChord = chord
+        case .recording: activeRecordingChord = chord
+        }
     }
 
     private func adoptDesired(_ chord: HotKeyChord?, for role: CaptureHotKeyRole) {
         // Restoring an unchanged wish does not rewrite its persisted representation. A clear
         // still removes the stored value even if an unreadable value decoded as nil.
         let needsSave = chord == nil || desiredChord(for: role) != chord
-        if role == .single {
+        switch role {
+        case .single:
             desiredChord = chord
             if needsSave { store.saveChord(chord) }
-        } else {
+        case .collection:
             desiredCollectionChord = chord
             if needsSave { collectionStore.saveChord(chord) }
+        case .recording:
+            desiredRecordingChord = chord
+            if needsSave { recordingStore.saveChord(chord) }
         }
     }
 
     private func setStatus(_ text: String, for role: CaptureHotKeyRole) {
-        if role == .single { statusText = text } else { collectionStatusText = text }
+        switch role {
+        case .single: statusText = text
+        case .collection: collectionStatusText = text
+        case .recording: recordingStatusText = text
+        }
     }
 }
 

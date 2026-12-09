@@ -144,6 +144,23 @@ final class CaptureSettingsController: NSObject, NSWindowDelegate {
     }
 }
 
+private extension CaptureHotKeyRole {
+    var symbolName: String {
+        switch self {
+        case .single: "viewfinder"
+        case .collection: "square.stack"
+        case .recording: "record.circle"
+        }
+    }
+    var tone: OneClipTone {
+        switch self {
+        case .single: .single
+        case .collection: .collection
+        case .recording: .neutral
+        }
+    }
+}
+
 private struct CaptureSettingsView: View {
     @ObservedObject private var updates = AppUpdateController.shared
     @ObservedObject var keys: ProductHotKeyController
@@ -162,7 +179,7 @@ private struct CaptureSettingsView: View {
                     header.padding(.bottom, 20)
                     if keys.hasPendingCleanup {
                         VStack(alignment: .leading, spacing: 10) {
-                            Label("両方の撮影キーを停止しています", systemImage: "exclamationmark.triangle")
+                            Label("すべてのキーを停止しています", systemImage: "exclamationmark.triangle")
                                 .font(.callout.weight(.semibold))
                             Button("登録解除を再試行") {
                                 resetInput(for: role)
@@ -226,7 +243,7 @@ private struct CaptureSettingsView: View {
                     #endif
                     DisclosureGroup("キーの使い方", isExpanded: $showsHelp) {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("⌃ Control・⌥ Option・⌘ Commandのいずれかと、文字や数字などを組み合わせます。2つの撮影には別のキーを設定します。")
+                            Text("⌃ Control・⌥ Option・⌘ Commandのいずれかと、文字や数字などを組み合わせます。撮影・まとめ撮り・録画には、それぞれ別のキーを設定します。")
                             Text("ほかのアプリと重なる場合は、別の組み合わせを試してください。反応しない場合はシステム設定のショートカットも確認できます。すべての重複は自動検出できません。")
                             Text("キーは物理的な位置で保存します。")
                         }
@@ -265,8 +282,7 @@ private struct CaptureSettingsView: View {
     private func shortcutCard(for keyRole: CaptureHotKeyRole) -> some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 14) {
-                OneClipBadge(systemName: keyRole == .single ? "viewfinder" : "square.stack",
-                             tone: keyRole == .single ? .single : .collection)
+                OneClipBadge(systemName: keyRole.symbolName, tone: keyRole.tone)
                 Text(keyRole.title).font(.system(size: 15, weight: .semibold))
                 Spacer(minLength: 8)
                 Button(keys.desiredChord(for: keyRole) == nil ? "設定…" : "変更…") {

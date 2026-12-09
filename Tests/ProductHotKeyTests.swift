@@ -41,7 +41,8 @@ struct ProductHotKeyTests {
             ("SETTINGS-KEY-01 editing completion and cancellation require a fresh down edge", testHeldEditingBoundary),
             ("SETTINGS-KEY-02 local candidates and reordered native repeats cannot escape editing", testLocalCandidateRepeat),
             ("SETTINGS-KEY-03 a held unregistered candidate never replaces the effective key", testHeldRegistration),
-            ("SETTINGS-KEY-04 native edge normalization survives stale release and registration changes", testNativeEdgeNormalization)
+            ("SETTINGS-KEY-04 native edge normalization survives stale release and registration changes", testNativeEdgeNormalization),
+            ("M7-KEY-01 recording role routes, persists and rejects duplicates independently", testRecordingRole)
         ]
         for (name, body) in groups {
             try body()
@@ -151,6 +152,8 @@ struct ProductHotKeyTests {
         var presses = 0
         var collectionGateOpen = true
         var collectionPresses = 0
+        var recordingGateOpen = true
+        var recordingPresses = 0
 
         init(saved: HotKeyChord? = nil, savedCollection: HotKeyChord? = nil) {
             let backend = FakeBackend()
@@ -163,6 +166,8 @@ struct ProductHotKeyTests {
             controller.onPressed = { [weak self] in self?.presses += 1 }
             controller.collectionDeliveryAllowed = { [weak self] in self?.collectionGateOpen == true }
             controller.onCollectionPressed = { [weak self] in self?.collectionPresses += 1 }
+            controller.recordingDeliveryAllowed = { [weak self] in self?.recordingGateOpen == true }
+            controller.onRecordingPressed = { [weak self] in self?.recordingPresses += 1 }
         }
     }
 
@@ -636,6 +641,72 @@ struct ProductHotKeyTests {
     }
 
     @MainActor
+    static func testRecordingRole() throws {
+        let suite = "OneClip.RecordingHotKeyTests.\(UUID().uuidString)"
+        guard let defaults = UserDefaults(suiteName: suite) else { throw Failure(description: "Cannot create isolated preference suite") }
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let single = UserDefaultsHotKeyPreferenceStore(defaults: defaults)
+        let collection = UserDefaultsHotKeyPreferenceStore(defaults: defaults, key: UserDefaultsHotKeyPreferenceStore.collectionKey)
+        let recordingStore = UserDefaultsHotKeyPreferenceStore(defaults: defaults, key: UserDefaultsHotKeyPreferenceStore.recordingKey)
+        try expect(UserDefaultsHotKeyPreferenceStore.recordingKey != UserDefaultsHotKeyPreferenceStore.collectionKey
+                   && UserDefaultsHotKeyPreferenceStore.recordingKey != UserDefaultsHotKeyPreferenceStore.singleKey,
+                   "Recording key shares another role's preference")
+        single.saveChord(first)
+        collection.saveChord(second)
+        let backend = FakeBackend()
+        let controller = ProductHotKeyController(backend: backend, store: single, collectionStore: collection,
+                                                 recordingStore: recordingStore, eventTimeNow: { backend.currentEventTime })
+        @MainActor final class Log { var presses: [CaptureHotKeyRole] = []; var recordingGate = true }
+        let log = Log()
+        controller.deliveryAllowed = { true }
+        controller.collectionDeliveryAllowed = { true }
+        controller.recordingDeliveryAllowed = { log.recordingGate }
+        controller.onPressed = { log.presses.append(.single) }
+        controller.onCollectionPressed = { log.presses.append(.collection) }
+        controller.onRecordingPressed = { log.presses.append(.recording) }
+        controller.start()
+        try expect(controller.desiredRecordingChord == nil && controller.activeRecordingChord == nil
+                   && backend.registrations == [1: first, 2: second], "Unset recording key registered or displaced other roles")
+        try expect(controller.statusText(for: .recording).contains("録画キーは未設定"), "Recording status did not name its role")
+        let attempts = backend.attemptedChords.count
+        try expect(!controller.setRecordingChord(first) && !controller.setRecordingChord(second),
+                   "Recording key accepted another role's key")
+        try expect(backend.attemptedChords.count == attempts && recordingStore.loadChord() == nil,
+                   "Rejected recording duplicate changed OS registration or preference")
+        try expect(controller.setRecordingChord(third) && controller.activeRecordingChord == third
+                   && recordingStore.loadChord() == third, "Distinct recording key was not adopted")
+        try expect(!controller.setChord(third) && !controller.setCollectionChord(third), "Other roles accepted the recording key")
+        backend.emit(1); backend.emit(2); backend.emit(3)
+        try expect(log.presses == [.single, .collection, .recording], "Role IDs routed to the wrong action")
+        log.recordingGate = false
+        backend.emit(3)
+        try expect(log.presses.count == 3, "Closed recording gate delivered a press")
+        log.recordingGate = true
+        controller.settingsInteractionBlocked = true
+        backend.queued(3)()
+        try expect(log.presses.count == 3, "Settings editing let the recording key through")
+        controller.settingsInteractionBlocked = false
+        try expect(controller.setRecordingChord(nil) && recordingStore.loadChord() == nil
+                   && single.loadChord() == first && collection.loadChord() == second
+                   && backend.registrations == [1: first, 2: second], "Recording clear touched another role")
+        try expect(controller.setRecordingChord(third), "Recording key could not be set again")
+        controller.stop()
+        try expect(backend.registrations.isEmpty && controller.activeRecordingChord == nil
+                   && controller.statusText(for: .recording) == "録画キーを停止しました", "Stop left the recording key registered")
+
+        // Corrupted preferences: the earlier role keeps a duplicate, the recording wish stays visible.
+        recordingStore.saveChord(second)
+        let restoredBackend = FakeBackend()
+        let restored = ProductHotKeyController(backend: restoredBackend, store: single, collectionStore: collection,
+                                               recordingStore: recordingStore)
+        restored.start()
+        try expect(restored.activeCollectionChord == second && restored.activeRecordingChord == nil
+                   && restored.desiredRecordingChord == second && recordingStore.loadChord() == second,
+                   "Duplicate recording wish displaced the collection key or was erased")
+        restored.stop()
+    }
+
+    @MainActor
     static func testDualTransaction() throws {
         let h = Harness(saved: first, savedCollection: second)
         h.controller.start()
@@ -937,7 +1008,7 @@ struct ProductHotKeyTests {
             try expect(h.controller.setChord(third, for: role), "Released candidate could not be explicitly registered")
             h.controller.settingsInteractionBlocked = false
             h.backend.emit(3)
-            try expect(h.presses + h.collectionPresses == 1, "New registered key did not deliver its fresh tap")
+            try expect(h.presses + h.collectionPresses + h.recordingPresses == 1, "New registered key did not deliver its fresh tap")
             h.controller.stop()
         }
     }
