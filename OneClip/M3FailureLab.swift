@@ -353,6 +353,7 @@ private final class CollectionTrialInterface: CollectionCaptureInterface {
         native.showCollectionGuide(started: started, cancelled: cancelled)
     }
     func showCollection(activate: Bool) { native.showCollection(activate: activate) }
+    var isStillAtCollectionOrigin: Bool { native.isStillAtCollectionOrigin }
     func hideCollection() { native.hideCollection() }
     func showCollectionPermission() { native.showCollectionPermission() }
     func showPermission() { native.showPermission() }

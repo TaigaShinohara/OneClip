@@ -41,6 +41,8 @@ struct CollectionReplacement: Identifiable {
 @MainActor
 protocol CollectionCaptureInterface: SingleCaptureInterface {
     func showCollection(activate: Bool)
+    /// True while the user has not moved on to another app since starting this capture.
+    var isStillAtCollectionOrigin: Bool { get }
     func hideCollection()
     func showCollectionGuide(started: @escaping @MainActor () -> Void,
                              cancelled: @escaping @MainActor () -> Void)
@@ -61,6 +63,7 @@ extension CollectionCaptureInterface {
     func hideCollectionPermission() { hidePermission() }
     func dismissCollectionUI() { dismissAll() }
     func rememberCollectionOrigin() { rememberExternalApplication() }
+    var isStillAtCollectionOrigin: Bool { isOneClipActive }
     func returnToCollectionOrigin() { returnToExternalApplication() }
     func hideCollectionSelection() -> Bool { hideSelection() }
     func prepareForCollectionSelection() -> Bool { prepareForSelection() }
@@ -456,7 +459,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
                     self.hasAdoptedSource = true
                     securityTrace.record(.resultAdopted, mode: .collection, phase: .capturing)
                     self.revision = UUID(); self.replacementIndex = nil; self.selectionDisplay = nil
-                    self.interface.showCollection(activate: self.interface.isOneClipActive)
+                    self.interface.showCollection(activate: self.interface.isStillAtCollectionOrigin)
                 } catch {
                     guard self.isCurrent(session: session, token: token), !Task.isCancelled else { return }
                     if error as? ScreenshotError == .displayChanged {
