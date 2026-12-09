@@ -129,7 +129,9 @@ struct CaptureAnnotationControllerTests {
         print("PASS ANNOTATION-DOC-18 annotations can be placed and selected without a pointer")
         try await testShortStroke(root)
         print("PASS ANNOTATION-DOC-19 a jittering click does not create a freehand dot")
-        print("PASS 19 annotation controller groups; injected clipboard and synthetic files only")
+        try await testCrop(root)
+        print("PASS ANNOTATION-DOC-20 crop applies, cancels and undoes; exported PNG is the cut-out with annotations in place")
+        print("PASS 20 annotation controller groups; injected clipboard and synthetic files only")
     }
     static func expect(_ value: @autoclosure () -> Bool, _ message: String) throws {
         guard value() else { throw Failure(description: message) }
@@ -460,6 +462,58 @@ struct CaptureAnnotationControllerTests {
                    "Clipboard conflict either overwrote a new copy or prevented saving")
         try expect(h.controller.statusText.contains("コピーできません"), "Clipboard conflict was reported as success")
         h.controller.invalidate()
+    }
+    static func decode(_ png: Data) throws -> CGImage {
+        guard let source = CGImageSourceCreateWithData(png as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { throw Failure(description: "Could not decode PNG") }
+        return image
+    }
+    static func testCrop(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "crop")
+        try await h.load()
+        let c = h.controller
+        // 四角囲みを置く（原画像1000x600の座標）。
+        c.selectTool(.rectangle)
+        c.gesture(from: CGPoint(x: 0.3, y: 0.3), to: CGPoint(x: 0.6, y: 0.6))
+        let notes = c.annotations
+        try expect(notes.count == 1, "Rectangle was not created")
+        // 全体の出力
+        c.saveAndCopy(); await c.waitForWorker()
+        let full = try decode(h.clipboard.accepted[0])
+        try expect(full.width == 1000 && full.height == 600, "Uncropped export changed size")
+        // 取り消しは何も変えない
+        c.beginCrop()
+        try expect(c.isCropping && !c.canExport && !c.canUndo, "Crop mode did not block export and history")
+        c.updateCropDraft(CGRect(x: 0.2, y: 0.25, width: 0.5, height: 0.5))
+        c.cancelCrop()
+        try expect(!c.isCropping && c.crop == nil && !c.isDirty, "Cancel changed the document")
+        // 適用
+        c.beginCrop()
+        c.updateCropDraft(CGRect(x: 0.2, y: 0.25, width: 0.5, height: 0.5))
+        c.applyCrop()
+        try expect(c.crop == CGRect(x: 0.2, y: 0.25, width: 0.5, height: 0.5) && c.annotations == notes && c.isDirty,
+                   "Applied crop moved annotations or was not dirty")
+        try expect(c.outputPixelSize == CGSize(width: 500, height: 300), "Output size did not follow the crop")
+        // Undo / Redo
+        c.undo()
+        try expect(c.crop == nil && c.annotations == notes, "Undo did not remove the crop")
+        c.redo()
+        try expect(c.crop != nil, "Redo did not restore the crop")
+        // 出力は全体出力の該当範囲と一致する
+        c.saveAndCopy(); await c.waitForWorker()
+        let cut = try decode(h.clipboard.accepted[1])
+        try expect(cut.width == 500 && cut.height == 300, "Cropped export has the wrong size")
+        guard let region = full.cropping(to: CGRect(x: 200, y: 150, width: 500, height: 300)) else {
+            throw Failure(description: "Could not cut reference region")
+        }
+        let (a, b) = (try rgba(region), try rgba(cut))
+        try expect(a == b, "Cropped pixels differ from the same region of the full export")
+        try expect(!c.isDirty, "Saved crop remained dirty")
+        // 解除
+        c.resetCrop()
+        try expect(c.crop == nil && c.isDirty, "Reset did not clear the crop")
+        c.undo()
+        try expect(c.crop != nil && !c.isDirty, "Undoing a reset did not return to the saved crop")
     }
     static func rgba(_ image: CGImage) throws -> [UInt8] {
         var buffer = [UInt8](repeating: 0, count: image.width * image.height * 4)
