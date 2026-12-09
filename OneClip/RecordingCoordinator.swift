@@ -10,6 +10,9 @@ protocol RecordingInterface: AnyObject {
                                 selected: @escaping @MainActor (CaptureSelection) -> Void,
                                 cancelled: @escaping @MainActor () -> Void)
     func hideRecordingSelection()
+    /// 画面収録が未許可の時の、録画用の許可画面。
+    func showRecordingPermission()
+    func hideRecordingPermission()
     /// 縮小しないと録画できない範囲で、利用者が「縮小して録画」を選んだら true。
     func confirmRecordingDownscale(factor: Double) -> Bool
     func showRecordingHUD(selection: CaptureSelection, state: RecordingHUDState,
@@ -27,15 +30,17 @@ enum RecordingHUDState: Equatable, Sendable {
 }
 
 enum RecordingCoordinatorPhase: String, Equatable, Sendable {
-    case idle, selecting, countdown, recording, finalizing
+    case idle, permission, selecting, countdown, recording, finalizing
 }
 
-/// 範囲を録画（R16）の流れ：範囲選択 → 3秒のカウントダウン → 録画 → 停止して確定。
+/// 範囲を録画（R16）の流れ：（未許可なら許可画面）→ 範囲選択 → 3秒のカウントダウン → 録画 → 停止して確定。
 /// 単発・まとめ撮り・注釈との排他は `externalBlocked` と、録画中に他の入口を止める側（NativeCaptureInterface）で行う。
 @MainActor
 final class RecordingCoordinator: ObservableObject {
     struct Services {
         var permissionGranted: @MainActor () -> Bool
+        /// OSへの許可要求。許可画面の「許可を求める」からだけ呼ぶ。
+        var requestPermission: @MainActor () -> Void
         var displayAtPointer: @MainActor () throws -> CaptureDisplaySnapshot
         var makeSource: @MainActor (CaptureSelection, RecordingOutputPlan) async throws -> RecordingFrameSource
         var countdownTick: @MainActor () async throws -> Void
@@ -46,6 +51,8 @@ final class RecordingCoordinator: ObservableObject {
     @Published private(set) var elapsedSeconds = 0
     @Published private(set) var statusText = ""
     @Published private(set) var latestRecordingURL: URL?
+    @Published private(set) var permissionStatus = CapturePermissionStatus.notChecked
+    @Published private(set) var permissionMessage = RecordingCoordinator.permissionNeededMessage
 
     /// 他の撮影・確認・更新などで開始できない時に true。
     var externalBlocked: @MainActor () -> Bool = { false }
@@ -63,6 +70,10 @@ final class RecordingCoordinator: ObservableObject {
     private var countdownTask: Task<Void, Never>?
     private var ticker: Task<Void, Never>?
     private var recordingStarted: Date?
+    private var hasRequestedPermission = false
+    private var permissionWasGranted = false
+
+    static let permissionNeededMessage = "選んだ範囲を録画するために必要です。"
 
     init(interface: RecordingInterface, services: Services, recorder: ScreenRecorder,
          limits: RecordingLimits = .init(), countdownSeconds: Int = 3) {
@@ -88,9 +99,14 @@ final class RecordingCoordinator: ObservableObject {
 
     func begin() {
         guard canBegin else { return }
-        guard services.permissionGranted() else {
-            statusText = "録画には画面収録の許可が必要です"
-            interface.showFeedback("録画には画面収録の許可が必要です。先に「範囲をコピー」から許可を確認してください")
+        guard observePermission() else {
+            // 許可を求めるのは許可画面のボタンだけ。ここではOSの要求を出さない。
+            permissionMessage = permissionStatus == .noLongerAvailable
+                ? "以前の許可を確認できません。システム設定でOneClipを確認してください。"
+                : Self.permissionNeededMessage
+            setPhase(.permission)
+            statusText = "画面収録の許可を確認してください"
+            interface.showRecordingPermission()
             return
         }
         guard interface.prepareForRecordingSelection() else {
@@ -112,6 +128,47 @@ final class RecordingCoordinator: ObservableObject {
             guard self?.operationID == identifier else { return }
             self?.cancel()
         })
+    }
+
+    /// 許可画面の「許可を求める」。OSの要求はこの明示の操作だけで出す。
+    func requestPermission() {
+        guard phase == .permission else { return }
+        hasRequestedPermission = true
+        services.requestPermission()
+        permissionMessage = observePermission()
+            ? "許可を確認できました。範囲を選べます。"
+            : "まだ許可を確認できません。システム設定でOneClipをオンにしてください。"
+    }
+
+    /// アプリへ戻った時・「許可を確認」で状態だけを確かめる。録画は始めない。
+    func refreshPermissionStatus() {
+        guard phase == .permission else { return }
+        permissionMessage = observePermission()
+            ? "許可を確認できました。「範囲を選ぶ」で進めます。"
+            : "まだ許可を確認できません。設定後にもう一度確認してください。"
+    }
+
+    /// 許可画面の「範囲を選ぶ」。許可を確認できた時だけ範囲選択へ進む。
+    func retryPermission() {
+        guard phase == .permission else { return }
+        guard observePermission() else {
+            permissionMessage = "まだ許可を確認できません。設定後にもう一度確認してください。"
+            return
+        }
+        interface.hideRecordingPermission()
+        setPhase(.idle)
+        begin()
+    }
+
+    private func observePermission() -> Bool {
+        if services.permissionGranted() {
+            permissionWasGranted = true
+            permissionStatus = .granted
+            return true
+        }
+        permissionStatus = permissionWasGranted ? .noLongerAvailable
+            : (hasRequestedPermission ? .requestUnconfirmed : .notConfirmed)
+        return false
     }
 
     private func selected(_ selection: CaptureSelection, operationID identifier: UUID) {
@@ -201,7 +258,7 @@ final class RecordingCoordinator: ObservableObject {
             statusText = "録画を保存しています…"
             interface.updateRecordingHUD(.finalizing)
             recorder.requestStop(.user)
-        case .selecting, .countdown:
+        case .permission, .selecting, .countdown:
             cancel()
         case .idle, .finalizing:
             break
@@ -211,6 +268,8 @@ final class RecordingCoordinator: ObservableObject {
     /// 選択・カウントダウンの取消。録画が始まっていれば、それまでを確定して残す。
     func cancel() {
         switch phase {
+        case .permission:
+            finishWithoutRecording(nil)
         case .selecting, .countdown:
             finishWithoutRecording("録画を取り消しました")
         case .recording:
@@ -223,7 +282,7 @@ final class RecordingCoordinator: ObservableObject {
     /// ロック・スリープ・画面構成の変更など（D06／D22）。録画中ならそれまでを確定して残す。
     func environmentDidChange() {
         switch phase {
-        case .selecting, .countdown:
+        case .permission, .selecting, .countdown:
             finishWithoutRecording("利用状態や画面の構成が変わったため、録画を取り消しました")
         case .recording:
             ticker?.cancel()
@@ -238,7 +297,7 @@ final class RecordingCoordinator: ObservableObject {
 
     /// アプリの終了時。録画中は終了前に止めるため、ここでは表示だけを片付ける。
     func prepareToQuit() {
-        if phase == .selecting || phase == .countdown { finishWithoutRecording(nil) }
+        if [.permission, .selecting, .countdown].contains(phase) { finishWithoutRecording(nil) }
     }
 
     private func finished(_ result: Result<RecordingResult, RecordingError>, operationID identifier: UUID) {
@@ -275,9 +334,11 @@ final class RecordingCoordinator: ObservableObject {
         countdownTask = nil
         ticker?.cancel()
         ticker = nil
+        if phase == .permission { interface.hideRecordingPermission() }
         interface.hideRecordingSelection()
         interface.hideRecordingHUD()
         setPhase(.idle)
+        statusText = ""
         if let message {
             statusText = message
             interface.showFeedback(message)

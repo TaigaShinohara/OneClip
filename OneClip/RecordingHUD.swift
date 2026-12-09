@@ -208,12 +208,15 @@ extension RecordingCoordinator {
     static let shared: RecordingCoordinator = {
         let services = Services(
             permissionGranted: { CGPreflightScreenCaptureAccess() },
+            requestPermission: { _ = CGRequestScreenCaptureAccess() },
             displayAtPointer: { try ScreenshotService.snapshotAtPointer() },
             makeSource: { selection, plan in try await ScreenCaptureFrameSource.make(selection: selection, plan: plan) },
             countdownTick: { try await Task.sleep(nanoseconds: 1_000_000_000) },
             now: { Date() })
-        return RecordingCoordinator(interface: NativeCaptureInterface.shared, services: services,
-                                    recorder: ScreenRecorder())
+        let coordinator = RecordingCoordinator(interface: NativeCaptureInterface.shared, services: services,
+                                               recorder: ScreenRecorder())
+        NativeCaptureInterface.shared.recordingCoordinator = coordinator
+        return coordinator
     }()
 
     /// 録画の保存フォルダを Finder で開く（作られていなければ作る）。

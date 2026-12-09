@@ -116,6 +116,8 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
     var onboardingActivePage = 0
     var expandedSelectionHelp = false
     var permissionOwner: CaptureUIOwner?
+    /// 録画の許可画面が表示する状態の持ち主（製品では RecordingCoordinator.shared）。
+    weak var recordingCoordinator: RecordingCoordinator?
     var permissionWindow: NSWindow?
     var problemWindow: NSWindow?
     var discardWindow: NSWindow?
@@ -351,6 +353,7 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
             permissionOwner = nil
             if owner == .collection { collectionCoordinator?.cancelOperation() }
             else if owner == .single { coordinator?.cancel() }
+            else if owner == .recording { recordingCoordinator?.cancel() }
         } else if window === problemWindow {
             coordinator?.cancel()
         }

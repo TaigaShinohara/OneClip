@@ -104,6 +104,9 @@ struct OneClipApp: App {
                     Label("範囲を録画…", systemImage: "record.circle")
                 }
                     .disabled(!recording.canBegin)
+            case .permission:
+                Button("録画の許可画面を表示…") { NativeCaptureInterface.shared.focusRecordingPermission() }
+                Button("録画を取り消す") { recording.cancel() }
             case .selecting, .countdown:
                 Button("録画を取り消す") { recording.cancel() }
             case .recording:
@@ -498,6 +501,7 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
         let interface = NativeCaptureInterface.shared
         if interface.hasDiscardConfirmation || interface.collectionConfirmationPending { return true }
         if capture.problem != nil { capture.showCurrentProblem() }
+        else if RecordingCoordinator.shared.phase == .permission { interface.focusRecordingPermission() }
         else if capture.phase == .onboarding || capture.phase == .permission { capture.showPendingPrompt() }
         else if collection.isActive || collection.invalidationNotice != nil { collection.showPanel() }
         else if !capture.isWorking && !collection.isWorking && capture.phase != .selecting { OneClipModeActions.usageGuide() }
@@ -570,15 +574,22 @@ enum OneClipModeActions {
     private static func explainRecording() -> Bool {
         let recording = RecordingCoordinator.shared
         guard recording.isActive else { return false }
+        if recording.phase == .permission {
+            NativeCaptureInterface.shared.showFeedback("録画の許可画面を閉じてから撮影してください")
+            NativeCaptureInterface.shared.focusRecordingPermission()
+            return true
+        }
         NativeCaptureInterface.shared.showFeedback(recording.phase == .recording
             ? "録画中は撮影できません。メニューか録画中の表示から停止してください"
             : "録画の準備・保存中は撮影できません")
         return true
     }
     /// 録画キー：録画していなければ開始、選択・カウントダウン・録画中なら停止（選択・カウントダウンは取消）。
+    /// 許可画面の表示中は取り消さず、許可画面を前面に戻す（単発の許可画面と同じ）。
     static func recordingKey() {
         let recording = RecordingCoordinator.shared
-        if recording.isActive { recording.stop() } else { self.recording() }
+        if recording.phase == .permission { NativeCaptureInterface.shared.focusRecordingPermission() }
+        else if recording.isActive { recording.stop() } else { self.recording() }
     }
     static func recording() {
         let recording = RecordingCoordinator.shared
