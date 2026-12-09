@@ -152,6 +152,9 @@ struct OneClipApp: App {
                           || capture.phase == .selecting || collection.phase == .selecting)
             #if DEBUG
             Divider()
+            if M7ClipLab.isEnabled {
+                Button("M7 安全な編集試験…") { M7ClipLab.shared.show() }
+            }
             if M3FailureLab.isEnabled {
                 Button("M3 安全な失敗試験…") { M3FailureLab.shared.show() }
                     .disabled(NativeCaptureInterface.shared.collectionConfirmationPending)
@@ -241,6 +244,11 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
         #if DEBUG
         if CommandLine.arguments.contains("--m0-self-test"), !M2FailureLab.isEnabled, !M3FailureLab.isEnabled {
             Task { await M0RuntimeChecks.run() }
+            return
+        }
+        // 安全な編集試験は、保存先の掃除・ショートカット登録・初回案内を行わず、一時フォルダだけを使う。
+        if M7ClipLab.isEnabled {
+            if M7ClipLab.isSelfTest { Task { await M7ClipLab.shared.runSelfTest() } } else { M7ClipLab.shared.show() }
             return
         }
         #endif
