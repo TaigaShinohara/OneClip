@@ -211,6 +211,7 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
         #endif
         let launchDate = Date()
         Task.detached(priority: .utility) { CaptureArchive().removeStaleStagingFiles(createdBefore: launchDate) }
+        Task.detached(priority: .utility) { RecordingArchive().removeStaleWorkingFiles(createdBefore: launchDate) }
         let capture = SingleCaptureCoordinator.shared
         let interface = NativeCaptureInterface.shared
         let collection = CollectionCaptureCoordinator.shared

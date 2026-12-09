@@ -48,6 +48,16 @@
 		30875ACF30AB105700B8BDC7 /* M2FailureLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000007 /* M2FailureLab.swift */; };
 		30875AD030AB105700B8BDC7 /* RegionGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000001 /* RegionGeometry.swift */; };
 		30875AD130AB105700B8BDC7 /* ScreenshotService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000003 /* ScreenshotService.swift */; };
+		3D0C00000000000000000002 /* RecordingPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C00000000000000000001 /* RecordingPolicy.swift */; };
+		3D0C00000000000000000003 /* RecordingPolicy.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C00000000000000000001 /* RecordingPolicy.swift */; };
+		3D0C00000000000000000005 /* RecordingArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C00000000000000000004 /* RecordingArchive.swift */; };
+		3D0C00000000000000000006 /* RecordingArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C00000000000000000004 /* RecordingArchive.swift */; };
+		3D0C00000000000000000008 /* RecordingWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C00000000000000000007 /* RecordingWriter.swift */; };
+		3D0C00000000000000000009 /* RecordingWriter.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C00000000000000000007 /* RecordingWriter.swift */; };
+		3D0C0000000000000000000B /* ScreenRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C0000000000000000000A /* ScreenRecorder.swift */; };
+		3D0C0000000000000000000C /* ScreenRecorder.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C0000000000000000000A /* ScreenRecorder.swift */; };
+		3D0C0000000000000000000E /* ScreenCaptureFrameSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C0000000000000000000D /* ScreenCaptureFrameSource.swift */; };
+		3D0C0000000000000000000F /* ScreenCaptureFrameSource.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C0000000000000000000D /* ScreenCaptureFrameSource.swift */; };
 		30875AD230AB105700B8BDC7 /* SingleCaptureCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000005 /* SingleCaptureCoordinator.swift */; };
 		30875AD330AB105700B8BDC7 /* NativeCaptureInterface.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000007 /* NativeCaptureInterface.swift */; };
 		330000000000000000000007 /* CapturePracticeWindow.swift in Sources */ = {isa = PBXBuildFile; fileRef = 310000000000000000000007 /* CapturePracticeWindow.swift */; };
@@ -106,6 +116,11 @@
 		200000000000000000000009 /* M0RuntimeChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = M0RuntimeChecks.swift; sourceTree = "<group>"; };
 		300000000000000000000001 /* RegionGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegionGeometry.swift; sourceTree = "<group>"; };
 		300000000000000000000003 /* ScreenshotService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotService.swift; sourceTree = "<group>"; };
+		3D0C00000000000000000001 /* RecordingPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingPolicy.swift; sourceTree = "<group>"; };
+		3D0C00000000000000000004 /* RecordingArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingArchive.swift; sourceTree = "<group>"; };
+		3D0C00000000000000000007 /* RecordingWriter.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingWriter.swift; sourceTree = "<group>"; };
+		3D0C0000000000000000000A /* ScreenRecorder.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenRecorder.swift; sourceTree = "<group>"; };
+		3D0C0000000000000000000D /* ScreenCaptureFrameSource.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenCaptureFrameSource.swift; sourceTree = "<group>"; };
 		300000000000000000000005 /* SingleCaptureCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SingleCaptureCoordinator.swift; sourceTree = "<group>"; };
 		300000000000000000000007 /* NativeCaptureInterface.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = NativeCaptureInterface.swift; sourceTree = "<group>"; };
 		310000000000000000000007 /* CapturePracticeWindow.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CapturePracticeWindow.swift; sourceTree = "<group>"; };
@@ -202,6 +217,11 @@
 				400000000000000000000007 /* M2FailureLab.swift */,
 				300000000000000000000001 /* RegionGeometry.swift */,
 				300000000000000000000003 /* ScreenshotService.swift */,
+				3D0C00000000000000000001 /* RecordingPolicy.swift */,
+				3D0C00000000000000000004 /* RecordingArchive.swift */,
+				3D0C00000000000000000007 /* RecordingWriter.swift */,
+				3D0C0000000000000000000A /* ScreenRecorder.swift */,
+				3D0C0000000000000000000D /* ScreenCaptureFrameSource.swift */,
 				300000000000000000000005 /* SingleCaptureCoordinator.swift */,
 				300000000000000000000007 /* NativeCaptureInterface.swift */,
 				310000000000000000000007 /* CapturePracticeWindow.swift */,
@@ -357,6 +377,11 @@
 				400000000000000000000008 /* M2FailureLab.swift in Sources */,
 				300000000000000000000002 /* RegionGeometry.swift in Sources */,
 				300000000000000000000004 /* ScreenshotService.swift in Sources */,
+				3D0C00000000000000000002 /* RecordingPolicy.swift in Sources */,
+				3D0C00000000000000000005 /* RecordingArchive.swift in Sources */,
+				3D0C00000000000000000008 /* RecordingWriter.swift in Sources */,
+				3D0C0000000000000000000B /* ScreenRecorder.swift in Sources */,
+				3D0C0000000000000000000E /* ScreenCaptureFrameSource.swift in Sources */,
 				300000000000000000000006 /* SingleCaptureCoordinator.swift in Sources */,
 				300000000000000000000008 /* NativeCaptureInterface.swift in Sources */,
 				320000000000000000000007 /* CapturePracticeWindow.swift in Sources */,
@@ -403,6 +428,11 @@
 				30875ACF30AB105700B8BDC7 /* M2FailureLab.swift in Sources */,
 				30875AD030AB105700B8BDC7 /* RegionGeometry.swift in Sources */,
 				30875AD130AB105700B8BDC7 /* ScreenshotService.swift in Sources */,
+				3D0C00000000000000000003 /* RecordingPolicy.swift in Sources */,
+				3D0C00000000000000000006 /* RecordingArchive.swift in Sources */,
+				3D0C00000000000000000009 /* RecordingWriter.swift in Sources */,
+				3D0C0000000000000000000C /* ScreenRecorder.swift in Sources */,
+				3D0C0000000000000000000F /* ScreenCaptureFrameSource.swift in Sources */,
 				30875AD230AB105700B8BDC7 /* SingleCaptureCoordinator.swift in Sources */,
 				30875AD330AB105700B8BDC7 /* NativeCaptureInterface.swift in Sources */,
 				330000000000000000000007 /* CapturePracticeWindow.swift in Sources */,
