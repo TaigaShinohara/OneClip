@@ -15,7 +15,8 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     @Published private(set) var image: M0ImageAsset?
     @Published private(set) var annotations: [CaptureAnnotation] = []
     @Published var tool: CaptureAnnotation.Kind? = .comment
-    @Published var selectedColor: AnnotationColor = .red
+    @Published var selectedColor: AnnotationColor = .main
+    @Published private(set) var customColor: AnnotationRGB
     @Published private(set) var selectedID: UUID?
     @Published var commentDraft = ""
     @Published private(set) var pendingCommentPoint: CGPoint?
@@ -26,6 +27,11 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     @Published private(set) var lossNotice: String?
     /// キー操作で配置・選択した後、矢印キーやDeleteを画像へ届けるための要求番号。
     @Published private(set) var canvasFocusRequest = 0
+    /// 適用済みのトリミング範囲（原画像の左上原点・0...1）。nilは切り抜きなし。
+    @Published private(set) var crop: CGRect?
+    /// トリミング範囲を調整している間だけtrue。適用するまで保存・コピーには反映しない。
+    @Published private(set) var isCropping = false
+    @Published private(set) var cropDraft = CGRect(x: 0, y: 0, width: 1, height: 1)
 
     var canOpen: @MainActor () -> Bool = { true }
     var interactionBlocked: @MainActor () -> Bool = { false }
@@ -51,15 +57,29 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         if pendingCommentPoint != nil { return !commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
         return selectedAnnotation?.kind == .comment && commentDraft != selectedAnnotation?.text
     }
-    var canUndo: Bool { !isWorking && !hasDraftChanges && !undoStack.isEmpty }
-    var canRedo: Bool { !isWorking && !hasDraftChanges && !redoStack.isEmpty }
+    var canUndo: Bool { !isWorking && !isCropping && !hasDraftChanges && !undoStack.isEmpty }
+    var canRedo: Bool { !isWorking && !isCropping && !hasDraftChanges && !redoStack.isEmpty }
     var canExport: Bool {
-        isOpen && image != nil && !isWorking
+        isOpen && image != nil && !isWorking && !isCropping
             && !results.isSaving && !results.hasPendingSave
     }
-    var isDirty: Bool { annotations != savedAnnotations || hasDraftChanges }
+    var isDirty: Bool { annotations != savedAnnotations || crop != savedCrop || hasDraftChanges }
+
+    /// 保存・コピーされる画像の大きさ（画素）。トリミング適用後はその大きさ。
+    var outputPixelSize: CGSize? {
+        guard let image else { return nil }
+        let width = image.image.width, height = image.image.height
+        guard let crop else { return CGSize(width: width, height: height) }
+        return CaptureAnnotationRenderer.pixelCropRect(crop, width: width, height: height).size
+    }
+    /// 調整中の範囲を適用した場合の大きさ（画素）。
+    var cropDraftPixelSize: CGSize? {
+        guard let image else { return nil }
+        return CaptureAnnotationRenderer.pixelCropRect(cropDraft, width: image.image.width, height: image.image.height).size
+    }
 
     private let results: CaptureResultController
+    private let colorPreference: AnnotationColorPreference
     private let clipboard: any CaptureClipboardWriting
     private let environmentCheck: @MainActor () -> Bool
     private let showsWindow: Bool
@@ -67,9 +87,12 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     private var worker: Task<Void, Never>?
     private var operationID = UUID()
     private var contentID = UUID()
-    private var undoStack: [[CaptureAnnotation]] = []
-    private var redoStack: [[CaptureAnnotation]] = []
+    /// 元に戻す履歴の1件。注釈とトリミング範囲を一緒に戻す。
+    private struct EditState { var annotations: [CaptureAnnotation]; var crop: CGRect? }
+    private var undoStack: [EditState] = []
+    private var redoStack: [EditState] = []
     private var savedAnnotations: [CaptureAnnotation] = []
+    private var savedCrop: CGRect?
     private var moveStart: [CaptureAnnotation]?
     private var resultSubscription: AnyCancellable?
 
@@ -78,9 +101,12 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
          showsWindow: Bool = true,
          environmentCheck: @escaping @MainActor () -> Bool = { NativeCaptureInterface.shared.validateCaptureEnvironment() },
          securityTrace: CaptureSecurityTrace = .disabled, limits: M0ImageLimits = .init(),
+         colorPreference: AnnotationColorPreference = AnnotationColorPreference(),
          loader: (@Sendable (URL, M0ImageLimits, Int) throws -> M0ImageAsset)? = nil,
          renderer: (@Sendable (M0ImageAsset, [CaptureAnnotation], M0ImageLimits, Int) throws -> M0CompositionResult)? = nil) {
         self.results = results
+        self.colorPreference = colorPreference
+        self.customColor = colorPreference.customColor
         self.clipboard = clipboard
         self.showsWindow = showsWindow
         self.environmentCheck = environmentCheck
@@ -210,6 +236,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     /// 作成ツールへ切り替える時は選択を解き、続く色の指定が直前の注釈へ及ばないようにする。
     /// 入力中のコメントは失わないよう、そのまま残す。
     func selectTool(_ kind: CaptureAnnotation.Kind?) {
+        if isCropping { cancelCrop() }
         tool = kind
         if kind != nil { deselectUnlessDrafting() }
     }
@@ -291,11 +318,19 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         } catch { statusText = Self.failureText(error) }
     }
 
+    /// カスタム色を選び直して適用する。保存するのはカスタム色だけ。
+    func setCustomColor(_ rgb: AnnotationRGB) {
+        customColor = rgb
+        colorPreference.customColor = rgb
+        setColor(.custom(rgb))
+    }
+
     func setColor(_ color: AnnotationColor) {
         selectedColor = color
         // 作成ツール中の色は次の注釈用。置いた注釈の色は「選択」で変える。
         guard tool == nil else { deselectUnlessDrafting(); return }
         guard editable(), let selectedID, let index = annotations.firstIndex(where: { $0.id == selectedID }) else { return }
+        guard annotations[index].color != color else { return }
         var next = annotations
         next[index].color = color
         do {
@@ -465,11 +500,12 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     }
     func undo() {
         guard editable(), canUndo, let previous = undoStack.popLast() else { return }
-        redoStack.append(annotations); annotations = previous; contentID = UUID(); selectID(nil)
+        redoStack.append(EditState(annotations: annotations, crop: crop))
+        annotations = previous.annotations; crop = previous.crop; contentID = UUID(); selectID(nil)
     }
     func redo() {
         guard editable(), canRedo, let next = redoStack.popLast() else { return }
-        appendUndo(annotations); annotations = next; contentID = UUID(); selectID(nil)
+        appendUndo(annotations); annotations = next.annotations; crop = next.crop; contentID = UUID(); selectID(nil)
     }
 
     func saveAndCopy() {
@@ -481,6 +517,10 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         let identifier = operationID
         let exportID = contentID
         let notes = annotations
+        let savedCropValue = crop
+        let cropRect = crop.map { CaptureAnnotationRenderer.pixelCropRect($0, width: image.image.width, height: image.image.height) }
+        let expectedWidth = Int(cropRect?.width ?? CGFloat(image.image.width))
+        let expectedHeight = Int(cropRect?.height ?? CGFloat(image.image.height))
         let extra: Int
         do {
             extra = try additionalRetainedBytes()
@@ -504,8 +544,13 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
                     trace.record(.annotationExportStarted, mode: .annotation, phase: .encoding)
                     do {
                         try Task.checkCancellation()
-                        let output = try renderingOperation(image, notes, workerLimits, extra)
+                        var output = try renderingOperation(image, notes, workerLimits, extra)
                         try Task.checkCancellation()
+                        if let cropRect {
+                            output = try CaptureAnnotationRenderer.cropped(output, to: cropRect, limits: workerLimits,
+                                                                          retainingExtraBytes: extra)
+                            try Task.checkCancellation()
+                        }
                         trace.record(.annotationExportReturned, mode: .annotation, phase: .encoding, outcome: .success)
                         return output
                     } catch {
@@ -519,7 +564,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
                 let freshExtra = try self.additionalRetainedBytes()
                 let plan = try CaptureAnnotationRenderer.makePlan(image: image.image, annotations: notes, limits: self.limits,
                     retainingExtraBytes: freshExtra)
-                guard output.image.width == image.image.width, output.image.height == image.image.height,
+                guard output.image.width == expectedWidth, output.image.height == expectedHeight,
                       output.image.bitsPerComponent == 8, output.image.bitsPerPixel == 32,
                       output.image.bytesPerRow >= output.image.width * 4,
                       try CaptureRetainedImageBudget.sum(self.workerImageBytes, freshExtra) <= self.limits.maximumImageBytes else {
@@ -539,7 +584,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
                 }
                 guard self.isCurrent(identifier) else { return }
                 let saved = !self.results.hasPendingSave && self.results.savedURL(for: exportID, mode: .annotation) != nil
-                if saved { self.savedAnnotations = notes }
+                if saved { self.savedAnnotations = notes; self.savedCrop = savedCropValue }
                 switch (copied.writeAccepted, saved) {
                 case (true, true): self.statusText = "注釈入り画像を保存・コピーしました。AIの入力欄に貼り付けられます。"
                 case (true, false): self.statusText = "コピーしました。保存に失敗しています。メニューから保存を再試行できます。"
@@ -551,6 +596,61 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
                 self.statusText = "画像を準備できませんでした。" + Self.failureText(error)
             }
         }
+    }
+
+    // MARK: トリミング
+    // 切り抜き範囲は原画像の座標で持つ。注釈の座標は変えず、保存・コピー時に焼き込み後の画像から切り出す。
+
+    var canBeginCrop: Bool { isOpen && image != nil && !isWorking && !isCropping && !results.isSaving && !results.hasPendingSave }
+
+    func beginCrop() {
+        guard canBeginCrop else { return }
+        if hasMarkedComposition { statusText = "日本語の変換を確定してからトリミングしてください。"; return }
+        guard editable(), finishDraft() else { return }
+        tool = nil; selectID(nil)
+        cropDraft = crop ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        isCropping = true
+        statusText = "枠をドラッグして残す範囲を調整し、「適用」を押してください。Escで取り消せます。"
+        canvasFocusRequest += 1
+    }
+
+    /// 画像の外へ出ない範囲へ丸めて、調整中の枠にする。
+    func updateCropDraft(_ rect: CGRect) {
+        guard isCropping, let image, rect.origin.x.isFinite, rect.origin.y.isFinite,
+              rect.width.isFinite, rect.height.isFinite else { return }
+        let minW = min(1, 8 / CGFloat(image.image.width)), minH = min(1, 8 / CGFloat(image.image.height))
+        let w = min(max(rect.width, minW), 1), h = min(max(rect.height, minH), 1)
+        cropDraft = CGRect(x: min(max(rect.minX, 0), 1 - w), y: min(max(rect.minY, 0), 1 - h), width: w, height: h)
+    }
+
+    func applyCrop() {
+        guard isCropping, let image else { return }
+        let pixels = CaptureAnnotationRenderer.pixelCropRect(cropDraft, width: image.image.width, height: image.image.height)
+        let w = CGFloat(image.image.width), h = CGFloat(image.image.height)
+        let next: CGRect? = (pixels.width >= w && pixels.height >= h) ? nil
+            : CGRect(x: pixels.minX / w, y: pixels.minY / h, width: pixels.width / w, height: pixels.height / h)
+        isCropping = false
+        guard next != crop else { statusText = "トリミングの範囲は変わりませんでした。"; return }
+        appendUndo(annotations); redoStack.removeAll(); crop = next; contentID = UUID()
+        statusText = next == nil ? "トリミングを解除しました。"
+            : "\(Int(pixels.width)) × \(Int(pixels.height)) px に切り抜きます。「保存してコピー」で反映されます。"
+        canvasFocusRequest += 1
+    }
+
+    func cancelCrop() {
+        guard isCropping else { return }
+        isCropping = false
+        cropDraft = crop ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        statusText = "トリミングを取り消しました。"
+        canvasFocusRequest += 1
+    }
+
+    /// 適用済みのトリミングを外して全体へ戻す（元に戻すで再適用できる）。
+    func resetCrop() {
+        guard crop != nil, editable() else { return }
+        appendUndo(annotations); redoStack.removeAll(); crop = nil; contentID = UUID()
+        cropDraft = CGRect(x: 0, y: 0, width: 1, height: 1)
+        statusText = "トリミングを解除しました。"
     }
 
     @discardableResult func requestClose() -> Bool {
@@ -595,6 +695,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         retiredImages.removeAll { $0.image == nil }
         if let image = image?.image, !retiredImages.contains(where: { $0.image === image }) { retiredImages.append(AnnotationImageBorrow(image)) }
         image = nil; annotations = []; savedAnnotations = []
+        crop = nil; savedCrop = nil; isCropping = false; cropDraft = CGRect(x: 0, y: 0, width: 1, height: 1)
         undoStack.removeAll(); redoStack.removeAll(); moveStart = nil
         selectedID = nil; pendingCommentPoint = nil; commentDraft = ""
         isOpen = false
@@ -606,7 +707,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     func waitForWorker() async { await worker?.value }
 
     private func editable() -> Bool {
-        guard isOpen, !isWorking, image != nil, !interactionBlocked() else { return false }
+        guard isOpen, !isWorking, !isCropping, image != nil, !interactionBlocked() else { return false }
         guard environmentCheck() else { environmentDidChange(); return false }
         return true
     }
@@ -635,7 +736,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         appendUndo(annotations); redoStack.removeAll(); annotations = next; contentID = UUID()
     }
     private func appendUndo(_ previous: [CaptureAnnotation]) {
-        undoStack.append(previous)
+        undoStack.append(EditState(annotations: previous, crop: crop))
         if undoStack.count > 100 { undoStack.removeFirst(undoStack.count - 100) }
     }
     private func selectID(_ id: UUID?) {
