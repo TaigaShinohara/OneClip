@@ -25,9 +25,34 @@ extension NativeCaptureInterface {
         return true
     }
 
+    func prepareForRecordingSelection() -> Bool {
+        prepareForSelection(owner: .recording)
+    }
+
+    func showRecordingSelection(on display: CaptureDisplaySnapshot,
+                                selected: @escaping @MainActor (CaptureSelection) -> Void,
+                                cancelled: @escaping @MainActor () -> Void) {
+        presentSelection(on: display, owner: .recording, action: "録画", title: "録画する範囲",
+                         selected: selected, cancelled: cancelled)
+    }
+
+    func hideRecordingSelection() { _ = hideSelection(owner: .recording) }
+
     func showSelection(on display: CaptureDisplaySnapshot,
                        selected: @escaping @MainActor (CaptureSelection) -> Void,
                        cancelled: @escaping @MainActor () -> Void) {
+        let collection = collectionCoordinator?.phase == .selecting
+        let target = collectionCoordinator?.replacementIndex
+        let action = collection ? (target == nil ? "追加" : "取り直し") : "コピー"
+        let title = collection ? target.map { "素材\($0 + 1)を取り直す範囲" } ?? "追加する範囲" : "撮影範囲"
+        presentSelection(on: display, owner: collection ? .collection : .single, action: action, title: title,
+                         selected: selected, cancelled: cancelled)
+    }
+
+    private func presentSelection(on display: CaptureDisplaySnapshot, owner: CaptureUIOwner,
+                                  action: String, title: String,
+                                  selected: @escaping @MainActor (CaptureSelection) -> Void,
+                                  cancelled: @escaping @MainActor () -> Void) {
         _ = hideSelection(owner: selectionOwner)
         let settings = CaptureSettingsController.shared
         if let window = settings.captureWindow {
@@ -52,11 +77,7 @@ extension NativeCaptureInterface {
         window.isReleasedWhenClosed = false
         window.level = .screenSaver
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
-        let collection = collectionCoordinator?.phase == .selecting
-        selectionOwner = collection ? .collection : .single
-        let target = collectionCoordinator?.replacementIndex
-        let action = collection ? (target == nil ? "追加" : "取り直し") : "コピー"
-        let title = collection ? target.map { "素材\($0 + 1)を取り直す範囲" } ?? "追加する範囲" : "撮影範囲"
+        selectionOwner = owner
         let view = RegionSelectionView(display: display, expandedHelp: expandedSelectionHelp,
                                        actionLabel: action, selectionTitle: title,
                                        selected: selected, cancelled: cancelled)

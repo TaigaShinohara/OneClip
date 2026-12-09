@@ -87,7 +87,7 @@ struct RecordingArchive: Sendable {
 
     /// 書き終えた作業ファイルを、上書きせずに公開名へ改名する。
     func publish(workingFile: URL) throws -> URL {
-        guard workingFile.deletingLastPathComponent().standardizedFileURL == directory,
+        guard isInDirectory(workingFile),
               isWorkingName(workingFile.lastPathComponent) else { throw ArchiveError.invalidSource }
         try prepareDirectory()
         var info = stat()
@@ -108,7 +108,7 @@ struct RecordingArchive: Sendable {
     @discardableResult
     func discard(workingFile: URL) -> Bool {
         let base = workingFile.lastPathComponent
-        guard workingFile.deletingLastPathComponent().standardizedFileURL == directory,
+        guard isInDirectory(workingFile),
               isWorkingName(base) else { return false }
         let names = (try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? []
         var removed = false
@@ -137,6 +137,11 @@ struct RecordingArchive: Sendable {
             if Darwin.unlink(path) == 0 { removed += 1 }
         }
         return removed
+    }
+
+    /// 末尾の「/」の有無に左右されないよう、パスで比べる。
+    private func isInDirectory(_ file: URL) -> Bool {
+        file.deletingLastPathComponent().standardizedFileURL.path == directory.standardizedFileURL.path
     }
 
     private func isWorkingName(_ name: String) -> Bool {

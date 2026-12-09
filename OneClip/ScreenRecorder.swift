@@ -92,6 +92,13 @@ final class ScreenRecorder {
         Task { await finalize(reason) }
     }
 
+    /// 録画を残さずに破棄する（開始直後に取り消された場合だけ使う）。結果は届けない。
+    func discard() async {
+        guard phase == .recording || phase == .starting else { return }
+        onFinish = nil
+        await abandon()
+    }
+
     /// ロック・スリープ・画面構成の変更など（D06）。それまでの録画を確定して残す（D22）。
     func environmentDidChange() { requestStop(.environmentChanged) }
 

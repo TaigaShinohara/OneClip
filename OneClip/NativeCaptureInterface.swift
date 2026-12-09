@@ -1,7 +1,7 @@
 import AppKit
 import SwiftUI
 
-enum CaptureUIOwner: Equatable { case single, collection }
+enum CaptureUIOwner: Equatable { case single, collection, recording }
 
 @MainActor
 private final class CaptureReturnOrigin {
@@ -72,13 +72,16 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
     var isOneClipActive: Bool { NSApp.isActive }
     var settingsBlockCapture: (@MainActor () -> Bool)?
     var updateBlocksCapture: (@MainActor () -> Bool)?
+    /// 録画の選択・カウントダウン・録画・確定の間は、単発・まとめ撮り・注釈を始めない。
+    var recordingBlocksCapture: (@MainActor () -> Bool)?
+    var recordingEnvironmentDidChange: (@MainActor (CaptureEnvironmentEvent) -> Void)?
     var hasDiscardConfirmation: Bool { discardWindow != nil || !discardHandlers.isEmpty || endAllWindow != nil }
     var collectionCopyBlocked: Bool {
-        updateBlocksCapture?() == true || annotationServices.blocksCapture() || resultServices.blocksCapture() || settingsBlockCapture?() == true || collectionConfirmationPending || captureGuideWindow?.isVisible == true
+        recordingBlocksCapture?() == true || updateBlocksCapture?() == true || annotationServices.blocksCapture() || resultServices.blocksCapture() || settingsBlockCapture?() == true || collectionConfirmationPending || captureGuideWindow?.isVisible == true
             || usageGuideWindow?.isVisible == true || onboardingWindow?.isVisible == true || hasDiscardConfirmation
     }
     var captureEntryBlocked: Bool {
-        updateBlocksCapture?() == true || annotationServices.blocksCapture() || resultServices.blocksCapture() || settingsBlockCapture?() == true || collectionPresentationBlocksEntry || captureGuideWindow?.isVisible == true
+        recordingBlocksCapture?() == true || updateBlocksCapture?() == true || annotationServices.blocksCapture() || resultServices.blocksCapture() || settingsBlockCapture?() == true || collectionPresentationBlocksEntry || captureGuideWindow?.isVisible == true
             || usageGuideWindow?.isVisible == true || onboardingWindow?.isVisible == true || hasDiscardConfirmation
     }
     var captureBlockedExplanation: String {
@@ -222,6 +225,7 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
         resultServices.invalidate(event)
         coordinator?.environmentDidChange(event)
         collectionCoordinator?.environmentDidChange(event)
+        recordingEnvironmentDidChange?(event)
     }
 
     func showCollection(activate: Bool) {
