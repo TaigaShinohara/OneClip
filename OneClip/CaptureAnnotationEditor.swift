@@ -99,31 +99,50 @@ struct CaptureAnnotationEditorView: View {
 
     private var colorPalette: some View {
         HStack(spacing: 6) {
-            ForEach(AnnotationColor.allCases, id: \.self) { color in
+            ForEach(AnnotationColor.presets, id: \.displayName) { color in
                 Button {
                     controller.setColor(color)
-                } label: {
-                    ZStack {
-                        Circle()
-                            .fill(Color(cgColor: color.cgColor))
-                            .frame(width: 18, height: 18)
-                        Circle()
-                            .strokeBorder(color == .white ? Color.gray.opacity(0.4) : Color.white.opacity(0.6), lineWidth: 1)
-                            .frame(width: 18, height: 18)
-                        if controller.selectedColor == color {
-                            Circle()
-                                .strokeBorder(Color.accentColor, lineWidth: 2.5)
-                                .frame(width: 24, height: 24)
-                        }
-                    }
-                    .frame(width: 24, height: 24)
-                }
+                } label: { swatch(color, selected: controller.selectedColor == color) }
                 .buttonStyle(.plain)
                 .help(color.displayName)
                 .accessibilityLabel(color.displayName)
                 .accessibilityAddTraits(controller.selectedColor == color ? .isSelected : [])
             }
+            customSwatch
         }
+    }
+
+    private func swatch(_ color: AnnotationColor, selected: Bool) -> some View {
+        ZStack {
+            Circle().fill(Color(cgColor: color.cgColor)).frame(width: 18, height: 18)
+            Circle().strokeBorder(Color.gray.opacity(0.5), lineWidth: 1).frame(width: 18, height: 18)
+            if selected {
+                Circle().strokeBorder(Color.accentColor, lineWidth: 2.5).frame(width: 24, height: 24)
+            }
+        }
+        .frame(width: 24, height: 24)
+    }
+
+    /// 丸い見本を押すとシステムの色パネルが開く。選んだ色はそのまま注釈へ適用する。
+    private var customSwatch: some View {
+        let selected = controller.selectedColor.isCustom
+        return ZStack {
+            ColorPicker("カスタム", selection: Binding(
+                get: { Color(cgColor: controller.customColor.cgColor) },
+                set: { if let rgb = Self.rgb(from: $0) { controller.setCustomColor(rgb) } }
+            ), supportsOpacity: false)
+            .labelsHidden().opacity(0.02).frame(width: 24, height: 24)
+            swatch(.custom(controller.customColor), selected: selected).allowsHitTesting(false)
+        }
+        .frame(width: 24, height: 24)
+        .help("カスタム（\(controller.customColor.hexString)）")
+        .accessibilityLabel("カスタム")
+        .accessibilityAddTraits(selected ? .isSelected : [])
+    }
+
+    private static func rgb(from color: Color) -> AnnotationRGB? {
+        guard let c = NSColor(color).usingColorSpace(.sRGB) else { return nil }
+        return AnnotationRGB(red: Double(c.redComponent), green: Double(c.greenComponent), blue: Double(c.blueComponent))
     }
 
     private func toolButton(_ kind: CaptureAnnotation.Kind?, title: String, symbol: String, number: Int) -> some View {

@@ -15,7 +15,8 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     @Published private(set) var image: M0ImageAsset?
     @Published private(set) var annotations: [CaptureAnnotation] = []
     @Published var tool: CaptureAnnotation.Kind? = .comment
-    @Published var selectedColor: AnnotationColor = .red
+    @Published var selectedColor: AnnotationColor = .main
+    @Published private(set) var customColor: AnnotationRGB
     @Published private(set) var selectedID: UUID?
     @Published var commentDraft = ""
     @Published private(set) var pendingCommentPoint: CGPoint?
@@ -78,6 +79,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     }
 
     private let results: CaptureResultController
+    private let colorPreference: AnnotationColorPreference
     private let clipboard: any CaptureClipboardWriting
     private let environmentCheck: @MainActor () -> Bool
     private let showsWindow: Bool
@@ -99,9 +101,12 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
          showsWindow: Bool = true,
          environmentCheck: @escaping @MainActor () -> Bool = { NativeCaptureInterface.shared.validateCaptureEnvironment() },
          securityTrace: CaptureSecurityTrace = .disabled, limits: M0ImageLimits = .init(),
+         colorPreference: AnnotationColorPreference = AnnotationColorPreference(),
          loader: (@Sendable (URL, M0ImageLimits, Int) throws -> M0ImageAsset)? = nil,
          renderer: (@Sendable (M0ImageAsset, [CaptureAnnotation], M0ImageLimits, Int) throws -> M0CompositionResult)? = nil) {
         self.results = results
+        self.colorPreference = colorPreference
+        self.customColor = colorPreference.customColor
         self.clipboard = clipboard
         self.showsWindow = showsWindow
         self.environmentCheck = environmentCheck
@@ -313,11 +318,19 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         } catch { statusText = Self.failureText(error) }
     }
 
+    /// カスタム色を選び直して適用する。保存するのはカスタム色だけ。
+    func setCustomColor(_ rgb: AnnotationRGB) {
+        customColor = rgb
+        colorPreference.customColor = rgb
+        setColor(.custom(rgb))
+    }
+
     func setColor(_ color: AnnotationColor) {
         selectedColor = color
         // 作成ツール中の色は次の注釈用。置いた注釈の色は「選択」で変える。
         guard tool == nil else { deselectUnlessDrafting(); return }
         guard editable(), let selectedID, let index = annotations.firstIndex(where: { $0.id == selectedID }) else { return }
+        guard annotations[index].color != color else { return }
         var next = annotations
         next[index].color = color
         do {

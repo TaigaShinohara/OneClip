@@ -91,8 +91,8 @@ struct CaptureAnnotationsTests {
                        && pngImage.width == source.width && pngImage.height == source.height, "Annotations changed pixel dimensions")
             let after = try bytes(pngImage)
             try expect(after != before, "Annotation was not flattened into the PNG")
-            let redPixels = stride(from: 0, to: after.count, by: 4).filter { after[$0] > 140 && after[$0 + 1] < 100 && after[$0 + 2] < 120 }.count
-            try expect(redPixels > 20, "Annotation has no visible red mark or outline")
+            let redPixels = stride(from: 0, to: after.count, by: 4).filter { after[$0] > 180 && after[$0 + 1] < 60 && after[$0 + 2] > 80 && after[$0 + 2] < 170 }.count
+            try expect(redPixels > 20, "Annotation has no visible main-color mark or outline")
         }
         let unchanged = try bytes(source)
         try expect(before == unchanged, "Rendering changed the original image")
