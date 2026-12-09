@@ -4,7 +4,10 @@ import SwiftUI
 /// A single annotation document; the canvas and export share the pixel renderer.
 struct CaptureAnnotationEditorView: View {
     @ObservedObject var controller: CaptureAnnotationController
-    @State private var actualPixels = false
+    /// 画像1pxを画面1pxで表示する状態を100%とする。nilは全体表示。
+    @State private var zoomPercent: Int?
+    @State private var fitPercent: Int?
+    private static let zoomChoices = [25, 50, 75, 100, 150, 200, 400]
     @FocusState private var commentFocused: Bool
 
     var body: some View {
@@ -112,7 +115,8 @@ struct CaptureAnnotationEditorView: View {
         HStack(alignment: .top, spacing: 0) {
             ZStack {
                 if controller.image != nil {
-                    CaptureAnnotationCanvas(controller: controller, actualPixels: actualPixels)
+                    CaptureAnnotationCanvas(controller: controller, zoomPercent: zoomPercent,
+                                            onFitPercent: { fitPercent = $0 })
                 } else {
                     VStack(spacing: 12) {
                         if controller.isWorking || controller.isOpen { ProgressView() }
@@ -257,11 +261,13 @@ struct CaptureAnnotationEditorView: View {
 
     private var footer: some View {
         HStack(spacing: 16) {
-            Picker("表示倍率", selection: $actualPixels) {
-                Text("全体").tag(false)
-                Text("100%").tag(true)
+            Picker("表示倍率", selection: $zoomPercent) {
+                Text(fitPercent.map { "全体（\($0)%）" } ?? "全体").tag(Int?.none)
+                Divider()
+                ForEach(Self.zoomChoices, id: \.self) { Text("\($0)%").tag(Int?.some($0)) }
             }
-            .pickerStyle(.segmented).frame(width: 150)
+            .pickerStyle(.menu).fixedSize()
+            .help("100%は画像1pxを画面1pxで表示します。保存・コピーする画素数は変わりません。")
             .disabled(controller.image == nil || controller.isWorking)
             VStack(alignment: .leading, spacing: 3) {
                 Text(controller.statusText).font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -282,7 +288,8 @@ struct CaptureAnnotationEditorView: View {
 @MainActor
 private struct CaptureAnnotationCanvas: NSViewRepresentable {
     @ObservedObject var controller: CaptureAnnotationController
-    let actualPixels: Bool
+    let zoomPercent: Int?
+    let onFitPercent: (Int) -> Void
 
     func makeNSView(context: Context) -> AnnotationScrollView {
         let scroll = AnnotationScrollView()
@@ -303,8 +310,9 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
     func updateNSView(_ scroll: AnnotationScrollView, context: Context) {
         guard let canvas = scroll.documentView as? AnnotationCanvasView else { return }
         canvas.controller = controller
-        if canvas.actualPixels != actualPixels {
-            canvas.actualPixels = actualPixels
+        canvas.onFitPercent = onFitPercent
+        if canvas.zoomPercent != zoomPercent {
+            canvas.zoomPercent = zoomPercent
             scroll.contentView.scroll(to: .zero)
         }
         canvas.cancelGestureIfUnavailable()
@@ -357,7 +365,9 @@ private final class AnnotationScrollView: NSScrollView {
 @MainActor
 private final class AnnotationCanvasView: NSView {
     weak var controller: CaptureAnnotationController?
-    var actualPixels = false
+    var zoomPercent: Int?
+    var onFitPercent: ((Int) -> Void)?
+    private var reportedFitPercent: Int?
     var focusRequest = 0
     var viewportSize = CGSize(width: 480, height: 360)
     private var zoom: CGFloat = 1
@@ -399,9 +409,15 @@ private final class AnnotationCanvasView: NSView {
     func resizeCanvas() {
         guard let imageSize else { needsDisplay = true; return }
         let backing = window?.backingScaleFactor ?? 1
-        zoom = actualPixels ? 1 / backing
-            : min(1 / backing, max(1, viewportSize.width - 48) / imageSize.width,
-                  max(1, viewportSize.height - 48) / imageSize.height)
+        let fit = min(1 / backing, max(1, viewportSize.width - 48) / imageSize.width,
+                      max(1, viewportSize.height - 48) / imageSize.height)
+        zoom = zoomPercent.map { CGFloat($0) / 100 / backing } ?? fit
+        let percent = max(1, Int((fit * backing * 100).rounded()))
+        if reportedFitPercent != percent {
+            reportedFitPercent = percent
+            // レイアウト中にSwiftUIの状態を変えないよう、次の周回で伝える。
+            DispatchQueue.main.async { [weak self] in self?.onFitPercent?(percent) }
+        }
         let size = CGSize(width: max(viewportSize.width, imageSize.width * zoom + 48),
                           height: max(viewportSize.height, imageSize.height * zoom + 48))
         if frame.size != size { setFrameSize(size) }
@@ -418,7 +434,8 @@ private final class AnnotationCanvasView: NSView {
         context.saveGState()
         context.translateBy(x: 0, y: imageSize.height)
         context.scaleBy(x: 1, y: -1)
-        context.interpolationQuality = actualPixels ? .none : .high
+        // 等倍以上は画素をそのまま、縮小時は読みやすさを優先する。
+        context.interpolationQuality = zoom * (window?.backingScaleFactor ?? 1) >= 0.999 ? .none : .high
         context.draw(image, in: CGRect(origin: .zero, size: imageSize))
         context.restoreGState()
         try? CaptureAnnotationRenderer.draw(controller.annotations, in: context, imageSize: imageSize,
