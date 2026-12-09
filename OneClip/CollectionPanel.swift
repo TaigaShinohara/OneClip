@@ -252,6 +252,15 @@ struct CollectionPanelView: View {
 
     private var expanded: Bool { coordinator.previewExpanded }
     private var actualPixels: Bool { coordinator.previewActualPixels }
+    static let zoomChoices = [25, 50, 75, 100, 150, 200, 400]
+    static func zoomPicker(_ title: String, selection: Binding<Int?>) -> some View {
+        Picker(title, selection: selection) {
+            Text("全体").tag(Int?.none)
+            Divider()
+            ForEach(zoomChoices, id: \.self) { Text("\($0)%").tag(Int?.some($0)) }
+        }
+        .pickerStyle(.menu).labelsHidden().fixedSize()
+    }
     private var hasStatus: Bool { !coordinator.latestResultText.isEmpty }
     private var comparisonID: UUID? { coordinator.pendingReplacement?.id }
 
@@ -444,10 +453,7 @@ struct CollectionPanelView: View {
                 }
                 Spacer(minLength: 6)
                 if expanded {
-                    Picker("表示", selection: $coordinator.previewActualPixels) {
-                        Text("全体").tag(false)
-                        Text("100%").tag(true)
-                    }.pickerStyle(.segmented).labelsHidden().frame(width: 140)
+                    Self.zoomPicker("表示", selection: $coordinator.previewZoomPercent)
                     .focused($focusedAction, equals: "zoom")
                     .help("全体は表示だけを縮小。100%は画像1pxを画面1pxで表示します。コピーする画素数は変わりません。")
                 } else {
@@ -460,7 +466,7 @@ struct CollectionPanelView: View {
                     }.focused($focusedAction, equals: "expand")
                 }
             }
-            CollectionPreview(coordinator: coordinator, plan: plan, actualPixels: expanded && actualPixels,
+            CollectionPreview(coordinator: coordinator, plan: plan, zoomPercent: expanded ? coordinator.previewZoomPercent : nil,
                               actions: previewActions)
                 .frame(minHeight: expanded ? 72 : 150, maxHeight: expanded ? .infinity : 150)
                 .focusable(expanded && actualPixels)
@@ -508,13 +514,9 @@ struct CollectionPanelView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("\(label)・\(image.width) × \(image.height) px")
                                 .font(.caption.weight(.semibold))
-                            Picker("候補画像の表示倍率", selection: $coordinator.replacementActualPixels) {
-                                Text("全体").tag(false)
-                                Text("100%").tag(true)
-                            }
-                            .pickerStyle(.segmented).labelsHidden().frame(width: 140)
+                            Self.zoomPicker("候補画像の表示倍率", selection: $coordinator.replacementZoomPercent)
                             .focused($focusedAction, equals: "comparison-zoom")
-                            CollectionSourcePreview(image: image, actualPixels: coordinator.replacementActualPixels,
+                            CollectionSourcePreview(image: image, zoomPercent: coordinator.replacementZoomPercent,
                                                     actions: replacementActions, securityTrace: coordinator.securityTrace)
                                 .frame(height: 230)
                                 .focusable(coordinator.replacementActualPixels)
@@ -528,7 +530,7 @@ struct CollectionPanelView: View {
                                     else { return .ignored }
                                     return replacementActions.pan(command) ? .handled : .ignored
                                 }
-                            Text(coordinator.replacementActualPixels ? "100%：画像1pxを画面1pxで表示。矢印で移動、Homeで先頭" : "全体：表示だけを縮小。採用する画像の画素数は変わりません")
+                            Text(coordinator.replacementZoomPercent.map { "\($0)%：100%は画像1pxを画面1pxで表示。矢印で移動、Homeで先頭" } ?? "全体：表示だけを縮小。採用する画像の画素数は変わりません")
                                 .font(.caption).foregroundStyle(.secondary)
                                 .fixedSize(horizontal: false, vertical: true)
                         }
@@ -656,7 +658,7 @@ private final class CollectionSourceImageView: NSView {
 /// Full-source comparison uses one borrowed CGImage, including a true pixel-to-display mode.
 private struct CollectionSourcePreview: NSViewRepresentable {
     let image: CGImage
-    let actualPixels: Bool
+    let zoomPercent: Int?
     let actions: CollectionPreviewActions
     var securityTrace: CaptureSecurityTrace = .disabled
     func makeCoordinator() -> CollectionPreviewActions { actions }
@@ -671,8 +673,8 @@ private struct CollectionSourcePreview: NSViewRepresentable {
     func updateNSView(_ scroll: CollectionScrollView, context: Context) {
         guard let canvas = scroll.documentView as? CollectionSourcePixelCanvas else { return }
         canvas.securityTrace = securityTrace
-        canvas.image = image; canvas.actualPixels = actualPixels
-        scroll.setActualPixels(actualPixels)
+        canvas.image = image; canvas.zoomPercent = zoomPercent
+        scroll.setActualPixels(zoomPercent != nil)
         scroll.needsLayout = true; scroll.layoutSubtreeIfNeeded()
     }
     static func dismantleNSView(_ scroll: CollectionScrollView, coordinator: CollectionPreviewActions) {
@@ -685,7 +687,7 @@ private struct CollectionSourcePreview: NSViewRepresentable {
 private final class CollectionSourcePixelCanvas: NSView {
     var image: CGImage?
     var securityTrace: CaptureSecurityTrace = .disabled
-    var actualPixels = false
+    var zoomPercent: Int? { didSet { if zoomPercent != oldValue { resizeCanvas() } } }
     var fitSize = NSSize(width: 380, height: 230)
     private var zoom: CGFloat = 1
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); resizeCanvas() }
@@ -693,7 +695,7 @@ private final class CollectionSourcePixelCanvas: NSView {
     func resizeCanvas() {
         guard let image else { return }
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
-        zoom = actualPixels ? 1 / scale : min(1 / scale,
+        zoom = zoomPercent.map { CGFloat($0) / 100 / scale } ?? min(1 / scale,
             max(1, fitSize.width - 8) / CGFloat(image.width), max(1, fitSize.height - 8) / CGFloat(image.height))
         let size = NSSize(width: max(fitSize.width, CGFloat(image.width) * zoom),
                           height: max(fitSize.height, CGFloat(image.height) * zoom))
@@ -705,7 +707,7 @@ private final class CollectionSourcePixelCanvas: NSView {
         securityTrace.record(.viewDraw, mode: .collection)
         NSColor.controlBackgroundColor.setFill(); bounds.fill()
         context.saveGState(); defer { context.restoreGState() }
-        context.interpolationQuality = actualPixels ? .none : .high
+        context.interpolationQuality = zoom * (window?.backingScaleFactor ?? 1) >= 0.999 ? .none : .high
         let size = CGSize(width: CGFloat(image.width) * zoom, height: CGFloat(image.height) * zoom)
         context.draw(image, in: CGRect(x: max(0, (bounds.width - size.width) / 2),
                                       y: max(0, (bounds.height - size.height) / 2), width: size.width, height: size.height))
@@ -716,7 +718,7 @@ private final class CollectionSourcePixelCanvas: NSView {
 private struct CollectionPreview: NSViewRepresentable {
     let coordinator: CollectionCaptureCoordinator
     let plan: M0CompositionPlan
-    let actualPixels: Bool
+    let zoomPercent: Int?
     let actions: CollectionPreviewActions
     func makeCoordinator() -> CollectionPreviewActions { actions }
     func makeNSView(context: Context) -> CollectionScrollView {
@@ -732,9 +734,9 @@ private struct CollectionPreview: NSViewRepresentable {
     }
     func updateNSView(_ scroll: CollectionScrollView, context: Context) {
         guard let canvas = scroll.documentView as? CollectionCanvas else { return }
-        canvas.coordinator = coordinator; canvas.actualPixels = actualPixels
+        canvas.coordinator = coordinator; canvas.zoomPercent = zoomPercent
         canvas.setAccessibilityLabel("完成画像、\(plan.width) × \(plan.height)ピクセル。撮影順の\(coordinator.assets.count)枚")
-        scroll.setActualPixels(actualPixels)
+        scroll.setActualPixels(zoomPercent != nil)
         scroll.needsLayout = true
         scroll.layoutSubtreeIfNeeded()
     }
@@ -747,7 +749,7 @@ private struct CollectionPreview: NSViewRepresentable {
 
 private final class CollectionCanvas: NSView {
     weak var coordinator: CollectionCaptureCoordinator?
-    var actualPixels = false
+    var zoomPercent: Int? { didSet { if zoomPercent != oldValue { resizeCanvas() } } }
     var fitSize = NSSize(width: 380, height: 200)
     private var zoom: CGFloat = 1
     override func viewDidMoveToWindow() { super.viewDidMoveToWindow(); resizeCanvas() }
@@ -755,7 +757,7 @@ private final class CollectionCanvas: NSView {
     func resizeCanvas() {
         guard let plan = coordinator?.plan else { return }
         let scale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 1
-        zoom = actualPixels ? 1 / scale : min(1 / scale, max(1, fitSize.width - 8) / CGFloat(plan.width), max(1, fitSize.height - 8) / CGFloat(plan.height))
+        zoom = zoomPercent.map { CGFloat($0) / 100 / scale } ?? min(1 / scale, max(1, fitSize.width - 8) / CGFloat(plan.width), max(1, fitSize.height - 8) / CGFloat(plan.height))
         let size = NSSize(width: max(fitSize.width, CGFloat(plan.width) * zoom),
                           height: max(fitSize.height, CGFloat(plan.height) * zoom))
         if frame.size != size { setFrameSize(size) }
