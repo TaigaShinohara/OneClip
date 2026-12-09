@@ -48,6 +48,12 @@
 		30875ACF30AB105700B8BDC7 /* M2FailureLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 400000000000000000000007 /* M2FailureLab.swift */; };
 		30875AD030AB105700B8BDC7 /* RegionGeometry.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000001 /* RegionGeometry.swift */; };
 		30875AD130AB105700B8BDC7 /* ScreenshotService.swift in Sources */ = {isa = PBXBuildFile; fileRef = 300000000000000000000003 /* ScreenshotService.swift */; };
+		3D0C000000000000000000CA /* ClipEdit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C000000000000000000C9 /* ClipEdit.swift */; };
+		3D0C000000000000000000CB /* ClipEdit.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C000000000000000000C9 /* ClipEdit.swift */; };
+		3D0C000000000000000000CD /* ClipEditorController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C000000000000000000CC /* ClipEditorController.swift */; };
+		3D0C000000000000000000CE /* ClipEditorController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C000000000000000000CC /* ClipEditorController.swift */; };
+		3D0C000000000000000000D0 /* ClipEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C000000000000000000CF /* ClipEditorView.swift */; };
+		3D0C000000000000000000D1 /* ClipEditorView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C000000000000000000CF /* ClipEditorView.swift */; };
 		3D0C00000000000000000066 /* RecordingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C00000000000000000065 /* RecordingCoordinator.swift */; };
 		3D0C00000000000000000067 /* RecordingCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C00000000000000000065 /* RecordingCoordinator.swift */; };
 		3D0C00000000000000000069 /* RecordingHUD.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3D0C00000000000000000068 /* RecordingHUD.swift */; };
@@ -120,6 +126,9 @@
 		200000000000000000000009 /* M0RuntimeChecks.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = M0RuntimeChecks.swift; sourceTree = "<group>"; };
 		300000000000000000000001 /* RegionGeometry.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RegionGeometry.swift; sourceTree = "<group>"; };
 		300000000000000000000003 /* ScreenshotService.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ScreenshotService.swift; sourceTree = "<group>"; };
+		3D0C000000000000000000C9 /* ClipEdit.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipEdit.swift; sourceTree = "<group>"; };
+		3D0C000000000000000000CC /* ClipEditorController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipEditorController.swift; sourceTree = "<group>"; };
+		3D0C000000000000000000CF /* ClipEditorView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ClipEditorView.swift; sourceTree = "<group>"; };
 		3D0C00000000000000000065 /* RecordingCoordinator.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingCoordinator.swift; sourceTree = "<group>"; };
 		3D0C00000000000000000068 /* RecordingHUD.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingHUD.swift; sourceTree = "<group>"; };
 		3D0C00000000000000000001 /* RecordingPolicy.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RecordingPolicy.swift; sourceTree = "<group>"; };
@@ -223,6 +232,9 @@
 				400000000000000000000007 /* M2FailureLab.swift */,
 				300000000000000000000001 /* RegionGeometry.swift */,
 				300000000000000000000003 /* ScreenshotService.swift */,
+				3D0C000000000000000000C9 /* ClipEdit.swift */,
+				3D0C000000000000000000CC /* ClipEditorController.swift */,
+				3D0C000000000000000000CF /* ClipEditorView.swift */,
 				3D0C00000000000000000065 /* RecordingCoordinator.swift */,
 				3D0C00000000000000000068 /* RecordingHUD.swift */,
 				3D0C00000000000000000001 /* RecordingPolicy.swift */,
@@ -385,6 +397,9 @@
 				400000000000000000000008 /* M2FailureLab.swift in Sources */,
 				300000000000000000000002 /* RegionGeometry.swift in Sources */,
 				300000000000000000000004 /* ScreenshotService.swift in Sources */,
+				3D0C000000000000000000CA /* ClipEdit.swift in Sources */,
+				3D0C000000000000000000CD /* ClipEditorController.swift in Sources */,
+				3D0C000000000000000000D0 /* ClipEditorView.swift in Sources */,
 				3D0C00000000000000000066 /* RecordingCoordinator.swift in Sources */,
 				3D0C00000000000000000069 /* RecordingHUD.swift in Sources */,
 				3D0C00000000000000000002 /* RecordingPolicy.swift in Sources */,
@@ -438,6 +453,9 @@
 				30875ACF30AB105700B8BDC7 /* M2FailureLab.swift in Sources */,
 				30875AD030AB105700B8BDC7 /* RegionGeometry.swift in Sources */,
 				30875AD130AB105700B8BDC7 /* ScreenshotService.swift in Sources */,
+				3D0C000000000000000000CB /* ClipEdit.swift in Sources */,
+				3D0C000000000000000000CE /* ClipEditorController.swift in Sources */,
+				3D0C000000000000000000D1 /* ClipEditorView.swift in Sources */,
 				3D0C00000000000000000067 /* RecordingCoordinator.swift in Sources */,
 				3D0C0000000000000000006A /* RecordingHUD.swift in Sources */,
 				3D0C00000000000000000003 /* RecordingPolicy.swift in Sources */,

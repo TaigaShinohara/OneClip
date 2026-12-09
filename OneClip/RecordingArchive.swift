@@ -10,6 +10,8 @@ struct RecordingArchive: Sendable {
     static let workingPrefix = ".oneclip-rec-"
     static let workingSuffix = ".tmp"
     static let publishedPrefix = "OneClip-Recording-"
+    /// 編集画面の「保存してコピー」で書き出した動画（R17）。元の録画とは別の名前で残す。
+    static let clipPrefix = "OneClip-Clip-"
 
     static var defaultDirectory: URL {
         URL.applicationSupportDirectory.appendingPathComponent("OneClip", isDirectory: true)
@@ -86,7 +88,7 @@ struct RecordingArchive: Sendable {
     }
 
     /// 書き終えた作業ファイルを、上書きせずに公開名へ改名する。
-    func publish(workingFile: URL) throws -> URL {
+    func publish(workingFile: URL, prefix: String = RecordingArchive.publishedPrefix) throws -> URL {
         guard isInDirectory(workingFile),
               isWorkingName(workingFile.lastPathComponent) else { throw ArchiveError.invalidSource }
         try prepareDirectory()
@@ -95,7 +97,8 @@ struct RecordingArchive: Sendable {
         guard info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), info.st_uid == geteuid(), info.st_nlink == 1,
               info.st_size > 0 else { throw ArchiveError.invalidSource }
         guard Darwin.chmod(workingFile.path, 0o600) == 0 else { throw Self.classify(errno) }
-        let name = Self.publishedPrefix + Self.timestamp() + "-" + UUID().uuidString + ".mp4"
+        guard prefix == Self.publishedPrefix || prefix == Self.clipPrefix else { throw ArchiveError.invalidSource }
+        let name = prefix + Self.timestamp() + "-" + UUID().uuidString + ".mp4"
         let destination = directory.appendingPathComponent(name, isDirectory: false)
         guard Darwin.renamex_np(workingFile.path, destination.path, UInt32(RENAME_EXCL)) == 0 else {
             throw Self.classify(errno)
