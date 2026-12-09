@@ -106,9 +106,18 @@ final class CollectionCaptureCoordinator: ObservableObject {
     @Published private(set) var copiedContentRevision: UUID?
     @Published private(set) var invalidationNotice: String?
     @Published var previewExpanded = false
-    @Published var previewActualPixels = false
+    /// nilは全体表示。数値は画像1px＝画面1pxを100%とした表示倍率。
+    @Published var previewZoomPercent: Int?
+    var previewActualPixels: Bool {
+        get { previewZoomPercent != nil }
+        set { previewZoomPercent = newValue ? (previewZoomPercent ?? 100) : nil }
+    }
     @Published var replacementShowsCandidate = true
-    @Published var replacementActualPixels = false
+    @Published var replacementZoomPercent: Int?
+    var replacementActualPixels: Bool {
+        get { replacementZoomPercent != nil }
+        set { replacementZoomPercent = newValue ? (replacementZoomPercent ?? 100) : nil }
+    }
     var externalOperationBlocked: @MainActor () -> Bool = { false }
     var externalOperationMessage: @MainActor () -> String? = { nil }
     var externalWorkInProgress: @MainActor () -> Bool = { false }
