@@ -129,9 +129,11 @@ struct CaptureAnnotationControllerTests {
         print("PASS ANNOTATION-DOC-18 annotations can be placed and selected without a pointer")
         try await testShortStroke(root)
         print("PASS ANNOTATION-DOC-19 a jittering click does not create a freehand dot")
+        try testToolNumberKeys()
+        print("PASS ANNOTATION-DOC-20 digit keys map to toolbar tools left to right and ignore other characters")
         try await testCrop(root)
-        print("PASS ANNOTATION-DOC-20 crop applies, cancels and undoes; exported PNG is the cut-out with annotations in place")
-        print("PASS 20 annotation controller groups; injected clipboard and synthetic files only")
+        print("PASS ANNOTATION-DOC-21 crop applies, cancels and undoes; exported PNG is the cut-out with annotations in place")
+        print("PASS 21 annotation controller groups; injected clipboard and synthetic files only")
     }
     static func expect(_ value: @autoclosure () -> Bool, _ message: String) throws {
         guard value() else { throw Failure(description: message) }
@@ -438,6 +440,18 @@ struct CaptureAnnotationControllerTests {
         try expect(!h.controller.canPlaceAtCenter, "Freehand offered keyboard placement")
         h.controller.invalidate()
     }
+    static func testToolNumberKeys() throws {
+        let all = EditorTool.all
+        for (index, tool) in all.enumerated() {
+            let found = EditorTool.item(forKey: String(index + 1))
+            try expect(found?.title == tool.title && found?.kind == tool.kind, "digit \(index + 1) selects tool \(tool.title)")
+        }
+        try expect(EditorTool.item(forKey: "0") == nil, "0 selects nothing")
+        try expect(EditorTool.item(forKey: String(all.count + 1)) == nil, "digit past the last tool selects nothing")
+        try expect(EditorTool.item(forKey: "a") == nil && EditorTool.item(forKey: "12") == nil && EditorTool.item(forKey: nil) == nil, "non-digit input selects nothing")
+        try expect(all.first?.kind == nil, "the first tool is the select tool")
+    }
+
     static func testShortStroke(_ root: URL) async throws {
         let h = try Harness(root: root, name: "short-stroke")
         try await h.load()

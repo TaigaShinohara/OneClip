@@ -1,6 +1,26 @@
 import AppKit
 import SwiftUI
 
+/// ツールバーのツール。並び順が数字キー（左から1、2、3…）の割り当てになる。
+/// ツールを足す時はこの配列に追加するだけで、ボタンと数字キーの両方へ反映される。
+enum EditorTool {
+    struct Item { let kind: CaptureAnnotation.Kind?; let title: String; let symbol: String }
+    static let all: [Item] = [
+        Item(kind: nil, title: "選択", symbol: "cursorarrow"),
+        Item(kind: .comment, title: "コメント", symbol: "text.bubble"),
+        Item(kind: .rectangle, title: "四角囲み", symbol: "rectangle"),
+        Item(kind: .freehand, title: "手書き囲み", symbol: "scribble"),
+        Item(kind: .number, title: "番号", symbol: "number.circle"),
+    ]
+
+    /// 修飾キーなしの数字キー1〜9に対応するツール。範囲外はnil。
+    static func item(forKey characters: String?) -> Item? {
+        guard let characters, characters.count == 1, let digit = Int(characters),
+              digit >= 1, digit <= 9, digit <= all.count else { return nil }
+        return all[digit - 1]
+    }
+}
+
 /// A single annotation document; the canvas and export share the pixel renderer.
 struct CaptureAnnotationEditorView: View {
     @ObservedObject var controller: CaptureAnnotationController
@@ -47,11 +67,9 @@ struct CaptureAnnotationEditorView: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            toolButton(nil, title: "選択", symbol: "cursorarrow")
-            toolButton(.comment, title: "コメント", symbol: "text.bubble")
-            toolButton(.rectangle, title: "四角囲み", symbol: "rectangle")
-            toolButton(.freehand, title: "手書き囲み", symbol: "scribble")
-            toolButton(.number, title: "番号", symbol: "number.circle")
+            ForEach(Array(EditorTool.all.enumerated()), id: \.offset) { index, item in
+                toolButton(item.kind, title: item.title, symbol: item.symbol, number: index + 1)
+            }
             Button {
                 controller.beginCrop(); commentFocused = false
             } label: {
@@ -108,7 +126,7 @@ struct CaptureAnnotationEditorView: View {
         }
     }
 
-    private func toolButton(_ kind: CaptureAnnotation.Kind?, title: String, symbol: String) -> some View {
+    private func toolButton(_ kind: CaptureAnnotation.Kind?, title: String, symbol: String, number: Int) -> some View {
         Button {
             controller.selectTool(kind)
             commentFocused = false
@@ -121,7 +139,9 @@ struct CaptureAnnotationEditorView: View {
             }
         }
         .disabled(controller.isWorking || controller.image == nil)
+        .help(number <= 9 ? "\(title)（\(number)）" : title)
         .accessibilityValue(controller.tool == kind ? "選択中" : "")
+        .accessibilityHint(number <= 9 ? "数字キーの\(number)でも選べます" : "")
     }
 
     private var workspace: some View {
@@ -761,6 +781,12 @@ private final class AnnotationCanvasView: NSView {
         let modifiers = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
         if modifiers.contains(.command), event.charactersIgnoringModifiers?.lowercased() == "z" {
             if modifiers.contains(.shift) { controller.redo() } else { controller.undo() }
+            return
+        }
+        // 数字キーでツール切替。キャンバスが入力先の時だけ届くため、コメント入力中は通常の入力になる。
+        if modifiers.subtracting(.numericPad).isEmpty, !event.isARepeat,
+           let item = EditorTool.item(forKey: event.charactersIgnoringModifiers) {
+            controller.selectTool(item.kind)
             return
         }
         if event.keyCode == 51 || event.keyCode == 117 {
