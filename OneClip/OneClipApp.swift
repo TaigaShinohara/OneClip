@@ -37,6 +37,7 @@ struct OneClipApp: App {
     @ObservedObject private var preferences = CapturePreferences.shared
     @StateObject private var updates = AppUpdateController.shared
     @StateObject private var recording = RecordingCoordinator.shared
+    @StateObject private var clipEditor = ClipEditorController.shared
     var body: some Scene {
         MenuBarExtra {
             #if DEBUG
@@ -110,6 +111,14 @@ struct OneClipApp: App {
                 Button("録画を停止") { recording.stop() }
             case .finalizing:
                 Text("録画を保存しています…")
+            }
+            if clipEditor.isOpen {
+                Button("録画の編集画面を表示…") { clipEditor.show() }
+            } else {
+                Button("最新の録画を編集…") {
+                    if let url = recording.latestRecordingURL { Task { await clipEditor.open(url: url) } }
+                }
+                    .disabled(recording.latestRecordingURL == nil || recording.isActive)
             }
             Divider()
             Button("最新の画像にコメント・記号を追加…") { result.annotateLatest() }
@@ -302,8 +311,20 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
         let updates = AppUpdateController.shared
         interface.updateBlocksCapture = { updates.isInstalling }
         let recording = RecordingCoordinator.shared
-        interface.recordingBlocksCapture = { recording.isActive }
-        interface.recordingEnvironmentDidChange = { _ in recording.environmentDidChange() }
+        let clipEditor = ClipEditorController.shared
+        // 録画の間と、編集した動画の書き出し中は、他の撮影を始めない。
+        interface.recordingBlocksCapture = { recording.isActive || clipEditor.isExporting }
+        interface.recordingEnvironmentDidChange = { _ in
+            recording.environmentDidChange()
+            clipEditor.environmentDidChange()
+        }
+        recording.onRecorded = { url in Task { await clipEditor.open(url: url) } }
+        clipEditor.objectWillChange.sink { [weak recording] _ in
+            MainActor.assumeIsolated {
+                recording?.objectWillChange.send()
+                interface.notifyEntryGateChanged()
+            }
+        }.store(in: &stateSubscriptions)
         recording.externalBlocked = {
             capture.isWorking || capture.hasRetainedImage
                 || [.selecting, .onboarding, .permission].contains(capture.phase)
@@ -400,6 +421,11 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
             return refuseQuit("録画中です", detail: "録画を停止して保存が終わってから、もう一度終了してください。")
         }
         recording.prepareToQuit()
+        let clipEditor = ClipEditorController.shared
+        guard !clipEditor.isExporting else {
+            return refuseQuit("動画を書き出しています", detail: "書き出しが終わるか取り消してから、もう一度終了してください。")
+        }
+        guard clipEditor.confirmDiscard() else { return .terminateCancel }
         // Never refuse to quit (or to log out) without saying why.
         guard !annotation.isWorking else {
             return refuseQuit("画像を処理しています", detail: "処理が終わってから、もう一度終了してください。")
@@ -532,6 +558,15 @@ enum OneClipModeActions {
     static func recording() {
         let recording = RecordingCoordinator.shared
         guard !recording.isActive else { return }
+        let clipEditor = ClipEditorController.shared
+        if clipEditor.isExporting || clipEditor.isDirty {
+            // 書き出していない編集を、次の録画の編集画面で置き換えない。
+            NativeCaptureInterface.shared.showFeedback(clipEditor.isExporting
+                ? "動画の書き出し中は録画できません"
+                : "書き出していない編集があります。保存するか編集画面を閉じてから録画してください")
+            clipEditor.show()
+            return
+        }
         let route = entry(canStart: recording.canBegin)
         guard route == .start else {
             if route == .ignore {

@@ -51,6 +51,8 @@ final class RecordingCoordinator: ObservableObject {
     var externalBlocked: @MainActor () -> Bool = { false }
     /// 録画中かどうかが変わった時（他の入口の再評価に使う）。
     var activityDidChange: @MainActor () -> Void = {}
+    /// 録画を保存できた時（編集画面を開く）。
+    var onRecorded: @MainActor (URL) -> Void = { _ in }
 
     let countdownSeconds: Int
     let limits: RecordingLimits
@@ -254,6 +256,7 @@ final class RecordingCoordinator: ObservableObject {
             let saved = "録画を保存しました（\(length)）"
             statusText = output.reason.notice.map { $0 + saved } ?? saved
             interface.showFeedback(statusText)
+            onRecorded(output.url)
         case .failure(let error):
             statusText = Self.message(for: error)
             interface.showFeedback(statusText)
