@@ -47,6 +47,7 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
     private var exportJob: ClipExportJob?
     private var exportID: UUID?
     private var timeObserver: Any?
+    private var keyMonitor: Any?
     private var window: NSWindow?
 
     init(services: Services) {
@@ -155,6 +156,7 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
         savedSegments = nil
         draftOrigin = nil
         history.reset()
+        removeKeyMonitor()
         window?.orderOut(nil)
         window?.contentView = nil
     }
@@ -416,6 +418,55 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
         }
     }
 
+    // MARK: キー操作
+
+    /// 1キー操作（Space・←→・⇧←→・S・I・O・Delete）と⌘Z・⇧⌘Z。ボタンのショートカットは
+    /// 実際のキーの修飾フラグ（矢印の function／numericPad）や Delete の文字（U+007F）と一致しないことがあるため、
+    /// 編集画面のウィンドウで物理キーの番号から直接扱う。⌘の操作はボタンのショートカットのまま。
+    @discardableResult
+    func handleKey(keyCode: UInt16, modifiers: NSEvent.ModifierFlags) -> Bool {
+        guard isOpen else { return false }
+        let flags = modifiers.intersection([.command, .control, .option, .shift])
+        let shift = flags.contains(.shift)
+        // ⌘Z・⇧⌘Z も、Shift で変わる文字（z／Z）に左右されないよう物理キーで扱う。
+        if keyCode == 6, flags.subtracting(.shift) == .command {
+            if shift { redo() } else { undo() }
+            return true
+        }
+        guard flags.isDisjoint(with: [.command, .control, .option]) else { return false }
+        switch keyCode {
+        case 49 where !shift: togglePlay()
+        case 123: step(by: shift ? -1 : -Self.frameStep)
+        case 124: step(by: shift ? 1 : Self.frameStep)
+        case 1 where !shift: splitAtPlayhead()
+        case 34 where !shift: setStartAtPlayhead()
+        case 31 where !shift: setEndAtPlayhead()
+        case 51 where !shift, 117 where !shift: deleteSelected()
+        default: return false
+        }
+        return true
+    }
+
+    private func installKeyMonitor() {
+        guard keyMonitor == nil else { return }
+        keyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { [weak self] event in
+            let keyCode = event.keyCode
+            let modifiers = event.modifierFlags
+            let windowNumber = event.windowNumber
+            let handled = MainActor.assumeIsolated { () -> Bool in
+                guard let self, let window = self.window, windowNumber == window.windowNumber,
+                      window.attachedSheet == nil, !(window.firstResponder is NSText) else { return false }
+                return self.handleKey(keyCode: keyCode, modifiers: modifiers)
+            }
+            return handled ? nil : event
+        }
+    }
+
+    private func removeKeyMonitor() {
+        if let keyMonitor { NSEvent.removeMonitor(keyMonitor) }
+        keyMonitor = nil
+    }
+
     // MARK: ウィンドウ
 
     private func showWindow() {
@@ -435,11 +486,17 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
         if !(window?.contentView is NSHostingViewMarker) {
             window?.contentView = ClipEditorHostingView(controller: self)
         }
+        installKeyMonitor()
         window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
     }
 
     func windowShouldClose(_ sender: NSWindow) -> Bool { _ = requestClose(); return false }
+
+    #if DEBUG
+    /// 安全な編集試験（M7ClipLab）だけが使う。
+    var debugWindow: NSWindow? { window }
+    #endif
 }
 
 /// 編集画面のホストを見分けるための目印。
@@ -454,14 +511,19 @@ extension ClipEditorController {
             board.clearContents()
             return board.writeObjects([url as NSURL])
         },
-        confirmDiscard: {
-            let alert = NSAlert()
-            alert.messageText = "書き出していない編集を破棄して閉じますか？"
-            alert.informativeText = "元の録画と、既に保存した動画は残ります。"
-            alert.addButton(withTitle: "編集に戻る")
-            alert.addButton(withTitle: "破棄して閉じる")
-            NSApp.activate(ignoringOtherApps: true)
-            return alert.runModal() == .alertSecondButtonReturn
-        },
+        confirmDiscard: ClipEditorController.confirmDiscardAlert,
         showsWindow: true))
+}
+
+extension ClipEditorController {
+    /// 未出力の変更を破棄するかの確認。既定は「編集に戻る」。
+    static func confirmDiscardAlert() -> Bool {
+        let alert = NSAlert()
+        alert.messageText = "書き出していない編集を破棄して閉じますか？"
+        alert.informativeText = "元の録画と、既に保存した動画は残ります。"
+        alert.addButton(withTitle: "編集に戻る")
+        alert.addButton(withTitle: "破棄して閉じる")
+        NSApp.activate(ignoringOtherApps: true)
+        return alert.runModal() == .alertSecondButtonReturn
+    }
 }

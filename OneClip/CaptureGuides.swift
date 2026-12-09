@@ -255,6 +255,10 @@ struct CaptureUsageGuideView: View {
                     }
                     Label("撮影後の小画像から注釈を追加できます。", systemImage: "text.bubble")
                         .foregroundStyle(.secondary)
+                    if !collection {
+                        Label("「範囲を録画…」は停止後の編集画面でカット・分割して保存できます。", systemImage: "record.circle")
+                            .foregroundStyle(.secondary)
+                    }
                 }
                 .font(.callout)
                 .lineSpacing(3)
@@ -328,6 +332,9 @@ struct CaptureUsageGuideView: View {
     private var operationDetails: some View {
         VStack(alignment: .leading, spacing: 10) {
             Text("矢印で範囲を作成・移動し、Shift + 矢印で大きさを変えます。Enterで確定、Escapeで取り消せます。")
+            if !collection {
+                Text("録画の編集画面：Spaceで再生・停止、←→で1フレーム、Shift + ←→で1秒、I／Oで始点・終点、Sで分割、Deleteで区間の削除、⌘Sで保存してコピーします。")
+            }
             if collection {
                 Text("範囲を選ぶと素材が追加されます。別のアプリを操作しながら集められます。")
                 Text("取り直しは、新しい範囲を確認してから差し替えます。途中で取り消すと旧素材を残します。")

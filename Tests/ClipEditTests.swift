@@ -194,6 +194,23 @@ struct ClipEditTests {
             try expect(opened, "opened")
             try expect(!editor.isDirty && editor.canEdit, "clean after open")
             try expect(editor.confirmDiscard() && confirmAsked == 0, "clean editor closes without asking")
+            // 1キー操作は物理キーの番号で扱う（矢印の function フラグ、Delete の U+007F に左右されない）。
+            editor.seek(to: 1.0)
+            try expect(editor.handleKey(keyCode: 124, modifiers: [.function, .numericPad]) && near(editor.playhead, 1 + 1.0 / 30, 0.01),
+                       "right arrow with real flags")
+            try expect(editor.handleKey(keyCode: 123, modifiers: [.shift, .function, .numericPad]) && near(editor.playhead, 1.0 / 30, 0.01),
+                       "shift-left steps a second")
+            try expect(!editor.handleKey(keyCode: 1, modifiers: .command) && !editor.handleKey(keyCode: 0, modifiers: []),
+                       "command keys and other keys are left alone")
+            editor.seek(to: 1.0)
+            try expect(editor.handleKey(keyCode: 1, modifiers: []) && editor.timeline?.segments.count == 2, "S splits")
+            try expect(editor.handleKey(keyCode: 51, modifiers: []) && editor.timeline?.segments == [ClipSegment(start: 0, end: 1)],
+                       "Delete removes the later segment")
+            try expect(editor.handleKey(keyCode: 6, modifiers: .command) && editor.timeline?.segments.count == 2, "command-Z undoes")
+            try expect(editor.handleKey(keyCode: 6, modifiers: [.command, .shift]) && editor.timeline?.segments.count == 1,
+                       "shift-command-Z redoes")
+            editor.undo(); editor.undo()
+            try expect(!editor.isDirty, "back to original")
             editor.seek(to: 1.5)
             editor.splitAtPlayhead()
             try expect(editor.timeline?.segments.count == 2 && editor.isDirty, "split is dirty")

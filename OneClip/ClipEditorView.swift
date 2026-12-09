@@ -76,25 +76,20 @@ struct ClipEditorView: View {
     private func transport(_ timeline: ClipTimeline) -> some View {
         HStack(spacing: 8) {
             Button { controller.step(by: -1) } label: { Image(systemName: "gobackward") }
-                .keyboardShortcut(.leftArrow, modifiers: .shift)
                 .help("1秒戻る（⇧←）")
                 .accessibilityLabel("1秒戻る")
             Button { controller.step(by: -ClipEditorController.frameStep) } label: { Image(systemName: "backward.frame") }
-                .keyboardShortcut(.leftArrow, modifiers: [])
                 .help("1コマ戻る（←）")
                 .accessibilityLabel("1コマ戻る")
             Button { controller.togglePlay() } label: {
                 Image(systemName: controller.isPlaying ? "pause.fill" : "play.fill").frame(width: 20)
             }
-                .keyboardShortcut(.space, modifiers: [])
                 .help("再生・停止（Space）")
                 .accessibilityLabel(controller.isPlaying ? "停止" : "再生")
             Button { controller.step(by: ClipEditorController.frameStep) } label: { Image(systemName: "forward.frame") }
-                .keyboardShortcut(.rightArrow, modifiers: [])
                 .help("1コマ進む（→）")
                 .accessibilityLabel("1コマ進む")
             Button { controller.step(by: 1) } label: { Image(systemName: "goforward") }
-                .keyboardShortcut(.rightArrow, modifiers: .shift)
                 .help("1秒進む（⇧→）")
                 .accessibilityLabel("1秒進む")
             Text(Self.time(timeline.outputTime(forSource: controller.playhead)) + " / " + Self.time(timeline.outputDuration))
@@ -112,18 +107,14 @@ struct ClipEditorView: View {
     private var editRow: some View {
         HStack(spacing: 8) {
             Button("ここを始点に") { controller.setStartAtPlayhead() }
-                .keyboardShortcut("i", modifiers: [])
                 .help("再生位置より前をカットします（I）")
             Button("ここを終点に") { controller.setEndAtPlayhead() }
-                .keyboardShortcut("o", modifiers: [])
                 .help("再生位置より後ろをカットします（O）")
             Divider().frame(height: 18)
             Button("分割") { controller.splitAtPlayhead() }
-                .keyboardShortcut("s", modifiers: [])
                 .disabled(!controller.canSplit)
                 .help("再生位置で区間を二つに分けます（S）")
             Button("区間を削除") { controller.deleteSelected() }
-                .keyboardShortcut(.delete, modifiers: [])
                 .disabled(!controller.canDelete)
                 .help("選んでいる区間を削除します（Delete）。最後の一つは削除できません")
             Spacer()
