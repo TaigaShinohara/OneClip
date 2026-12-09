@@ -69,6 +69,7 @@ struct CaptureAnnotationControllerTests {
             environment = injectedEnvironment
             controller = CaptureAnnotationController(results: outputResults, clipboard: injectedClipboard, showsWindow: showsWindow,
                 environmentCheck: { injectedEnvironment.available }, securityTrace: securityTrace, limits: limits,
+                colorPreference: AnnotationColorPreference(defaults: UserDefaults(suiteName: "oneclip-test-\(UUID().uuidString)")!),
                 loader: loader, renderer: renderer)
         }
         func load() async throws {
@@ -129,7 +130,9 @@ struct CaptureAnnotationControllerTests {
         print("PASS ANNOTATION-DOC-18 annotations can be placed and selected without a pointer")
         try await testShortStroke(root)
         print("PASS ANNOTATION-DOC-19 a jittering click does not create a freehand dot")
-        print("PASS 19 annotation controller groups; injected clipboard and synthetic files only")
+        try await testFourColors(root)
+        print("PASS ANNOTATION-DOC-20 four colors: main is the default, custom persists, legacy values fall back, text stays readable")
+        print("PASS 20 annotation controller groups; injected clipboard and synthetic files only")
     }
     static func expect(_ value: @autoclosure () -> Bool, _ message: String) throws {
         guard value() else { throw Failure(description: message) }
@@ -184,9 +187,9 @@ struct CaptureAnnotationControllerTests {
         h.controller.applyComment()
         try expect(h.controller.annotations[0].id == id && h.controller.annotations[0].text.contains("改稿"),
                    "Re-editing changed the annotation identity or lost the text")
-        try expect(h.controller.annotations[0].color == .red, "Default color was not red")
-        h.controller.setColor(.blue)
-        try expect(h.controller.annotations[0].color == .blue, "Color change was not reflected")
+        try expect(h.controller.annotations[0].color == .main, "Default color was not main")
+        h.controller.setColor(.white)
+        try expect(h.controller.annotations[0].color == .white, "Color change was not reflected")
         let beforeTailMove = h.controller.annotations[0].start
         h.controller.beginMove()
         h.controller.moveSelectedTail(by: CGPoint(x: 0.05, y: 0.05))
@@ -361,20 +364,51 @@ struct CaptureAnnotationControllerTests {
         try await h.load()
         h.controller.selectTool(.number)
         h.controller.gesture(from: CGPoint(x: 0.2, y: 0.2), to: CGPoint(x: 0.2, y: 0.2))
-        h.controller.setColor(.blue)
-        try expect(h.controller.annotations[0].color == .red && h.controller.selectedID == nil,
+        h.controller.setColor(.white)
+        try expect(h.controller.annotations[0].color == .main && h.controller.selectedID == nil,
                    "Choosing the next color recolored the number just placed")
         h.controller.gesture(from: CGPoint(x: 0.4, y: 0.4), to: CGPoint(x: 0.4, y: 0.4))
-        try expect(h.controller.annotations[1].color == .blue, "The next number ignored the chosen color")
+        try expect(h.controller.annotations[1].color == .white, "The next number ignored the chosen color")
         h.controller.selectTool(nil)
-        h.controller.setColor(.green)
-        try expect(h.controller.annotations[1].color == .green, "Selection mode did not recolor the selected number")
+        h.controller.setColor(.black)
+        try expect(h.controller.annotations[1].color == .black, "Selection mode did not recolor the selected number")
         h.controller.selectTool(.rectangle)
         try expect(h.controller.selectedID == nil, "Switching to a creation tool kept the selection")
         h.draft("入力途中")
         h.controller.selectTool(.number)
         try expect(h.controller.pendingCommentPoint != nil && h.controller.commentDraft == "入力途中",
                    "Switching tools dropped an unapplied comment")
+        h.controller.invalidate()
+    }
+    static func testFourColors(_ root: URL) async throws {
+        try expect(AnnotationColor.presets == [.main, .white, .black], "Presets are not main, white and black")
+        for color in AnnotationColor.presets + [.custom(AnnotationRGB(hex: 0x00A6A6)), .custom(AnnotationRGB(hex: 0xFFFF00)),
+                                                .custom(AnnotationRGB(hex: 0x101010)), .custom(AnnotationRGB(hex: 0x808080))] {
+            let fill = color.rgb.luminance
+            let text = color.textOnColor.components![0] > 0.5 ? 1.0 : 0.0075
+            try expect(AnnotationRGB.contrast(fill, text) >= 4.5, "Text on \(color.storedValue) is below 4.5:1")
+        }
+        let suite = "oneclip-color-\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        for legacy in ["red", "blue", "orange", "#GGGGGG", "#12", ""] {
+            defaults.set(legacy, forKey: AnnotationColorPreference.key)
+            try expect(AnnotationColorPreference(defaults: defaults).customColor == AnnotationColor.defaultCustomRGB,
+                       "Legacy or broken value \(legacy) was not ignored")
+            try expect(AnnotationColor(storedValue: legacy) == nil, "Legacy value \(legacy) decoded to a color")
+        }
+        defaults.set(5, forKey: AnnotationColorPreference.key)
+        try expect(AnnotationColorPreference(defaults: defaults).customColor == AnnotationColor.defaultCustomRGB, "Non-string value broke loading")
+        let h = try Harness(root: root, name: "four-colors")
+        try expect(h.controller.selectedColor == .main, "The initial color is not main")
+        try await h.load()
+        h.controller.selectTool(.number)
+        h.controller.gesture(from: CGPoint(x: 0.3, y: 0.3), to: CGPoint(x: 0.3, y: 0.3))
+        h.controller.selectTool(nil)
+        _ = h.controller.select(at: CGPoint(x: 0.3, y: 0.3))
+        h.controller.setCustomColor(AnnotationRGB(hex: 0x336699))
+        try expect(h.controller.annotations[0].color == .custom(AnnotationRGB(hex: 0x336699)), "Custom color was not applied")
+        try expect(AnnotationColor(storedValue: "#336699") == .custom(AnnotationRGB(hex: 0x336699)), "Custom hex did not round-trip")
         h.controller.invalidate()
     }
     static func testCommentHitShape(_ root: URL) async throws {

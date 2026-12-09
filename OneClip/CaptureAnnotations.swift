@@ -5,44 +5,97 @@ import Foundation
 import ImageIO
 import UniformTypeIdentifiers
 
-enum AnnotationColor: String, Sendable, CaseIterable, Equatable {
-    case red, blue, green, yellow, orange, black, white
+/// sRGB（0...1）。範囲外や非有限値は丸めて、描画側へ不正な値を渡さない。
+struct AnnotationRGB: Sendable, Equatable {
+    let red: Double, green: Double, blue: Double
+    init(red: Double, green: Double, blue: Double) {
+        func clamp(_ v: Double) -> Double { v.isFinite ? min(1, max(0, v)) : 0 }
+        self.red = clamp(red); self.green = clamp(green); self.blue = clamp(blue)
+    }
+    init(hex value: UInt32) {
+        self.init(red: Double((value >> 16) & 0xFF) / 255, green: Double((value >> 8) & 0xFF) / 255, blue: Double(value & 0xFF) / 255)
+    }
+    /// "#RRGGBB"。それ以外は nil。
+    init?(hexString: String) {
+        guard hexString.count == 7, hexString.hasPrefix("#"), let v = UInt32(hexString.dropFirst(), radix: 16) else { return nil }
+        self.init(hex: v)
+    }
+    var hexString: String {
+        func byte(_ v: Double) -> Int { Int((v * 255).rounded()) }
+        return String(format: "#%02X%02X%02X", byte(red), byte(green), byte(blue))
+    }
+    /// WCAG の相対輝度。
+    var luminance: Double {
+        func lin(_ c: Double) -> Double { c <= 0.03928 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+        return 0.2126 * lin(red) + 0.7152 * lin(green) + 0.0722 * lin(blue)
+    }
+    var cgColor: CGColor { CGColor(srgbRed: red, green: green, blue: blue, alpha: 1) }
+    static func contrast(_ a: Double, _ b: Double) -> Double { (max(a, b) + 0.05) / (min(a, b) + 0.05) }
+}
+
+/// 編集画面の色は「メイン・白・黒・カスタム」の4種。
+/// メインは普段のスクショやUIでほぼ使われないマゼンタ（#E4007C）。赤や青の中にあっても見つけやすい。
+enum AnnotationColor: Sendable, Equatable {
+    case main, white, black
+    case custom(AnnotationRGB)
+
+    static let mainRGB = AnnotationRGB(hex: 0xE4007C)
+    static let whiteRGB = AnnotationRGB(hex: 0xFAFAFA)
+    static let blackRGB = AnnotationRGB(hex: 0x141414)
+    /// カスタムの初期値（メインと区別できる色）。
+    static let defaultCustomRGB = AnnotationRGB(hex: 0x00A6A6)
+    static let presets: [AnnotationColor] = [.main, .white, .black]
+
+    var isCustom: Bool { if case .custom = self { return true } else { return false } }
 
     var displayName: String {
         switch self {
-        case .red: return "赤"
-        case .blue: return "青"
-        case .green: return "緑"
-        case .yellow: return "黄"
-        case .orange: return "橙"
-        case .black: return "黒"
+        case .main: return "メインカラー"
         case .white: return "白"
+        case .black: return "黒"
+        case .custom: return "カスタム"
         }
     }
 
-    var cgColor: CGColor {
+    var rgb: AnnotationRGB {
         switch self {
-        case .red: return CGColor(srgbRed: 0.88, green: 0.08, blue: 0.12, alpha: 1)
-        case .blue: return CGColor(srgbRed: 0.05, green: 0.45, blue: 0.95, alpha: 1)
-        case .green: return CGColor(srgbRed: 0.12, green: 0.68, blue: 0.28, alpha: 1)
-        case .yellow: return CGColor(srgbRed: 0.96, green: 0.76, blue: 0.06, alpha: 1)
-        case .orange: return CGColor(srgbRed: 0.95, green: 0.48, blue: 0.06, alpha: 1)
-        case .black: return CGColor(gray: 0.08, alpha: 1)
-        case .white: return CGColor(gray: 0.98, alpha: 1)
+        case .main: return Self.mainRGB
+        case .white: return Self.whiteRGB
+        case .black: return Self.blackRGB
+        case .custom(let value): return value
         }
     }
 
+    var cgColor: CGColor { rgb.cgColor }
+
+    private static let dark = CGColor(gray: 0.08, alpha: 1)
+    private static let light = CGColor(gray: 1, alpha: 1)
+
+    /// 色の上や縁取りに使う、コントラスト比が高い方（白または黒）。
     var contrastColor: CGColor {
+        let l = rgb.luminance
+        return AnnotationRGB.contrast(l, 1) >= AnnotationRGB.contrast(l, 0.0075) ? Self.light : Self.dark
+    }
+    var textOnColor: CGColor { contrastColor }
+
+    /// 保存形式: "main" / "white" / "black" / "#RRGGBB"。旧版の色名（red など）や不正値は nil。
+    var storedValue: String {
         switch self {
-        case .yellow, .white: return CGColor(gray: 0.08, alpha: 1)
-        default: return CGColor(gray: 1, alpha: 1)
+        case .main: return "main"
+        case .white: return "white"
+        case .black: return "black"
+        case .custom(let value): return value.hexString
         }
     }
-
-    var textOnColor: CGColor {
-        switch self {
-        case .yellow, .white: return CGColor(gray: 0.08, alpha: 1)
-        default: return CGColor(gray: 1, alpha: 1)
+    init?(storedValue: String?) {
+        switch storedValue {
+        case "main": self = .main
+        case "white": self = .white
+        case "black": self = .black
+        case let v? where v.hasPrefix("#"):
+            guard let rgb = AnnotationRGB(hexString: v) else { return nil }
+            self = .custom(rgb)
+        default: return nil
         }
     }
 }
@@ -59,7 +112,7 @@ struct CaptureAnnotation: Sendable, Identifiable, Equatable {
     var color: AnnotationColor
     var points: [CGPoint]
     init(id: UUID = UUID(), kind: Kind, start: CGPoint, end: CGPoint,
-         text: String = "", number: Int = 1, color: AnnotationColor = .red,
+         text: String = "", number: Int = 1, color: AnnotationColor = .main,
          points: [CGPoint] = []) {
         self.id = id; self.kind = kind; self.start = start; self.end = end
         self.text = text; self.number = number; self.color = color
@@ -88,8 +141,7 @@ enum CaptureAnnotationError: Error, Equatable, LocalizedError, Sendable {
 enum CaptureAnnotationRenderer {
     static let maximumAnnotations = 100
     static let maximumCommentCharacters = 500
-    private static var red: CGColor { CGColor(srgbRed: 0.88, green: 0.08, blue: 0.12, alpha: 1) }
-    private static var white: CGColor { CGColor(gray: 1, alpha: 1) }
+        private static var white: CGColor { CGColor(gray: 1, alpha: 1) }
     private static var black: CGColor { CGColor(gray: 0.08, alpha: 1) }
 
     /// Metadata and file-size checks precede full decode. Normalize into an owned RGBA
