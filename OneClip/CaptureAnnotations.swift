@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreImage
 import CoreText
 import Foundation
 import ImageIO
@@ -207,7 +208,9 @@ enum CaptureAnnotationRenderer {
     }
 
     /// The caller supplies a top-left-origin, Y-down pixel coordinate system.
-    static func draw(_ annotations: [CaptureAnnotation], in context: CGContext, imageSize: CGSize) throws {
+    /// `backdrop` is the original image, blurred behind comment bubbles (frosted glass).
+    static func draw(_ annotations: [CaptureAnnotation], in context: CGContext, imageSize: CGSize,
+                     backdrop: CGImage? = nil) throws {
         try validateAnnotations(annotations); try validateSize(imageSize)
         context.saveGState(); defer { context.restoreGState() }
         context.clip(to: CGRect(origin: .zero, size: imageSize))
@@ -219,7 +222,7 @@ enum CaptureAnnotationRenderer {
                 case .comment:
                     let layout = try commentLayout(annotation, size: imageSize)
                     let bubble = createBubblePath(rect: layout.rect, tailTip: layout.tailTip)
-                    context.setFillColor(white); context.addPath(bubble); context.fillPath()
+                    drawFrostedGlass(bubble, backdrop: backdrop, imageSize: imageSize, context: context)
                     context.setStrokeColor(annotation.color.contrastColor)
                     context.setLineWidth(min(4, min(imageSize.width, imageSize.height) / 3))
                     context.addPath(bubble); context.strokePath()
@@ -283,7 +286,8 @@ enum CaptureAnnotationRenderer {
         context.translateBy(x: 0, y: CGFloat(image.height)); context.scaleBy(x: 1, y: -1)
         for annotation in annotations {
             try checkCancellation()
-            try draw([annotation], in: context, imageSize: CGSize(width: image.width, height: image.height))
+            try draw([annotation], in: context, imageSize: CGSize(width: image.width, height: image.height),
+                     backdrop: image)
         }
         try checkCancellation()
         guard let output = context.makeImage() else { throw M0ImageError.contextCreationFailed }
@@ -294,6 +298,38 @@ enum CaptureAnnotationRenderer {
         guard let color = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
         return CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: stride, space: color,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
+    }
+
+    private static let blurContext = CIContext(options: [.cacheIntermediates: false])
+
+    /// 吹き出しの内側を、背後の原画像のぼかしと半透明の白で塗る。白の濃さは黒文字が読める下限を保つ。
+    private static func drawFrostedGlass(_ bubble: CGPath, backdrop: CGImage?, imageSize: CGSize, context: CGContext) {
+        context.saveGState(); defer { context.restoreGState() }
+        context.addPath(bubble); context.clip()
+        let area = bubble.boundingBoxOfPath.insetBy(dx: -24, dy: -24).integral
+            .intersection(CGRect(origin: .zero, size: imageSize))
+        if let backdrop, let blurred = blurredCrop(of: backdrop, area: area) {
+            context.saveGState()
+            context.translateBy(x: area.minX, y: area.maxY); context.scaleBy(x: 1, y: -1)
+            context.interpolationQuality = .high
+            context.draw(blurred, in: CGRect(origin: .zero, size: area.size))
+            context.restoreGState()
+        }
+        context.setFillColor(CGColor(gray: 1, alpha: 0.62)); context.fill(area)
+    }
+
+    /// 縮小してからぼかすので、大きい吹き出しでも追加の画像メモリは元の範囲の1/16程度。
+    private static func blurredCrop(of image: CGImage, area: CGRect) -> CGImage? {
+        let scale: CGFloat = 0.25
+        let width = max(1, Int(area.width * scale)), height = max(1, Int(area.height * scale))
+        guard let crop = image.cropping(to: area),
+              let small = makeContext(width: width, height: height, stride: width * 4) else { return nil }
+        small.interpolationQuality = .medium
+        small.draw(crop, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let reduced = small.makeImage() else { return nil }
+        let input = CIImage(cgImage: reduced)
+        let output = input.clampedToExtent().applyingGaussianBlur(sigma: 3).cropped(to: input.extent)
+        return blurContext.createCGImage(output, from: input.extent)
     }
 
     /// 吹き出し本体の左上（画像ピクセル座標）。自動配置中の本体位置を確定するために使う。
