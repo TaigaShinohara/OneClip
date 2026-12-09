@@ -40,7 +40,10 @@ extension NativeCaptureInterface {
             })
         }
         // Never activate OneClip here: activation reorders windows and closes the target app's
-        // transient UI before it can be captured. A nonactivating panel still receives the keys.
+        // transient UI before it can be captured. The panel must not become key either: taking
+        // key focus makes the captured window resign key (its caret, popovers and menus go away).
+        // The mouse works on a nonactivating panel without key status; the selection keys are
+        // delivered by SelectionKeyMonitor and the focused app keeps its key window.
         let window = SelectionWindow(contentRect: display.frame, styleMask: [.borderless, .nonactivatingPanel],
                                      backing: .buffered, defer: false)
         window.hidesOnDeactivate = false
@@ -64,7 +67,15 @@ extension NativeCaptureInterface {
         view.frame = NSRect(origin: .zero, size: display.frame.size)
         window.contentView = view
         selectionWindow = window
-        window.makeKeyAndOrderFront(nil)
+        let monitor = SelectionKeyMonitor()
+        if monitor.start(onKey: { [weak view] keyCode, flags in view?.handleKey(keyCode: keyCode, flags: flags) }) {
+            window.keyMonitor = monitor
+            window.orderFrontRegardless()
+        } else {
+            // Without a way to receive Esc/Return/arrows the overlay must be key to stay operable.
+            window.takesKeyFocus = true
+            window.makeKeyAndOrderFront(nil)
+        }
         window.makeFirstResponder(view)
         window.displayIfNeeded()
     }
@@ -76,6 +87,8 @@ extension NativeCaptureInterface {
         selectionSettingsFrame = nil
         selectionSettingsScope = nil
         guard let window = selectionWindow else { return true }
+        window.keyMonitor?.stop()
+        window.keyMonitor = nil
         window.orderOut(nil)
         let hidden = !window.isVisible
         if hidden { selectionWindow = nil; selectionOwner = nil }
@@ -93,8 +106,81 @@ extension NativeCaptureInterface {
 }
 
 final class SelectionWindow: NSPanel {
-    override var canBecomeKey: Bool { true }
+    /// Only the fallback path (selection keys could not be registered) takes key focus.
+    var takesKeyFocus = false
+    var keyMonitor: SelectionKeyMonitor?
+    override var canBecomeKey: Bool { takesKeyFocus }
     override var canBecomeMain: Bool { false }
+}
+
+/// Receives the selection keys (Esc, Return/Enter, arrows with Shift/Option) as temporary global
+/// hot keys, so the overlay never has to become the key window. Needs no Accessibility or Input
+/// Monitoring access. Registered only while a selection is on screen; other keys keep going to the
+/// app in front.
+@MainActor
+final class SelectionKeyMonitor {
+    typealias Handler = @MainActor (_ keyCode: UInt16, _ flags: NSEvent.ModifierFlags) -> Void
+
+    nonisolated private static let signature: OSType = 0x4F435345 // OCSE
+    private var references: [EventHotKeyRef] = []
+    private var keys: [UInt32: (keyCode: UInt16, flags: NSEvent.ModifierFlags)] = [:]
+    private var handlerRef: EventHandlerRef?
+    private var onKey: Handler?
+
+    /// Returns false, leaving nothing registered, when any key could not be registered.
+    func start(onKey: @escaping Handler) -> Bool {
+        stop()
+        self.onKey = onKey
+        var eventType = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
+        let context = Unmanaged.passUnretained(self).toOpaque()
+        guard InstallEventHandler(GetApplicationEventTarget(), Self.eventHandler, 1, &eventType, context, &handlerRef) == noErr,
+              handlerRef != nil else { stop(); return false }
+        let arrows = [kVK_LeftArrow, kVK_RightArrow, kVK_UpArrow, kVK_DownArrow]
+        let modifierSets: [(carbon: Int, flags: NSEvent.ModifierFlags)] = [
+            (0, []), (shiftKey, .shift), (optionKey, .option), (shiftKey | optionKey, [.shift, .option])
+        ]
+        var chords: [(code: Int, carbon: Int, flags: NSEvent.ModifierFlags)] = [
+            (kVK_Escape, 0, []), (kVK_Return, 0, []), (kVK_ANSI_KeypadEnter, 0, [])
+        ]
+        for arrow in arrows { for set in modifierSets { chords.append((arrow, set.carbon, set.flags)) } }
+        for (index, chord) in chords.enumerated() {
+            let identifier = UInt32(index + 1)
+            var reference: EventHotKeyRef?
+            let status = RegisterEventHotKey(UInt32(chord.code), UInt32(chord.carbon),
+                                             EventHotKeyID(signature: Self.signature, id: identifier),
+                                             GetApplicationEventTarget(), 0, &reference)
+            guard status == noErr, let reference else { stop(); return false }
+            references.append(reference)
+            keys[identifier] = (UInt16(chord.code), chord.flags)
+        }
+        return true
+    }
+
+    func stop() {
+        references.forEach { UnregisterEventHotKey($0) }
+        references.removeAll()
+        keys.removeAll()
+        if let handlerRef { RemoveEventHandler(handlerRef) }
+        handlerRef = nil
+        onKey = nil
+    }
+
+    private func didPress(_ identifier: UInt32) {
+        guard let key = keys[identifier] else { return }
+        onKey?(key.keyCode, key.flags)
+    }
+
+    nonisolated private static let eventHandler: EventHandlerUPP = { _, event, context in
+        guard let event, let context else { return OSStatus(eventNotHandledErr) }
+        var identifier = EventHotKeyID()
+        let status = GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                      EventParamType(typeEventHotKeyID), nil,
+                                      MemoryLayout<EventHotKeyID>.size, nil, &identifier)
+        guard status == noErr, identifier.signature == signature else { return OSStatus(eventNotHandledErr) }
+        let monitor = Unmanaged<SelectionKeyMonitor>.fromOpaque(context).takeUnretainedValue()
+        MainActor.assumeIsolated { monitor.didPress(identifier.id) }
+        return noErr
+    }
 }
 
 @MainActor
@@ -171,14 +257,19 @@ private final class RegionSelectionView: NSView {
     }
 
     override func keyDown(with event: NSEvent) {
+        handleKey(keyCode: event.keyCode, flags: event.modifierFlags)
+    }
+
+    /// Shared by key events (fallback key window) and SelectionKeyMonitor (normal, non-key overlay).
+    func handleKey(keyCode: UInt16, flags modifierFlags: NSEvent.ModifierFlags) {
         guard !confirmed else { return }
-        if event.keyCode == UInt16(kVK_Escape) { confirmed = true; cancelled(); return }
-        if event.keyCode == UInt16(kVK_Return) || event.keyCode == UInt16(kVK_ANSI_KeypadEnter) {
+        if keyCode == UInt16(kVK_Escape) { confirmed = true; cancelled(); return }
+        if keyCode == UInt16(kVK_Return) || keyCode == UInt16(kVK_ANSI_KeypadEnter) {
             guard let selection, dragStart == nil else { return }
             confirmed = true; selected(selection); return
         }
         let direction: RegionArrowDirection?
-        switch Int(event.keyCode) {
+        switch Int(keyCode) {
         case kVK_LeftArrow: direction = .left
         case kVK_RightArrow: direction = .right
         case kVK_UpArrow: direction = .up
@@ -186,12 +277,12 @@ private final class RegionSelectionView: NSView {
         default: direction = nil
         }
         // Unhandled keys are swallowed (no system beep), and Command/Control + arrow is not ours.
-        let flags = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
+        let flags = modifierFlags.intersection(.deviceIndependentFlagsMask)
         guard let direction, dragStart == nil, !flags.contains(.command), !flags.contains(.control) else { return }
         do {
             selection = try RegionGeometry.adjusting(selection: selection, display: display, direction: direction,
-                                                      resize: event.modifierFlags.contains(.shift),
-                                                      accelerated: event.modifierFlags.contains(.option))
+                                                      resize: modifierFlags.contains(.shift),
+                                                      accelerated: modifierFlags.contains(.option))
             dragPreview = nil
             hint = "矢印で移動・Shift+矢印で大きさ・Option併用で10pt・Enterで\(actionLabel)・Escで取消"
             needsDisplay = true

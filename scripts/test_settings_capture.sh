@@ -33,11 +33,11 @@ for source in OneClip/*.swift; do
 done
 tests=("$@")
 if [[ ${#tests[@]} == 0 ]]; then
-    tests=(AppUpdateModelTests CaptureAnnotationsTests CaptureAnnotationControllerTests CaptureArchiveTests CaptureResultControllerTests ProductHotKeyTests SettingsCaptureScopeTests SingleCaptureCoordinatorTests CollectionCaptureCoordinatorTests CollectionPreviewNavigationTests RegionGeometryTests ScreenshotBudgetTests M0ImageCoreTests)
+    tests=(AppUpdateModelTests CaptureAnnotationsTests CaptureAnnotationControllerTests CaptureArchiveTests CaptureResultControllerTests ProductHotKeyTests SettingsCaptureScopeTests SingleCaptureCoordinatorTests CollectionCaptureCoordinatorTests CollectionPreviewNavigationTests RegionGeometryTests SelectionOverlayFocusTests ScreenshotBudgetTests M0ImageCoreTests)
 fi
 for test in "${tests[@]}"; do
     case "$test" in
-        AppUpdateModelTests|ProductHotKeyTests|SettingsCaptureScopeTests|SingleCaptureCoordinatorTests|CollectionCaptureCoordinatorTests|CollectionPreviewNavigationTests|RegionGeometryTests|ScreenshotBudgetTests|M0ImageCoreTests|CaptureSessionMonitorTests|CaptureConsoleUserMonitorTests|CaptureSessionNotificationTests|M0ClipboardProbeTests|CaptureEnvironmentIntegrationTests|CaptureBoundarySecurityTests|ClipboardLifetimeTests|CaptureViewSecurityTests|CaptureArchiveTests|CaptureResultControllerTests|TrustedPreviewApplicationTests|CaptureAnnotationsTests|CaptureAnnotationControllerTests|CaptureAnnotationShortcutTests) ;;
+        AppUpdateModelTests|ProductHotKeyTests|SettingsCaptureScopeTests|SingleCaptureCoordinatorTests|CollectionCaptureCoordinatorTests|CollectionPreviewNavigationTests|RegionGeometryTests|SelectionOverlayFocusTests|ScreenshotBudgetTests|M0ImageCoreTests|CaptureSessionMonitorTests|CaptureConsoleUserMonitorTests|CaptureSessionNotificationTests|M0ClipboardProbeTests|CaptureEnvironmentIntegrationTests|CaptureBoundarySecurityTests|ClipboardLifetimeTests|CaptureViewSecurityTests|CaptureArchiveTests|CaptureResultControllerTests|TrustedPreviewApplicationTests|CaptureAnnotationsTests|CaptureAnnotationControllerTests|CaptureAnnotationShortcutTests) ;;
         *) echo "Unknown test suite: $test" >&2; exit 1 ;;
     esac
     preflight
