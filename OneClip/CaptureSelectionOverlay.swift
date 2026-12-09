@@ -39,8 +39,11 @@ extension NativeCaptureInterface {
                     && !settings.blocksCapture
             })
         }
-        let window = SelectionWindow(contentRect: display.frame, styleMask: .borderless,
+        // Never activate OneClip here: activation reorders windows and closes the target app's
+        // transient UI before it can be captured. A nonactivating panel still receives the keys.
+        let window = SelectionWindow(contentRect: display.frame, styleMask: [.borderless, .nonactivatingPanel],
                                      backing: .buffered, defer: false)
+        window.hidesOnDeactivate = false
         window.setFrame(display.frame, display: false)
         window.backgroundColor = .clear
         window.isOpaque = false
@@ -61,7 +64,6 @@ extension NativeCaptureInterface {
         view.frame = NSRect(origin: .zero, size: display.frame.size)
         window.contentView = view
         selectionWindow = window
-        NSApp.activate(ignoringOtherApps: true)
         window.makeKeyAndOrderFront(nil)
         window.makeFirstResponder(view)
         window.displayIfNeeded()
@@ -90,7 +92,7 @@ extension NativeCaptureInterface {
     }
 }
 
-final class SelectionWindow: NSWindow {
+final class SelectionWindow: NSPanel {
     override var canBecomeKey: Bool { true }
     override var canBecomeMain: Bool { false }
 }
@@ -128,6 +130,16 @@ private final class RegionSelectionView: NSView {
     required init?(coder: NSCoder) { nil }
 
     override func resetCursorRects() { addCursorRect(bounds, cursor: .crosshair) }
+
+    // Cursor rects are not applied while another app is active.
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        trackingAreas.forEach(removeTrackingArea)
+        addTrackingArea(NSTrackingArea(rect: .zero, options: [.activeAlways, .inVisibleRect, .cursorUpdate, .mouseMoved],
+                                       owner: self))
+    }
+    override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func mouseMoved(with event: NSEvent) { NSCursor.crosshair.set() }
 
     override func mouseDown(with event: NSEvent) {
         guard !confirmed else { return }

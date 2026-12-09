@@ -237,6 +237,12 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
         rememberOrigin(singleOrigin)
     }
 
+    var isStillAtCollectionOrigin: Bool {
+        if NSApp.isActive { return true }
+        guard usesLiveApplicationServices, let origin = collectionOrigin.application else { return false }
+        return NSWorkspace.shared.frontmostApplication?.processIdentifier == origin.processIdentifier
+    }
+
     func rememberCollectionOrigin() {
         guard usesLiveApplicationServices else { return }
         rememberOrigin(collectionOrigin)
