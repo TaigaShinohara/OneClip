@@ -4,6 +4,7 @@ import AVFoundation
 import CoreMedia
 import CoreVideo
 import Foundation
+import ScreenCaptureKit
 
 /// Debug専用の安全な編集試験（M7・T17）。`--m7-clip-lab` で起動した時だけ使う。
 /// 架空の動画を一時フォルダに作り、その中だけで編集・書き出しを行う。画面の取得・画面収録の許可・
@@ -151,7 +152,7 @@ final class M7ClipLab {
         finish(lines, failures: failures)
     }
 
-    private func snapshot(_ window: NSWindow, name: String) {
+    func snapshot(_ window: NSWindow, name: String, in directory: URL? = nil) {
         // SwiftUI の文字やボタンは層で描かれるため、層の木をそのまま描く（動画の層は写らない）。
         guard let view = window.contentView?.superview ?? window.contentView, let layer = view.layer else { return }
         let scale = window.backingScaleFactor
@@ -169,7 +170,7 @@ final class M7ClipLab {
         layer.render(in: context)
         guard let image = context.makeImage() else { return }
         let rep = NSBitmapImageRep(cgImage: image)
-        try? rep.representation(using: .png, properties: [:])?.write(to: root.appendingPathComponent(name))
+        try? rep.representation(using: .png, properties: [:])?.write(to: (directory ?? root).appendingPathComponent(name))
     }
 
     private func finish(_ lines: [String], failures: Int) {
@@ -221,5 +222,176 @@ final class M7ClipLab {
         }
         _ = try await writer.finish(at: CMTime(value: CMTimeValue(frames), timescale: 30))
     }
+}
+
+/// Debug専用の実画面録画の試験（M7・T16）。`--m7-record-lab --m7-record-rect=x,y,w,h` で起動した時だけ使う。
+/// 範囲（画面左上原点のポイント）を選んだものとして録画を始め、数秒で止め、編集画面で分割・削除・保存してコピーする。
+/// 録画と書き出しは一時フォルダだけに置く。コピーは製品と同じく一般のクリップボードへ書く。
+@MainActor
+final class M7RecordLab: RecordingInterface {
+    static let shared = M7RecordLab()
+    static var isEnabled: Bool { CommandLine.arguments.contains("--m7-record-lab") }
+    let root = FileManager.default.temporaryDirectory.appendingPathComponent("OneClip-M7RecordLab", isDirectory: true)
+    private var lines: [String] = []
+    private var failures = 0
+    private var coordinator: RecordingCoordinator?
+    private var editor: ClipEditorController?
+
+    private static func argument(_ name: String) -> String? {
+        CommandLine.arguments.first { $0.hasPrefix(name + "=") }.map { String($0.dropFirst(name.count + 1)) }
+    }
+
+    private func check(_ ok: Bool, _ name: String) {
+        lines.append((ok ? "PASS " : "FAIL ") + name)
+        if !ok { failures += 1 }
+    }
+
+    private func wait(_ seconds: Double) async { try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000)) }
+    private func waitUntil(_ seconds: Double, _ condition: () -> Bool) async -> Bool {
+        let deadline = Date().addingTimeInterval(seconds)
+        while Date() < deadline { if condition() { return true }; await wait(0.1) }
+        return condition()
+    }
+
+    private func finish() {
+        let text = (lines + [failures == 0 ? "RESULT PASS \(lines.count) checks" : "RESULT FAIL \(failures)"]).joined(separator: "\n") + "\n"
+        try? text.write(to: root.appendingPathComponent("result.txt"), atomically: true, encoding: .utf8)
+        NSApp.terminate(nil)
+    }
+
+    func run() async {
+        try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let preflight = CGPreflightScreenCaptureAccess()
+        var shareable = "not tried"
+        do {
+            let content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: true)
+            shareable = "ok (\(content.displays.count) displays)"
+        } catch {
+            shareable = "error \((error as NSError).domain) \((error as NSError).code)"
+        }
+        lines.append("INFO preflight=\(preflight) shareableContent=\(shareable) bundle=\(Bundle.main.bundleIdentifier ?? "-") path=\(Bundle.main.bundlePath)")
+        guard preflight else {
+            _ = CGRequestScreenCaptureAccess()
+            check(false, "screen recording permission is not granted yet (requested)")
+            finish()
+            return
+        }
+        let numbers = (Self.argument("--m7-record-rect") ?? "").split(separator: ",").compactMap { Double($0) }
+        let seconds = Double(Self.argument("--m7-record-seconds") ?? "") ?? 4
+        guard numbers.count == 4, let main = NSScreen.screens.first else {
+            check(false, "bad --m7-record-rect"); finish(); return
+        }
+        // 左上原点（ウィンドウの位置と同じ）から、AppKit の左下原点へ。
+        let rect = CGRect(x: numbers[0].rounded(), y: (main.frame.height - numbers[1] - numbers[3]).rounded(),
+                          width: numbers[2].rounded(), height: numbers[3].rounded())
+        guard let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: rect.midX, y: rect.midY)) }),
+              let display = try? ScreenshotService.snapshot(for: screen),
+              let selection = try? CaptureSelection(display: display, rect: rect) else {
+            check(false, "selection \(rect) is not inside one display"); finish(); return
+        }
+        let recordings = root.appendingPathComponent("Recordings", isDirectory: true)
+        let archive = RecordingArchive(directory: recordings)
+        try? archive.prepareDirectory()
+        let services = RecordingCoordinator.Services(
+            permissionGranted: { CGPreflightScreenCaptureAccess() },
+            displayAtPointer: { display },
+            makeSource: { selection, plan in try await ScreenCaptureFrameSource.make(selection: selection, plan: plan) },
+            countdownTick: { try await Task.sleep(nanoseconds: 1_000_000_000) },
+            now: { Date() })
+        let coordinator = RecordingCoordinator(interface: self, services: services,
+                                               recorder: ScreenRecorder(archive: archive))
+        self.coordinator = coordinator
+        var recorded: URL?
+        coordinator.onRecorded = { recorded = $0 }
+        pendingSelection = selection
+        coordinator.begin()
+        check(await waitUntil(8) { coordinator.phase == .recording }, "countdown then recording starts")
+        await wait(seconds)
+        coordinator.stop()
+        check(await waitUntil(20) { recorded != nil }, "recording saved: \(coordinator.statusText)")
+        guard let source = recorded else { finish(); return }
+        let asset = AVURLAsset(url: source)
+        let duration = (try? await asset.load(.duration).seconds) ?? 0
+        let size = (try? await asset.loadTracks(withMediaType: .video).first?.load(.naturalSize)) ?? .zero
+        check(abs(duration - seconds) < 1.0, "recorded length \(String(format: "%.2f", duration))s")
+        check(Int(size.width) == Int(rect.width * display.scale) && Int(size.height) == Int(rect.height * display.scale),
+              "recorded size \(Int(size.width))×\(Int(size.height)) for \(Int(rect.width))×\(Int(rect.height))pt @\(display.scale)x")
+        let generator = AVAssetImageGenerator(asset: asset)
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        if let image = try? await generator.image(at: CMTime(seconds: duration / 2, preferredTimescale: 600)).image {
+            try? NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:])?
+                .write(to: root.appendingPathComponent("frame-middle.png"))
+        }
+
+        let editor = ClipEditorController(services: .init(
+            archive: archive, minimumFreeBytes: 0, copyFile: { url in
+                let board = NSPasteboard.general
+                board.clearContents()
+                return board.writeObjects([url as NSURL])
+            },
+            confirmDiscard: ClipEditorController.confirmDiscardAlert, showsWindow: true))
+        self.editor = editor
+        await editor.open(url: source)
+        guard editor.canEdit, let window = editor.debugWindow else { check(false, "editor opened"); finish(); return }
+        check(true, "editor opened with the recording")
+        NSApp.activate(ignoringOtherApps: true)
+        window.makeKeyAndOrderFront(nil)
+        await wait(1.5)
+        M7ClipLab.shared.snapshot(window, name: "editor-recorded.png", in: root)
+        let half = (duration / 2 * 30).rounded() / 30
+        editor.seek(to: half)
+        await wait(0.3)
+        func key(_ characters: String, code: UInt16, flags: NSEvent.ModifierFlags = []) async {
+            for type in [NSEvent.EventType.keyDown, .keyUp] {
+                if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: flags,
+                                                timestamp: ProcessInfo.processInfo.systemUptime,
+                                                windowNumber: window.windowNumber, context: nil, characters: characters,
+                                                charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code) {
+                    NSApp.postEvent(event, atStart: false)
+                }
+            }
+            await wait(0.4)
+        }
+        await key("s", code: 1)
+        await key(String(UnicodeScalar(0x7F)!), code: 51)
+        check(editor.timeline?.segments.count == 1, "S then Delete keeps the first half")
+        await key("s", code: 1, flags: .command)
+        check(await waitUntil(30) { !editor.isExporting && editor.lastExportURL != nil }, "save and copy: \(editor.statusText)")
+        if let url = editor.lastExportURL {
+            let length = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
+            check(abs(length - half) < 0.2, "exported length \(String(format: "%.2f", length))s (expected \(String(format: "%.2f", half))s)")
+            let copied = NSPasteboard.general.readObjects(forClasses: [NSURL.self]) as? [URL]
+            check(copied == [url], "general clipboard holds the exported file URL")
+            try? url.path.write(to: root.appendingPathComponent("exported-path.txt"), atomically: true, encoding: .utf8)
+        }
+        M7ClipLab.shared.snapshot(window, name: "editor-saved.png", in: root)
+        lines.append("INFO feedback: " + feedback.joined(separator: " / "))
+        // 貼り付けの確認が終わるまで編集画面は開いたままにし、結果だけ先に書く。
+        let text = (lines + [failures == 0 ? "RESULT PASS \(lines.count - 1) checks" : "RESULT FAIL \(failures)"]).joined(separator: "\n") + "\n"
+        try? text.write(to: root.appendingPathComponent("result.txt"), atomically: true, encoding: .utf8)
+    }
+
+    // MARK: RecordingInterface（範囲選択だけを置き換え、表示は製品の HUD を使う）
+
+    private var pendingSelection: CaptureSelection?
+    private var feedback: [String] = []
+
+    func prepareForRecordingSelection() -> Bool { true }
+    func showRecordingSelection(on display: CaptureDisplaySnapshot,
+                                selected: @escaping @MainActor (CaptureSelection) -> Void,
+                                cancelled: @escaping @MainActor () -> Void) {
+        guard let selection = pendingSelection else { cancelled(); return }
+        Task { @MainActor in selected(selection) }
+    }
+    func hideRecordingSelection() {}
+    func confirmRecordingDownscale(factor: Double) -> Bool { false }
+    func showRecordingHUD(selection: CaptureSelection, state: RecordingHUDState,
+                          stop: @escaping @MainActor () -> Void, cancel: @escaping @MainActor () -> Void) {
+        RecordingHUDController.shared.show(selection: selection, state: state, stop: stop, cancel: cancel)
+    }
+    func updateRecordingHUD(_ state: RecordingHUDState) { RecordingHUDController.shared.update(state) }
+    func hideRecordingHUD() { RecordingHUDController.shared.hide() }
+    func showFeedback(_ message: String) { feedback.append(message) }
 }
 #endif

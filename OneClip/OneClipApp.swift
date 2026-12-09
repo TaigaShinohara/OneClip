@@ -247,6 +247,7 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
             return
         }
         // 安全な編集試験は、保存先の掃除・ショートカット登録・初回案内を行わず、一時フォルダだけを使う。
+        if M7RecordLab.isEnabled { Task { await M7RecordLab.shared.run() }; return }
         if M7ClipLab.isEnabled {
             if M7ClipLab.isSelfTest { Task { await M7ClipLab.shared.runSelfTest() } } else { M7ClipLab.shared.show() }
             return
