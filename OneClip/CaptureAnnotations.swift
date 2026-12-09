@@ -233,6 +233,51 @@ enum CaptureAnnotationRenderer {
         return result
     }
 
+    /// 正規化した切り抜き範囲を、画像内の整数画素の範囲へ丸める。小さすぎる範囲は最小8pxへ広げる。
+    static func pixelCropRect(_ crop: CGRect, width: Int, height: Int) -> CGRect {
+        let w = CGFloat(width), h = CGFloat(height)
+        let minimum: CGFloat = 8
+        var x0 = (crop.minX * w).rounded(), x1 = (crop.maxX * w).rounded()
+        var y0 = (crop.minY * h).rounded(), y1 = (crop.maxY * h).rounded()
+        x0 = min(max(x0, 0), w); x1 = min(max(x1, 0), w)
+        y0 = min(max(y0, 0), h); y1 = min(max(y1, 0), h)
+        if x1 - x0 < minimum { x1 = min(w, x0 + minimum); x0 = max(0, x1 - minimum) }
+        if y1 - y0 < minimum { y1 = min(h, y0 + minimum); y0 = max(0, y1 - minimum) }
+        return CGRect(x: x0, y: y0, width: max(1, x1 - x0), height: max(1, y1 - y0))
+    }
+
+    /// 注釈を焼き込んだ全体画像から、整数画素の範囲だけを新しいPNGへ切り出す。
+    /// 注釈は元画像の座標で描いた後に切るため、残る注釈の位置は変わらない。
+    static func cropped(_ result: M0CompositionResult, to rect: CGRect, limits: M0ImageLimits = .init(),
+                        retainingExtraBytes: Int = 0) throws -> M0CompositionResult {
+        let source = result.image
+        let bounds = CGRect(x: 0, y: 0, width: source.width, height: source.height)
+        let rect = rect.integral.intersection(bounds)
+        guard rect.width >= 1, rect.height >= 1 else { throw CaptureAnnotationError.invalidAnnotation }
+        let width = Int(rect.width), height = Int(rect.height)
+        let plan = try makePlan(width: width, height: height, sourceStride: source.bytesPerRow,
+                                annotationReserve: 0, limits: limits, extra: retainingExtraBytes)
+        return try autoreleasepool {
+            guard let context = makeContext(width: width, height: height, stride: try multiply(width, 4)) else {
+                throw M0ImageError.contextCreationFailed
+            }
+            context.interpolationQuality = .none
+            // CGImage.cropping は左上原点の画素座標。元画像を共有せず、新しい所有バッファへ描き直す。
+            guard let piece = source.cropping(to: rect) else { throw M0ImageError.contextCreationFailed }
+            context.draw(piece, in: CGRect(x: 0, y: 0, width: width, height: height))
+            guard let output = context.makeImage() else { throw M0ImageError.contextCreationFailed }
+            let buffer = NSMutableData()
+            guard let destination = CGImageDestinationCreateWithData(buffer as CFMutableData,
+                    UTType.png.identifier as CFString, 1, nil) else { throw M0ImageError.encodingFailed }
+            CGImageDestinationAddImage(destination, output, nil)
+            guard CGImageDestinationFinalize(destination) else { throw M0ImageError.encodingFailed }
+            let retained = try M0ImageComposer.validateEncodedBytes(plan: plan, pngByteCount: buffer.length,
+                                                                    isSingleImage: true, limits: limits)
+            return M0CompositionResult(image: output, pngData: Data(referencing: buffer), plan: plan,
+                                       actualImageBytes: retained)
+        }
+    }
+
     /// Shared by hit testing, selection frames and final output. Includes visible outlines.
     static func bounds(for annotation: CaptureAnnotation, imageSize: CGSize) throws -> CGRect {
         try validateAnnotation(annotation); try validateSize(imageSize)
