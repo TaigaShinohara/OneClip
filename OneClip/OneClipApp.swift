@@ -36,6 +36,7 @@ struct OneClipApp: App {
     @StateObject private var annotation = CaptureAnnotationController.shared
     @ObservedObject private var preferences = CapturePreferences.shared
     @StateObject private var updates = AppUpdateController.shared
+    @StateObject private var recording = RecordingCoordinator.shared
     var body: some Scene {
         MenuBarExtra {
             #if DEBUG
@@ -96,6 +97,20 @@ struct OneClipApp: App {
                 Button("単発の画像を確認…") { capture.showCurrentProblem() }
                     .disabled(capture.problem == nil)
             }
+            switch recording.phase {
+            case .idle:
+                Button { OneClipModeActions.recording() } label: {
+                    Label("範囲を録画…", systemImage: "record.circle")
+                }
+                    .disabled(!recording.canBegin)
+            case .selecting, .countdown:
+                Button("録画を取り消す") { recording.cancel() }
+            case .recording:
+                Text("録画中 \(recording.elapsedText)")
+                Button("録画を停止") { recording.stop() }
+            case .finalizing:
+                Text("録画を保存しています…")
+            }
             Divider()
             Button("最新の画像にコメント・記号を追加…") { result.annotateLatest() }
                 .disabled(result.latestURL == nil || result.isSaving || result.hasPendingSave)
@@ -106,6 +121,9 @@ struct OneClipApp: App {
                 Button("標準プレビューで編集…") { result.editLatest() }
                     .disabled(result.latestURL == nil || annotation.blocksCapture)
                 Button("保存フォルダを開く") { result.openFolder() }
+                Button("最新の録画をFinderで表示") { recording.revealLatest() }
+                    .disabled(recording.latestRecordingURL == nil)
+                Button("録画の保存フォルダを開く") { recording.openFolder() }
                 PostLatestImageMenu(destinations: preferences.postDestinations,
                     disabled: result.latestURL == nil || result.isSaving || result.hasPendingSave
                         || annotation.blocksCapture)
@@ -169,7 +187,11 @@ struct OneClipApp: App {
             }
             .keyboardShortcut("q")
         } label: {
-            Label(collection.hasRetainedImages ? "OneClip・\(collection.assets.count)枚" : "OneClip", systemImage: "viewfinder")
+            if recording.phase == .recording || recording.phase == .finalizing {
+                Label("OneClip・録画中", systemImage: "record.circle.fill")
+            } else {
+                Label(collection.hasRetainedImages ? "OneClip・\(collection.assets.count)枚" : "OneClip", systemImage: "viewfinder")
+            }
         }
         .menuBarExtraStyle(.menu)
         #if DEBUG
@@ -261,7 +283,7 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
             }
         }.store(in: &stateSubscriptions)
         annotation.canOpen = {
-            !capture.isWorking && !capture.hasRetainedImage && !collection.isWorking && collection.canStartSingle
+            !RecordingCoordinator.shared.isActive && !capture.isWorking && !capture.hasRetainedImage && !collection.isWorking && collection.canStartSingle
                 && !CaptureWorkerSlot.shared.isOccupied
                 && ![.selecting, .permission, .onboarding].contains(capture.phase)
                 && ![.selecting, .permission, .onboarding].contains(collection.phase)
@@ -279,10 +301,31 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
         }.store(in: &stateSubscriptions)
         let updates = AppUpdateController.shared
         interface.updateBlocksCapture = { updates.isInstalling }
+        let recording = RecordingCoordinator.shared
+        interface.recordingBlocksCapture = { recording.isActive }
+        interface.recordingEnvironmentDidChange = { _ in recording.environmentDidChange() }
+        recording.externalBlocked = {
+            capture.isWorking || capture.hasRetainedImage
+                || [.selecting, .onboarding, .permission].contains(capture.phase)
+                || collection.isWorking || ![.idle, .ready].contains(collection.phase)
+                || collection.pendingReplacement != nil
+                || CaptureWorkerSlot.shared.isOccupied || interface.captureEntryBlocked
+                || annotation.blocksCapture || annotation.isWorking || updates.isInstalling
+        }
+        recording.activityDidChange = {
+            interface.notifyEntryGateChanged()
+            annotation.objectWillChange.send()
+        }
+        for publisher in [capture.objectWillChange, collection.objectWillChange, annotation.objectWillChange,
+                          updates.objectWillChange] {
+            publisher.sink { [weak recording] _ in
+                MainActor.assumeIsolated { recording?.objectWillChange.send() }
+            }.store(in: &stateSubscriptions)
+        }
         updates.installationLockWillChange = { ProductHotKeyController.shared.discardQueuedPresses() }
         updates.activityProvider = {
             var activity = AppUpdateActivity()
-            activity.captureWorking = capture.isWorking
+            activity.captureWorking = capture.isWorking || recording.isActive
             activity.captureSelecting = capture.phase == .selecting || collection.phase == .selecting
             activity.capturePermissionOrGuide = [.permission, .onboarding].contains(capture.phase)
                 || [.permission, .onboarding].contains(collection.phase)
@@ -352,6 +395,11 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
     private func terminationReply(_ sender: NSApplication) -> NSApplication.TerminateReply {
         guard !awaitingQuitDecision else { return .terminateLater }
         let annotation = CaptureAnnotationController.shared
+        let recording = RecordingCoordinator.shared
+        guard recording.phase != .recording, recording.phase != .finalizing else {
+            return refuseQuit("録画中です", detail: "録画を停止して保存が終わってから、もう一度終了してください。")
+        }
+        recording.prepareToQuit()
         // Never refuse to quit (or to log out) without saying why.
         guard !annotation.isWorking else {
             return refuseQuit("画像を処理しています", detail: "処理が終わってから、もう一度終了してください。")
@@ -472,7 +520,34 @@ enum OneClipModeActions {
         }
     }
     private static let editingCaptureMessage = "コメント・記号の編集中は撮影できません。編集画面を閉じてください"
+    /// 録画の間は他の撮影を始めず、理由を示す。
+    private static func explainRecording() -> Bool {
+        let recording = RecordingCoordinator.shared
+        guard recording.isActive else { return false }
+        NativeCaptureInterface.shared.showFeedback(recording.phase == .recording
+            ? "録画中は撮影できません。メニューか録画中の表示から停止してください"
+            : "録画の準備・保存中は撮影できません")
+        return true
+    }
+    static func recording() {
+        let recording = RecordingCoordinator.shared
+        guard !recording.isActive else { return }
+        let route = entry(canStart: recording.canBegin)
+        guard route == .start else {
+            if route == .ignore {
+                NativeCaptureInterface.shared.showFeedback(NativeCaptureInterface.shared.captureBlockedExplanation)
+            } else {
+                explain(route, editorMessage: "コメント・記号の編集中は録画できません。編集画面を閉じてください")
+            }
+            return
+        }
+        #if DEBUG
+        if M2FailureLab.isEnabled || M3FailureLab.isEnabled { return }
+        #endif
+        recording.begin()
+    }
     static func single() {
+        if explainRecording() { return }
         let route = entry(canStart: canStartSingle)
         guard route == .start else { explain(route, editorMessage: editingCaptureMessage); return }
         SingleCaptureCoordinator.shared.begin()
@@ -486,6 +561,7 @@ enum OneClipModeActions {
         NativeCaptureInterface.shared.showUsageGuide()
     }
     static func collection() {
+        if explainRecording() { return }
         let route = entry(canStart: canStartCollection)
         guard route == .start else { explain(route, editorMessage: editingCaptureMessage); return }
         #if DEBUG
