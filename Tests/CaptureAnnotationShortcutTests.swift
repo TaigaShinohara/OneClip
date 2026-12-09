@@ -1,0 +1,136 @@
+import AppKit
+import SwiftUI
+
+/// 注釈編集画面のショートカットを、実際のキーイベント（NSApplication.sendEvent）で確認する。
+/// SwiftUIのApp（MenuBarExtra＋メインメニュー）の中で起動し、架空PNG・偽クリップボード・一時フォルダだけを使う。
+/// `--focus-canvas` を付けると、キャンバスを最初の入力先にして試す。
+@MainActor
+final class ShortcutClipboard: CaptureClipboardWriting {
+    var count = 4
+    var calls = 0
+    var changeCount: Int { count }
+    func writePNG(_ data: Data, expectedChangeCount: Int) -> M0ClipboardProbe.Outcome {
+        calls += 1
+        count += 1
+        return .init(code: .writeAccepted, expectedChangeCount: expectedChangeCount,
+                     observedChangeCount: count, preparedChangeCount: count)
+    }
+}
+
+final class ShortcutProbeDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        setvbuf(stdout, nil, _IONBF, 0)
+        NSApp.setActivationPolicy(.accessory)
+        Task { @MainActor in
+            try? await Task.sleep(nanoseconds: 500_000_000)
+            var failed = false
+            do { failed = try await Self.run() } catch { print("ERROR \(error)"); failed = true }
+            exit(failed ? 1 : 0)
+        }
+    }
+
+    @MainActor static func pump(_ seconds: Double) async {
+        try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+    }
+
+    @MainActor static func key(_ window: NSWindow, _ chars: String, _ code: UInt16, _ modifiers: NSEvent.ModifierFlags) async {
+        if !window.isKeyWindow { NSApp.activate(ignoringOtherApps: true); window.makeKeyAndOrderFront(nil); await pump(0.2) }
+        for type in [NSEvent.EventType.keyDown, .keyUp] {
+            if let event = NSEvent.keyEvent(with: type, location: .zero, modifierFlags: modifiers,
+                timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                characters: chars, charactersIgnoringModifiers: chars, isARepeat: false, keyCode: code) {
+                NSApp.sendEvent(event)
+            }
+            await pump(0.12)
+        }
+    }
+
+    @MainActor static func find(_ view: NSView, _ match: (NSView) -> Bool) -> NSView? {
+        if match(view) { return view }
+        for sub in view.subviews { if let found = find(sub, match) { return found } }
+        return nil
+    }
+
+    @MainActor static func run() async throws -> Bool {
+        let root = FileManager.default.temporaryDirectory.appendingPathComponent("OneClip-Shortcuts-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let source = root.appendingPathComponent("capture-original.png")
+        try M0ImageComposer.compose(assets: [M0ImageFixture.make(index: 1, width: 1000, height: 600)]).pngData.write(to: source)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: source.path)
+        let clipboard = ShortcutClipboard()
+        let results = CaptureResultController(archive: CaptureArchive(directory: root.appendingPathComponent("outputs")),
+                                              previewsEnabled: false)
+        let c = CaptureAnnotationController(results: results, clipboard: clipboard, showsWindow: true,
+                                            environmentCheck: { true })
+        c.open(source)
+        await c.waitForWorker()
+        await pump(0.6)
+        guard c.image != nil, let window = NSApp.windows.first(where: { $0.title.contains("コメント・記号") && $0.isVisible }) else {
+            print("ERROR editor did not open"); return true
+        }
+        print("env: mainMenu=\(NSApp.mainMenu?.items.map(\.title) ?? []) key=\(window.isKeyWindow) active=\(NSApp.isActive)")
+        if CommandLine.arguments.contains("--focus-canvas"),
+           let canvas = window.contentView.flatMap({ find($0) { String(describing: type(of: $0)).contains("AnnotationCanvasView") } }) {
+            print("canvas focus: \(window.makeFirstResponder(canvas))")
+        }
+        var failed = false
+        // 直近の結果が分かるよう、各行は実際の状態（注釈数・選択・クリップボード呼出し）で判定する。
+        func report(_ name: String, _ ok: Bool) { print("\(ok ? "OK  " : "NG  ") \(name)"); if !ok { failed = true } }
+        let cmd = NSEvent.ModifierFlags.command
+        let ctrl = NSEvent.ModifierFlags.control
+
+        c.selectTool(.number)
+        await pump(0.3)
+        await key(window, "n", 45, cmd)
+        report("⌘N 中央に番号を追加", c.annotations.count == 1)
+        c.selectTool(.rectangle)
+        await pump(0.3)
+        await key(window, "n", 45, cmd)
+        report("⌘N 中央に四角囲みを追加", c.annotations.count == 2)
+        c.selectTool(.comment)
+        await pump(0.3)
+        await key(window, "n", 45, cmd)
+        report("⌘N コメント位置を置く", c.pendingCommentPoint != nil)
+        c.commentDraft = "架空のコメント"
+        await pump(0.3)
+        await key(window, "\r", 36, ctrl)
+        report("⌃↩ コメントを適用", c.annotations.count == 3)
+
+        c.selectTool(nil)
+        await pump(0.3)
+        let beforeSelectMode = c.annotations.count
+        await key(window, "n", 45, cmd)
+        report("「選択」中の⌘Nも直前のツールで追加", c.annotations.count == beforeSelectMode + 1 || c.pendingCommentPoint != nil)
+        c.cancelComment()
+        c.selectTool(nil)
+        await pump(0.3)
+        await key(window, "]", 30, cmd)
+        let next = c.selectedID
+        report("⌘] 次の注釈を選択", next != nil)
+        await key(window, "[", 33, cmd)
+        report("⌘[ 前の注釈を選択", c.selectedID != nil && c.selectedID != next)
+
+        let before = c.annotations.count
+        await key(window, "\u{7F}", 51, [])
+        report("Delete 選択中を削除", c.annotations.count == before - 1)
+        await key(window, "z", 6, cmd)
+        report("⌘Z 元に戻す", c.annotations.count == before)
+        await key(window, "Z", 6, [cmd, .shift])
+        report("⇧⌘Z やり直す", c.annotations.count == before - 1 && !c.canRedo)
+
+        await key(window, "s", 1, cmd)
+        for _ in 0..<50 where c.isWorking || clipboard.calls == 0 { await pump(0.1) }
+        report("⌘S 保存してコピー", clipboard.calls == 1)
+        c.invalidate()
+        return failed
+    }
+}
+
+@main
+struct ShortcutProbeApp: App {
+    @NSApplicationDelegateAdaptor(ShortcutProbeDelegate.self) var delegate
+    var body: some Scene {
+        MenuBarExtra("probe", systemImage: "viewfinder") { Button("x") {} }.menuBarExtraStyle(.menu)
+    }
+}
