@@ -84,6 +84,7 @@ struct RecordingCoordinatorTests {
         var plans: [RecordingOutputPlan] = []
         var sourceError: RecordingError?
         var activityChanges = 0
+        var recorded: [URL] = []
         let coordinator: RecordingCoordinator
         let root: URL
 
@@ -110,6 +111,7 @@ struct RecordingCoordinatorTests {
                                                recorder: ScreenRecorder(archive: archive))
             box.harness = self
             coordinator.activityDidChange = { [weak self] in self?.activityChanges += 1 }
+            coordinator.onRecorded = { [weak self] url in self?.recorded.append(url) }
         }
         @MainActor final class Box { weak var harness: Harness? }
     }
@@ -180,6 +182,7 @@ struct RecordingCoordinatorTests {
             try expect(FileManager.default.fileExists(atPath: url.path), "file kept")
             try expect(h.interface.feedback.last?.hasPrefix("録画を保存しました") == true, "saved feedback")
             try expect(h.activityChanges == 2 && !h.coordinator.isActive, "inactive again")
+            try expect(h.recorded == [url], "editor is opened once with the recording")
         }
         pass("RC-02 select, count down, record, stop and keep the file")
 
@@ -241,6 +244,8 @@ struct RecordingCoordinatorTests {
             h.coordinator.environmentDidChange()
             try await settle { h.coordinator.phase == .idle }
             try expect(h.coordinator.latestRecordingURL != nil, "recording kept")
+            try expect(h.recorded.isEmpty, "editor is not opened while the session changes")
+            try expect(h.interface.feedback.last?.contains("最新の録画を編集") == true, "menu route explained")
             try expect(h.interface.feedback.last?.contains("利用状態") == true
                        && h.interface.feedback.last?.contains("録画を保存しました") == true, "reason and save shown")
         }

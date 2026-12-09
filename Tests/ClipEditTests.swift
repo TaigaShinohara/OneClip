@@ -222,6 +222,20 @@ struct ClipEditTests {
             try await settle { !editor.isExporting }
             try expect(editor.statusText.contains("コピーできませんでした") && editor.lastExportURL != saved,
                        "copy failure is reported separately")
+            try expect(editor.copyFailed && editor.canCopyAgain, "copy can be retried")
+            let second = editor.lastExportURL
+            let filesBefore = try FileManager.default.contentsOfDirectory(atPath: recordings.path).count
+            copyWorks = true
+            editor.copyAgain()
+            let retried = board.readObjects(forClasses: [NSURL.self]) as? [URL]
+            try expect(!editor.copyFailed && retried == [second!] && editor.statusText.hasPrefix("コピーしました"),
+                       "copy-only retry reuses the saved file")
+            try expect(try FileManager.default.contentsOfDirectory(atPath: recordings.path).count == filesBefore,
+                       "retry writes no new file")
+            try FileManager.default.removeItem(at: second!)
+            editor.copyAgain()
+            try expect(!editor.canCopyAgain && editor.statusText.contains("見つかりません"), "missing file is explained")
+            copyWorks = false
 
             // 取り消した書き出しの遅い結果は採用しない。
             editor.setStart(0.3)
