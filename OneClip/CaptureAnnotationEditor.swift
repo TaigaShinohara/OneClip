@@ -4,13 +4,18 @@ import SwiftUI
 /// ツールバーのツール。並び順が数字キー（左から1、2、3…）の割り当てになる。
 /// ツールを足す時はこの配列に追加するだけで、ボタンと数字キーの両方へ反映される。
 enum EditorTool {
-    struct Item { let kind: CaptureAnnotation.Kind?; let title: String; let symbol: String }
+    struct Item {
+        let kind: CaptureAnnotation.Kind?; let title: String; let symbol: String
+        /// 注釈ではなくトリミング枠を開くツール。
+        var isCrop = false
+    }
     static let all: [Item] = [
         Item(kind: nil, title: "選択", symbol: "cursorarrow"),
         Item(kind: .comment, title: "コメント", symbol: "text.bubble"),
         Item(kind: .rectangle, title: "四角囲み", symbol: "rectangle"),
         Item(kind: .freehand, title: "手書き囲み", symbol: "scribble"),
         Item(kind: .number, title: "番号", symbol: "number.circle"),
+        Item(kind: nil, title: "トリミング", symbol: "crop", isCrop: true),
     ]
 
     /// 修飾キーなしの数字キー1〜9に対応するツール。範囲外はnil。
@@ -68,21 +73,12 @@ struct CaptureAnnotationEditorView: View {
     private var toolbar: some View {
         HStack(spacing: 8) {
             ForEach(Array(EditorTool.all.enumerated()), id: \.offset) { index, item in
-                toolButton(item.kind, title: item.title, symbol: item.symbol, number: index + 1)
-            }
-            Button {
-                controller.beginCrop(); commentFocused = false
-            } label: {
-                Label("トリミング", systemImage: "crop").font(.callout)
-            }
-            .background {
-                if controller.isCropping {
-                    RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.accentColor.opacity(0.16))
+                if item.isCrop {
+                    cropButton(item, number: index + 1)
+                } else {
+                    toolButton(item.kind, title: item.title, symbol: item.symbol, number: index + 1)
                 }
             }
-            .disabled(!(controller.canBeginCrop || controller.isCropping))
-            .accessibilityValue(controller.isCropping ? "調整中" : (controller.crop != nil ? "適用済み" : ""))
-            .help("残す範囲を選んで切り抜きます。注釈の位置は変わりません。")
             Divider().frame(height: 20).padding(.horizontal, 4)
             colorPalette
             Spacer(minLength: 12)
@@ -143,6 +139,23 @@ struct CaptureAnnotationEditorView: View {
     private static func rgb(from color: Color) -> AnnotationRGB? {
         guard let c = NSColor(color).usingColorSpace(.sRGB) else { return nil }
         return AnnotationRGB(red: Double(c.redComponent), green: Double(c.greenComponent), blue: Double(c.blueComponent))
+    }
+
+    private func cropButton(_ item: EditorTool.Item, number: Int) -> some View {
+        Button {
+            controller.beginCrop(); commentFocused = false
+        } label: {
+            Label(item.title, systemImage: item.symbol).font(.callout)
+        }
+        .background {
+            if controller.isCropping {
+                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.accentColor.opacity(0.16))
+            }
+        }
+        .disabled(!(controller.canBeginCrop || controller.isCropping))
+        .accessibilityValue(controller.isCropping ? "調整中" : (controller.crop != nil ? "適用済み" : ""))
+        .accessibilityHint("数字キーの\(number)でも開けます")
+        .help("残す範囲を選んで切り抜きます。注釈の位置は変わりません。（\(number)）")
     }
 
     private func toolButton(_ kind: CaptureAnnotation.Kind?, title: String, symbol: String, number: Int) -> some View {
@@ -818,7 +831,7 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         // 数字キーでツール切替。キャンバスが入力先の時だけ届くため、コメント入力中は通常の入力になる。
         if modifiers.subtracting(.numericPad).isEmpty, !event.isARepeat,
            let item = EditorTool.item(forKey: event.charactersIgnoringModifiers) {
-            controller.selectTool(item.kind)
+            if item.isCrop { if !controller.isCropping { controller.beginCrop() } } else { controller.selectTool(item.kind) }
             return
         }
         if event.keyCode == 51 || event.keyCode == 117 {

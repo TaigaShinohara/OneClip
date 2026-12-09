@@ -484,6 +484,7 @@ struct CaptureAnnotationControllerTests {
         try expect(EditorTool.item(forKey: String(all.count + 1)) == nil, "digit past the last tool selects nothing")
         try expect(EditorTool.item(forKey: "a") == nil && EditorTool.item(forKey: "12") == nil && EditorTool.item(forKey: nil) == nil, "non-digit input selects nothing")
         try expect(all.first?.kind == nil, "the first tool is the select tool")
+        try expect(all.last?.isCrop == true && all.filter(\.isCrop).count == 1, "crop is the single last tool")
     }
 
     static func testShortStroke(_ root: URL) async throws {
