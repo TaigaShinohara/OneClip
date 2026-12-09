@@ -148,9 +148,22 @@ struct CaptureAnnotationEditorView: View {
                         .disabled(!canEditComment || controller.isWorking)
                         .accessibilityLabel("画像に付けるコメント")
                     VStack(alignment: .leading, spacing: 8) {
-                        Button("コメントを適用") { controller.applyComment() }
-                            .keyboardShortcut(.return, modifiers: .command)
-                            .help("コメントを適用（⌘Return）")
+                        Button { controller.applyComment() } label: {
+                            HStack(spacing: 8) {
+                                Text("コメントを適用")
+                                Spacer(minLength: 0)
+                                HStack(spacing: 3) {
+                                    keyCap("⌃")
+                                    keyCap("↩")
+                                }
+                                .accessibilityHidden(true)
+                            }
+                            .frame(maxWidth: .infinity)
+                        }
+                            .buttonStyle(.borderedProminent)
+                            .controlSize(.large)
+                            .keyboardShortcut(.return, modifiers: .control)
+                            .help("コメントを適用（Control＋Return）")
                             .disabled(!canEditComment || controller.isWorking
                                       || controller.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         Button("入力を取り消す") {
@@ -184,6 +197,14 @@ struct CaptureAnnotationEditorView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.automatic)
+    }
+
+    private func keyCap(_ symbol: String) -> some View {
+        Text(symbol)
+            .font(.callout.weight(.semibold))
+            .frame(minWidth: 20, minHeight: 18)
+            .background(.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(.white.opacity(0.45)))
     }
 
     private var keyboardActions: some View {
@@ -400,7 +421,8 @@ private final class AnnotationCanvasView: NSView {
         context.interpolationQuality = actualPixels ? .none : .high
         context.draw(image, in: CGRect(origin: .zero, size: imageSize))
         context.restoreGState()
-        try? CaptureAnnotationRenderer.draw(controller.annotations, in: context, imageSize: imageSize)
+        try? CaptureAnnotationRenderer.draw(controller.annotations, in: context, imageSize: imageSize,
+                                              backdrop: image)
         controller.recordImageDraw()
 
         context.setStrokeColor(NSColor.controlAccentColor.cgColor)
