@@ -141,11 +141,16 @@ final class RecordingCoordinator: ObservableObject {
     }
 
     /// アプリへ戻った時・「許可を確認」で状態だけを確かめる。録画は始めない。
-    func refreshPermissionStatus() {
+    /// 許可画面を出した直後にもアプリが前面になるため、明示の確認でなく、まだ求めてもおらず状態も
+    /// 変わっていなければ、最初の案内（必要な理由）を残す。
+    func refreshPermissionStatus(explicit: Bool = false) {
         guard phase == .permission else { return }
-        permissionMessage = observePermission()
-            ? "許可を確認できました。「範囲を選ぶ」で進めます。"
-            : "まだ許可を確認できません。設定後にもう一度確認してください。"
+        let previous = permissionStatus
+        if observePermission() {
+            permissionMessage = "許可を確認できました。「範囲を選ぶ」で進めます。"
+        } else if explicit || hasRequestedPermission || previous != permissionStatus {
+            permissionMessage = "まだ許可を確認できません。設定後にもう一度確認してください。"
+        }
     }
 
     /// 許可画面の「範囲を選ぶ」。許可を確認できた時だけ範囲選択へ進む。

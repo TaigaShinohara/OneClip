@@ -112,14 +112,21 @@ struct RecordingPermissionView: View {
     let contentSizeChanged: () -> Void
     var body: some View {
         CapturePermissionContent(status: coordinator.permissionStatus, message: coordinator.permissionMessage,
-                                 tone: .neutral, simulated: false, purpose: .recording,
+                                 tone: .neutral, simulated: simulated, purpose: .recording,
                                  requested: { coordinator.requestPermission() },
                                  selected: { coordinator.retryPermission() },
                                  cancelled: { coordinator.cancel() }, contentSizeChanged: contentSizeChanged,
-                                 checked: { coordinator.refreshPermissionStatus() })
+                                 checked: { coordinator.refreshPermissionStatus(explicit: true) })
             .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                 coordinator.refreshPermissionStatus()
             }
+    }
+    private var simulated: Bool {
+        #if DEBUG
+        M7RecordingPermissionLab.isEnabled
+        #else
+        false
+        #endif
     }
 }
 

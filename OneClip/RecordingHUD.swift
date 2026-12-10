@@ -207,8 +207,18 @@ extension NativeCaptureInterface: RecordingInterface {
 extension RecordingCoordinator {
     static let shared: RecordingCoordinator = {
         let services = Services(
-            permissionGranted: { CGPreflightScreenCaptureAccess() },
-            requestPermission: { _ = CGRequestScreenCaptureAccess() },
+            permissionGranted: {
+                #if DEBUG
+                if M7RecordingPermissionLab.isEnabled { return M7RecordingPermissionLab.permissionGranted() }
+                #endif
+                return CGPreflightScreenCaptureAccess()
+            },
+            requestPermission: {
+                #if DEBUG
+                if M7RecordingPermissionLab.isEnabled { M7RecordingPermissionLab.requestPermission(); return }
+                #endif
+                _ = CGRequestScreenCaptureAccess()
+            },
             displayAtPointer: { try ScreenshotService.snapshotAtPointer() },
             makeSource: { selection, plan in try await ScreenCaptureFrameSource.make(selection: selection, plan: plan) },
             countdownTick: { try await Task.sleep(nanoseconds: 1_000_000_000) },

@@ -290,6 +290,10 @@ struct RecordingCoordinatorTests {
             try expect(h.interface.permissionShown == 1, "begin again does not reopen")
             h.coordinator.refreshPermissionStatus()
             try expect(h.permissionRequests == 0 && h.coordinator.phase == .permission, "refresh never requests")
+            try expect(h.coordinator.permissionMessage == RecordingCoordinator.permissionNeededMessage,
+                       "activation right after showing keeps the purpose")
+            h.coordinator.refreshPermissionStatus(explicit: true)
+            try expect(h.coordinator.permissionMessage.contains("まだ許可を確認できません"), "explicit check reports")
             h.coordinator.retryPermission()
             try expect(h.coordinator.phase == .permission && !h.interface.selectionVisible, "retry waits for permission")
             h.coordinator.requestPermission()

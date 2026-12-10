@@ -224,6 +224,17 @@ final class M7ClipLab {
     }
 }
 
+/// Debug専用：画面収録が未許可の状態を模擬し、録画用の許可画面を実際のウィンドウで確かめる（M7）。
+/// `--m7-recording-permission-lab` で起動した時だけ使う。OSの許可は求めず、macOSの設定も変えない。
+/// 「許可を求める」を押すと、以後は許可されたものとして扱う。
+@MainActor
+enum M7RecordingPermissionLab {
+    static var isEnabled: Bool { CommandLine.arguments.contains("--m7-recording-permission-lab") }
+    private static var simulatedGrant = false
+    static func permissionGranted() -> Bool { simulatedGrant }
+    static func requestPermission() { simulatedGrant = true }
+}
+
 /// Debug専用の実画面録画の試験（M7・T16）。`--m7-record-lab --m7-record-rect=x,y,w,h` で起動した時だけ使う。
 /// 範囲（画面左上原点のポイント）を選んだものとして録画を始め、数秒で止め、編集画面で分割・削除・保存してコピーする。
 /// 録画と書き出しは一時フォルダだけに置く。コピーは製品と同じく一般のクリップボードへ書く。
