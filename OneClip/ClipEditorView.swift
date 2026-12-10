@@ -218,16 +218,24 @@ private struct ClipTimelineView: View {
                 })
             .disabled(!controller.canEdit)
         }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("時間軸")
-        .accessibilityValue("再生位置 \(ClipEditorView.spoken(controller.playhead))、区間\(timeline.segments.count)個")
-        .accessibilityHint("上下のスワイプで再生位置を動かします。I・Oで始点・終点、Sで分割します")
-        .accessibilityAdjustableAction { direction in
-            switch direction {
-            case .increment: controller.step(by: 1)
-            case .decrement: controller.step(by: -1)
-            @unknown default: break
+        // 読み上げでは再生位置のスライダーとして扱う（最小・最大・値・増減を持つ）。
+        .accessibilityRepresentation {
+            Slider(value: Binding(get: { controller.playhead },
+                                  set: { controller.pause(); controller.seek(to: $0) }),
+                   in: 0...max(timeline.sourceDuration, 0.001)) {
+                Text("時間軸")
             }
+            .accessibilityValue("再生位置 \(ClipEditorView.spoken(controller.playhead))、"
+                + "全体\(ClipEditorView.spoken(timeline.sourceDuration))、区間\(timeline.segments.count)個")
+            .accessibilityHint("増減の操作で再生位置を1秒ずつ動かします。I・Oで始点・終点、Sで分割します")
+            .accessibilityAdjustableAction { direction in
+                switch direction {
+                case .increment: controller.step(by: 1)
+                case .decrement: controller.step(by: -1)
+                @unknown default: break
+                }
+            }
+            .disabled(!controller.canEdit)
         }
     }
 
