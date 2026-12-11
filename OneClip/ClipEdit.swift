@@ -202,6 +202,17 @@ enum ClipExporter {
         return composition
     }
 
+    /// 各フレームを描き直させる指定。これがないと、画質優先のプリセットでも元の圧縮データがそのまま写され、
+    /// 切り取った部分の映像（直前のキーフレームから始点まで）が、再生されないだけでファイルに残ることがある。
+    static func renderingComposition(for composition: AVMutableComposition) async throws -> AVMutableVideoComposition {
+        let video = try await AVMutableVideoComposition.videoComposition(withPropertiesOf: composition)
+        video.frameDuration = CMTime(value: 1, timescale: 30)
+        video.colorPrimaries = AVVideoColorPrimaries_ITU_R_709_2
+        video.colorTransferFunction = AVVideoTransferFunction_ITU_R_709_2
+        video.colorYCbCrMatrix = AVVideoYCbCrMatrix_ITU_R_709_2
+        return video
+    }
+
     /// 元の録画のキーフレームの時刻（秒）。圧縮したまま読み、画面の内容は展開しない。
     static func keyframeTimes(asset: AVAsset) async throws -> [Double] {
         guard let track = try await asset.loadTracks(withMediaType: .video).first else {
@@ -271,6 +282,12 @@ final class ClipExportJob: @unchecked Sendable {
         session.outputURL = working
         session.outputFileType = .mp4
         session.shouldOptimizeForNetworkUse = true
+        if mode == .reencode {
+            do { session.videoComposition = try await ClipExporter.renderingComposition(for: composition) } catch {
+                archive.discard(workingFile: working)
+                throw ClipExportError.failed
+            }
+        }
         let started: Bool = lock.withLock {
             guard !cancelled else { return false }
             self.session = session
