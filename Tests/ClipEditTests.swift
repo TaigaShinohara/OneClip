@@ -47,6 +47,23 @@ struct ClipEditTests {
         try await AVURLAsset(url: url).load(.duration).seconds
     }
 
+    /// 再生されないのにファイルに残っているフレームの数。編集リストの範囲に入らないサンプルを数える。
+    static func hiddenFrames(_ url: URL) async throws -> Int {
+        guard let track = try await AVURLAsset(url: url).loadTracks(withMediaType: .video).first,
+              let cursor = track.makeSampleCursorAtFirstSampleInDecodeOrder() else {
+            throw Failure(description: "no samples in \(url.lastPathComponent)")
+        }
+        let ranges = try await track.load(.segments).filter { !$0.isEmpty }.map(\.timeMapping.source)
+        var hidden = 0
+        repeat {
+            let start = cursor.presentationTimeStamp, end = CMTimeAdd(start, cursor.currentSampleDuration)
+            if !ranges.contains(where: { CMTimeCompare(end, $0.start) > 0 && CMTimeCompare(start, $0.end) < 0 }) {
+                hidden += 1
+            }
+        } while cursor.stepInDecodeOrder(byCount: 1) == 1
+        return hidden
+    }
+
     static func workingFiles(_ directory: URL) -> [String] {
         ((try? FileManager.default.contentsOfDirectory(atPath: directory.path)) ?? [])
             .filter { $0.hasPrefix(RecordingArchive.workingPrefix) }
@@ -130,6 +147,8 @@ struct ClipEditTests {
             try expect(output.url.lastPathComponent.hasPrefix(RecordingArchive.clipPrefix), "clip name")
             let length = try await duration(output.url)
             try expect(near(length, 2, 0.1), "duration 2s \(length)")
+            let hidden = try await hiddenFrames(output.url)
+            try expect(hidden == 0, "trimmed tail is not in the file: \(hidden) hidden frames")
         }
         pass("CE-04 a trimmed tail is written without re-encoding")
 
@@ -141,6 +160,9 @@ struct ClipEditTests {
                                                        archive: archive, minimumFreeBytes: 0)
             let length = try await duration(output.url)
             try expect(near(length, 1.5, 0.1), "duration 1.5s \(length)")
+            // 切り取った部分の映像は、再生されない形でもファイルに残さない。
+            let hidden = try await hiddenFrames(output.url)
+            try expect(hidden == 0, "removed parts are not in the file: \(hidden) hidden frames")
             let size = try FileManager.default.attributesOfItem(atPath: source.path)[.size] as? Int
             try expect(size == originalSize, "original untouched")
             try expect(workingFiles(recordings).isEmpty, "no working files")

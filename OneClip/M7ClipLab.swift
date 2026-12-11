@@ -238,10 +238,16 @@ enum M7RecordingPermissionLab {
 /// Debug専用の実画面録画の試験（M7・T16）。`--m7-record-lab --m7-record-rect=x,y,w,h` で起動した時だけ使う。
 /// 範囲（画面左上原点のポイント）を選んだものとして録画を始め、数秒で止め、編集画面で分割・削除・保存してコピーする。
 /// 録画と書き出しは一時フォルダだけに置く。コピーは製品と同じく一般のクリップボードへ書く。
+/// `--m7-record-long` を付けると、録画の上限（最長5分）で自動停止するまで録り、編集と書き出しを計測して終了する
+/// （`--m7-record-seconds=` も付けると、その秒数で止めて手順だけを短く確かめる）。
+/// この時は前面のアプリを変えず、コピーは専用のpasteboardへ書く。結果は標準出力へも書く。
+/// 実際の画面の内容を残さないよう、`--m7-record-cover-pid=` のプロセスの不透明なウィンドウが最前面で範囲を
+/// 覆っている間だけ録画し、外れたら止める。録画と書き出しは開始時と終了時に消す。
 @MainActor
 final class M7RecordLab: RecordingInterface {
     static let shared = M7RecordLab()
     static var isEnabled: Bool { CommandLine.arguments.contains("--m7-record-lab") }
+    static var isLong: Bool { CommandLine.arguments.contains("--m7-record-long") }
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("OneClip-M7RecordLab", isDirectory: true)
     private var lines: [String] = []
     private var failures = 0
@@ -265,12 +271,37 @@ final class M7RecordLab: RecordingInterface {
     }
 
     private func finish() {
-        let text = (lines + [failures == 0 ? "RESULT PASS \(lines.count) checks" : "RESULT FAIL \(failures)"]).joined(separator: "\n") + "\n"
+        let passed = lines.filter { $0.hasPrefix("PASS ") }.count
+        let text = (lines + [failures == 0 ? "RESULT PASS \(passed) checks" : "RESULT FAIL \(failures)"]).joined(separator: "\n") + "\n"
         try? text.write(to: root.appendingPathComponent("result.txt"), atomically: true, encoding: .utf8)
+        if Self.isLong {
+            try? FileManager.default.removeItem(at: root)
+            lines.append("INFO lab files removed: \(!FileManager.default.fileExists(atPath: root.path))")
+            FileHandle.standardOutput.write(Data((text + (lines.last ?? "") + "\n").utf8))
+        }
         NSApp.terminate(nil)
     }
 
+    /// 架空の内容のウィンドウが、他のアプリのウィンドウより手前で範囲（左上原点）を覆っているか。
+    private static func isCovered(_ rect: CGRect) -> Bool {
+        guard let pid = argument("--m7-record-cover-pid").flatMap({ Int($0) }),
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly], kCGNullWindowID) as? [[String: Any]]
+        else { return false }
+        let own = Int(ProcessInfo.processInfo.processIdentifier)
+        let cursor = Int(CGWindowLevelForKey(.cursorWindow))
+        for window in windows { // 手前から順に並ぶ。自アプリのウィンドウは録画に含まれない。ポインタは除く。
+            guard let owner = window[kCGWindowOwnerPID as String] as? Int, owner != own,
+                  window[kCGWindowLayer as String] as? Int != cursor,
+                  let value = window[kCGWindowBounds as String] as? NSDictionary,
+                  let bounds = CGRect(dictionaryRepresentation: value),
+                  (window[kCGWindowAlpha as String] as? Double ?? 1) > 0, bounds.intersects(rect) else { continue }
+            return owner == pid && bounds.contains(rect)
+        }
+        return false
+    }
+
     func run() async {
+        if Self.isLong { try? FileManager.default.removeItem(at: root) }
         try? FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
         let preflight = CGPreflightScreenCaptureAccess()
         var shareable = "not tried"
@@ -288,7 +319,8 @@ final class M7RecordLab: RecordingInterface {
             return
         }
         let numbers = (Self.argument("--m7-record-rect") ?? "").split(separator: ",").compactMap { Double($0) }
-        let seconds = Double(Self.argument("--m7-record-seconds") ?? "") ?? 4
+        let limit = RecordingLimits().maximumDuration
+        let seconds = Double(Self.argument("--m7-record-seconds") ?? "") ?? (Self.isLong ? limit : 4)
         guard numbers.count == 4, let main = NSScreen.screens.first else {
             check(false, "bad --m7-record-rect"); finish(); return
         }
@@ -299,6 +331,10 @@ final class M7RecordLab: RecordingInterface {
               let display = try? ScreenshotService.snapshot(for: screen),
               let selection = try? CaptureSelection(display: display, rect: rect) else {
             check(false, "selection \(rect) is not inside one display"); finish(); return
+        }
+        let covered = CGRect(x: numbers[0], y: numbers[1], width: numbers[2], height: numbers[3])
+        if Self.isLong, !Self.isCovered(covered) {
+            check(false, "the fictional window does not cover the range; nothing was recorded"); finish(); return
         }
         let recordings = root.appendingPathComponent("Recordings", isDirectory: true)
         let archive = RecordingArchive(directory: recordings)
@@ -318,8 +354,28 @@ final class M7RecordLab: RecordingInterface {
         pendingSelection = selection
         coordinator.begin()
         check(await waitUntil(8) { coordinator.phase == .recording }, "countdown then recording starts")
-        await wait(seconds)
-        coordinator.stop()
+        if Self.isLong {
+            // 停止は送らず、上限での自動停止だけを待つ。
+            var uncovered = false
+            let began = Date()
+            _ = await waitUntil(limit + 30) {
+                if !uncovered, coordinator.phase == .recording, !Self.isCovered(covered) {
+                    uncovered = true
+                    coordinator.stop()
+                }
+                if seconds < limit, Date().timeIntervalSince(began) >= seconds { coordinator.stop() }
+                return coordinator.phase != .recording
+            }
+            if uncovered {
+                _ = await waitUntil(20) { recorded != nil }
+                check(false, "the fictional window stopped covering the range; the recording is discarded")
+                finish()
+                return
+            }
+        } else {
+            await wait(seconds)
+            coordinator.stop()
+        }
         check(await waitUntil(20) { recorded != nil }, "recording saved: \(coordinator.statusText)")
         guard let source = recorded else { finish(); return }
         let asset = AVURLAsset(url: source)
@@ -328,6 +384,11 @@ final class M7RecordLab: RecordingInterface {
         check(abs(duration - seconds) < 1.0, "recorded length \(String(format: "%.2f", duration))s")
         check(Int(size.width) == Int(rect.width * display.scale) && Int(size.height) == Int(rect.height * display.scale),
               "recorded size \(Int(size.width))×\(Int(size.height)) for \(Int(rect.width))×\(Int(rect.height))pt @\(display.scale)x")
+        if Self.isLong {
+            await runLongEdit(source: source, archive: archive, duration: duration)
+            finish()
+            return
+        }
         let generator = AVAssetImageGenerator(asset: asset)
         generator.requestedTimeToleranceBefore = .zero
         generator.requestedTimeToleranceAfter = .zero
@@ -382,6 +443,127 @@ final class M7RecordLab: RecordingInterface {
         // 貼り付けの確認が終わるまで編集画面は開いたままにし、結果だけ先に書く。
         let text = (lines + [failures == 0 ? "RESULT PASS \(lines.count - 1) checks" : "RESULT FAIL \(failures)"]).joined(separator: "\n") + "\n"
         try? text.write(to: root.appendingPathComponent("result.txt"), atomically: true, encoding: .utf8)
+    }
+
+    /// 指定した時刻のコマを輝度の並びにする。内容は比べるだけで保存しない。
+    private nonisolated static func luma(_ url: URL, at seconds: Double) async -> [UInt8]? {
+        let generator = AVAssetImageGenerator(asset: AVURLAsset(url: url))
+        generator.requestedTimeToleranceBefore = .zero
+        generator.requestedTimeToleranceAfter = .zero
+        guard let image = try? await generator.image(at: ClipExporter.cmTime(seconds)).image else { return nil }
+        var pixels = [UInt8](repeating: 0, count: image.width * image.height)
+        let drawn = pixels.withUnsafeMutableBytes { buffer -> Bool in
+            guard let context = CGContext(data: buffer.baseAddress, width: image.width, height: image.height,
+                                          bitsPerComponent: 8, bytesPerRow: image.width,
+                                          space: CGColorSpaceCreateDeviceGray(),
+                                          bitmapInfo: CGImageAlphaInfo.none.rawValue) else { return false }
+            context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
+            return true
+        }
+        return drawn ? pixels : nil
+    }
+
+    /// 再生されないのにファイルに残っているフレームの数（切り取った部分の映像が残っていないことの確認）。
+    private nonisolated static func hiddenFrames(_ url: URL) async -> Int? {
+        guard let track = try? await AVURLAsset(url: url).loadTracks(withMediaType: .video).first,
+              let segments = try? await track.load(.segments),
+              let cursor = track.makeSampleCursorAtFirstSampleInDecodeOrder() else { return nil }
+        let ranges = segments.filter { !$0.isEmpty }.map(\.timeMapping.source)
+        var hidden = 0
+        repeat {
+            let start = cursor.presentationTimeStamp, end = CMTimeAdd(start, cursor.currentSampleDuration)
+            if !ranges.contains(where: { CMTimeCompare(end, $0.start) > 0 && CMTimeCompare(start, $0.end) < 0 }) {
+                hidden += 1
+            }
+        } while cursor.stepInDecodeOrder(byCount: 1) == 1
+        return hidden
+    }
+
+    /// 最長の録画を実際の編集画面で開き、3通りの編集を書き出して時間と長さを確かめる。
+    private func runLongEdit(source: URL, archive: RecordingArchive, duration: Double) async {
+        func bytes(_ url: URL) -> Int { (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0 }
+        func text(_ value: Double) -> String { String(format: "%.2f", value) }
+        let sourceBytes = bytes(source)
+        lines.append("INFO source \(sourceBytes / 1_000_000)MB")
+        let board = NSPasteboard(name: NSPasteboard.Name("com.oneclip.m7-record-lab"))
+        defer { board.releaseGlobally() }
+        let editor = ClipEditorController(services: .init(
+            archive: archive, minimumFreeBytes: 0,
+            copyFile: { url in board.clearContents(); return board.writeObjects([url as NSURL]) },
+            confirmDiscard: { true }, showsWindow: false))
+        self.editor = editor
+        // 製品の表示はアプリを前面にするため、同じ編集画面を前面化せずに背面へ出す。
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 920, height: 640),
+                              styleMask: [.titled, .resizable], backing: .buffered, defer: false)
+        window.title = "OneClip — 録画を編集"
+        window.isReleasedWhenClosed = false
+        window.contentView = ClipEditorHostingView(controller: editor)
+        window.orderBack(nil)
+        defer { window.orderOut(nil); editor.close() }
+
+        var started = Date()
+        let opened = await editor.open(url: source)
+        check(opened && editor.canEdit, "editor opened in \(text(Date().timeIntervalSince(started)))s")
+        guard opened else { return }
+        check(await waitUntil(30) { editor.thumbnails.count == ClipEditorController.thumbnailCount },
+              "\(editor.thumbnails.count) thumbnails in \(text(Date().timeIntervalSince(started)))s")
+
+        let keyframes = (try? await ClipExporter.keyframeTimes(asset: AVURLAsset(url: source))) ?? []
+        let gaps = zip(keyframes.dropFirst(), keyframes).map { $0 - $1 }
+        lines.append("INFO \(keyframes.count) keyframes, gap \(text(gaps.min() ?? 0))–\(text(gaps.max() ?? 0))s")
+
+        func difference(_ a: [UInt8]?, _ b: [UInt8]?) -> Double {
+            guard let a, let b, a.count == b.count, !a.isEmpty else { return .infinity }
+            return zip(a, b).reduce(0.0) { $0 + abs(Double($1.0) - Double($1.1)) } / Double(a.count)
+        }
+
+        func export(_ name: String, expecting mode: ClipExportMode? = nil) async {
+            guard let timeline = editor.timeline else { check(false, name); return }
+            let expected = timeline.outputDuration
+            let actual = ClipExporter.mode(for: timeline.segments, keyframes: keyframes)
+            let previous = editor.lastExportURL
+            started = Date()
+            editor.saveAndCopy()
+            _ = await waitUntil(300) { !editor.isExporting }
+            let elapsed = Date().timeIntervalSince(started)
+            guard let url = editor.lastExportURL, url != previous else {
+                check(false, "\(name): \(editor.statusText)"); return
+            }
+            let length = (try? await AVURLAsset(url: url).load(.duration).seconds) ?? 0
+            let copied = board.readObjects(forClasses: [NSURL.self]) as? [URL]
+            check(abs(length - expected) < 0.2 && copied == [url],
+                  "\(name): \(text(elapsed))s, length \(text(length))s (expected \(text(expected))s), \(bytes(url) / 1_000_000)MB, \(actual)")
+            let hidden = await Self.hiddenFrames(url)
+            check(hidden == 0, "\(name): \(hidden.map(String.init) ?? "unknown") removed frames left in the file")
+            if let mode { check(actual == mode, "\(name) uses \(mode)") }
+            // 先頭のコマが元の録画の始点のコマと一致し、0.4秒後のコマとは違うことを確かめる。
+            let first = await Self.luma(url, at: 0)
+            let same = difference(first, await Self.luma(source, at: timeline.start))
+            let other = difference(first, await Self.luma(source, at: timeline.start + 0.4))
+            check(same < other / 2, "\(name): first frame differs \(text(same)) from the start, \(text(other)) from 0.4s later")
+        }
+        editor.setEnd(duration / 2)
+        await export("trim end to half")
+        editor.undo()
+        editor.seek(to: duration * 0.4)
+        editor.splitAtPlayhead()
+        editor.seek(to: duration * 0.6)
+        editor.splitAtPlayhead()
+        editor.select(segmentAt: 1)
+        editor.deleteSelected()
+        check(editor.timeline?.segments.count == 2, "middle segment deleted")
+        await export("delete middle fifth")
+        for _ in 0..<3 { editor.undo() }
+        check(editor.timeline?.segments.count == 1 && abs((editor.timeline?.outputDuration ?? 0) - duration) < 0.01,
+              "undo restores the whole recording")
+        // 隣り合うキーフレームの中間を始点にして、必ず再エンコードを通す。
+        if let index = gaps.firstIndex(where: { $0 >= 0.5 }) {
+            editor.setStart(keyframes[index] + gaps[index] / 2)
+            await export("start moved between keyframes", expecting: .reencode)
+        } else {
+            check(false, "no gap between keyframes to test re-encoding")
+        }
+        check(bytes(source) == sourceBytes, "source recording is unchanged")
     }
 
     // MARK: RecordingInterface（範囲選択だけを置き換え、表示は製品の HUD を使う）
