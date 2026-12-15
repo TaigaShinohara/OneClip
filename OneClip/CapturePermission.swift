@@ -143,8 +143,8 @@ enum CapturePermissionPurpose {
     }
 
     var storageNote: String {
-        self == .recording ? "録画した動画はこのMacに保存します。外部送信は行いません。"
-            : "撮影した画像はこのMacに保存します。外部送信は行いません。"
+        self == .recording ? "録画した動画はこのMacにだけ保存します。インターネットへは送りません。"
+            : "撮った画像はこのMacにだけ保存します。インターネットへは送りません。"
     }
 
     var systemName: String { self == .recording ? "record.circle" : "rectangle.on.rectangle" }
@@ -152,7 +152,7 @@ enum CapturePermissionPurpose {
     /// 設定から戻った後の案内。録画は許可を確かめても自動では始めない。
     var returnNote: String {
         let action = self == .recording ? "録画" : "撮影"
-        return "設定から戻っても\(action)は始まりません。「許可を確認」で状態を確かめ、許可を確認できたら「範囲を選ぶ」で進みます。"
+        return "システム設定から戻っても、\(action)は始まりません。「許可を確認」を押し、確認できたら「範囲を選ぶ」を押してください。"
     }
 }
 
@@ -193,19 +193,19 @@ private struct CapturePermissionContent: View {
             }
             .oneClipCard()
             if simulated {
-                Text("安全な試験：許可要求と確認は模擬です。macOSの設定は変更しません。")
+                Text("試験用の画面です。許可の要求と確認は見せかけで、macOSの設定は変わりません。")
                     .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
-            DisclosureGroup("許可済み・許可を確認できない場合", isExpanded: $showsHelp) {
+            DisclosureGroup("許可したのに進めない時は", isExpanded: $showsHelp) {
                 VStack(alignment: .leading, spacing: 12) {
-                    Text("システム設定 → プライバシーとセキュリティ → 画面収録（画面とシステムオーディオの収録）で、OneClipを確認します。")
+                    Text("「システム設定」→「プライバシーとセキュリティ」→「画面収録」を開き、OneClipがオンになっているか確認してください。")
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("目的の画面が開かなければ、上の順に開いてください。OSがアプリの終了や再起動を求めた時だけ、その案内に従ってください。")
+                    Text("下のボタンで開けない時は、上の順に自分で開いてください。macOSから「OneClipを終了して開き直してください」と表示された時だけ、その通りにしてください。")
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                     if !simulated && !needsSettings {
                         Button("画面収録の設定を開く", action: openSettings)
                     }
-                    if needsSettings { Button("もう一度許可を求める", action: requested) }
+                    if needsSettings { Button("もう一度、許可の画面を表示", action: requested) }
                     Button("許可を確認", action: checked)
                     Text(purpose.returnNote)
                         .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
@@ -214,7 +214,7 @@ private struct CapturePermissionContent: View {
             }
             .font(.callout)
             HStack {
-                Button("キャンセル", action: cancelled).keyboardShortcut(.cancelAction)
+                Button("やめる", action: cancelled).keyboardShortcut(.cancelAction)
                 Spacer()
                 if status == .granted {
                     Button("範囲を選ぶ", action: selected).buttonStyle(.borderedProminent)
@@ -222,7 +222,7 @@ private struct CapturePermissionContent: View {
                     Button("画面収録の設定を開く", action: openSettings).buttonStyle(.borderedProminent)
                         .disabled(simulated)
                 } else {
-                    Button("許可を求める", action: requested).buttonStyle(.borderedProminent)
+                    Button("許可の画面を表示", action: requested).buttonStyle(.borderedProminent)
                 }
             }
             .controlSize(.large).buttonBorderShape(.capsule).tint(tone.color(for: colorScheme))

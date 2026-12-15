@@ -1,6 +1,19 @@
 import Combine
 import Foundation
 
+/// 開発中でまだ公開していない機能（範囲録画・録画編集・SNS投稿）を、画面に出すかどうか。
+/// 公開版（Release）では出さない。Debugビルド、またはビルド設定 `ONECLIP_SHOW_UNRELEASED` で出せる。
+/// 機能の中身やデータは変えず、メニュー・設定・小窓・案内の入口だけを切り替える。
+enum UnreleasedFeatures {
+    static let isVisible: Bool = {
+        #if DEBUG || ONECLIP_SHOW_UNRELEASED
+        true
+        #else
+        false
+        #endif
+    }()
+}
+
 /// 撮影画像を貼り付けて投稿できる行き先。固定URLをブラウザで開くだけで、画像は送信しない。
 enum SocialPostDestination: String, CaseIterable, Identifiable, Sendable {
     case x, threads, bluesky, mastodon, facebook, linkedin, reddit
@@ -33,135 +46,31 @@ enum SocialPostDestination: String, CaseIterable, Identifiable, Sendable {
     }
 }
 
-enum OnboardingValueTopic: String, CaseIterable, Equatable, Sendable {
-    case collectionStack
-    case annotationCallout
-    case instantSingleCopy
-}
-
-enum OnboardingConcern: String, CaseIterable, Equatable, Sendable, Identifiable {
-    case multi
-    case explain
-    case quick
-    case unsure
+/// 撮影後の小窓を自動で閉じるまでの時間。操作中（ポインタが乗っている間、VoiceOver使用中）は閉じない。
+enum ResultPopupDuration: String, CaseIterable, Identifiable, Sendable {
+    case seconds8, seconds15, seconds30, untilClosed
 
     var id: String { rawValue }
-
-    var optionTitle: String {
-        switch self {
-        case .multi: return "複数の箇所を1枚にまとめたい"
-        case .explain: return "画像にコメントや囲みを付けたい"
-        case .quick: return "1箇所をすぐコピーしたい"
-        case .unsure: return "使いながら決めたい"
-        }
-    }
-
-    var optionSymbol: String {
-        switch self {
-        case .multi: return "square.stack.3d.up"
-        case .explain: return "text.bubble"
-        case .quick: return "viewfinder"
-        case .unsure: return "sparkles"
-        }
-    }
-
-    var matchHeadline: String {
-        switch self {
-        case .multi: return "何回も貼り直しているあなたに、ぴったり"
-        case .explain: return "言葉で伝わりにくいあなたに、ぴったり"
-        case .quick: return "すぐ切り取って貼りたいあなたに、ぴったり"
-        case .unsure: return "まずは1箇所、気軽に試すのがおすすめです"
-        }
-    }
-
-    var matchSubtitle: String {
-        switch self {
-        case .multi: return "最大4箇所を順番に選ぶだけで、縦1枚のPNGに自動でまとまります。"
-        case .explain: return "撮った直後の小画像から、吹き出しや囲みをそのまま書き込めます。"
-        case .quick: return "メニューから範囲を囲んで離すだけで、コピーと保存が同時に終わります。"
-        case .unsure: return "1箇所のコピーも複数箇所のまとめ撮りも、画面上のメニューからいつでも選べます。"
-        }
-    }
-
-    var prefersCollection: Bool {
-        self == .multi
-    }
-
-    var orderedValues: [OnboardingValueTopic] {
-        switch self {
-        case .multi: return [.collectionStack, .annotationCallout]
-        case .explain: return [.annotationCallout, .collectionStack]
-        case .quick: return [.instantSingleCopy, .collectionStack]
-        case .unsure: return [.instantSingleCopy, .collectionStack]
-        }
-    }
-
-    var connectionHeadline: String {
-        switch self {
-        case .multi: return "メニューから、最初のまとめ撮りを試す"
-        case .explain: return "メニューから、最初の1枚に注釈を試す"
-        case .quick, .unsure: return "メニューから、最初の範囲コピーを試す"
-        }
-    }
-
-    var connectionButtonTitle: String {
-        switch self {
-        case .multi: return "「集めてコピー」の案内を開く"
-        case .explain, .quick, .unsure: return "「範囲をコピー」の案内を開く"
-        }
-    }
-
-    var initialGuideBanner: String {
-        switch self {
-        case .multi:
-            return "おすすめ：画面上部のOneClipメニューから「集めてコピー…」を選び、2箇所を順番に囲んでみましょう。"
-        case .explain:
-            return "おすすめ：画面上部のOneClipメニューから「範囲をコピー」で1枚撮り、右下の小画像から「コメント・記号を追加」を試してみましょう。"
-        case .quick, .unsure:
-            return "おすすめ：画面上部のOneClipメニューから「範囲をコピー」を選び、伝えたい範囲をドラッグして囲んでみましょう。"
-        }
-    }
-}
-
-enum OnboardingTrialSample: String, CaseIterable, Equatable, Sendable, Identifiable {
-    case issueArea
-    case settingsValue
-    case afterResult
-
-    var id: String { rawValue }
+    static let standard = ResultPopupDuration.seconds15
 
     var title: String {
         switch self {
-        case .issueArea: return "不具合の箇所"
-        case .settingsValue: return "設定の項目"
-        case .afterResult: return "修正後の画面"
+        case .seconds8: "8秒"
+        case .seconds15: "15秒（標準）"
+        case .seconds30: "30秒"
+        case .untilClosed: "自分で閉じるまで"
         }
     }
 
-    var dimensionsLabel: String {
+    /// nil は自動で閉じない。
+    var seconds: Int? {
         switch self {
-        case .issueArea: return "320 × 180 px"
-        case .settingsValue: return "280 × 140 px"
-        case .afterResult: return "320 × 200 px"
+        case .seconds8: 8
+        case .seconds15: 15
+        case .seconds30: 30
+        case .untilClosed: nil
         }
     }
-
-    var symbol: String {
-        switch self {
-        case .issueArea: return "exclamationmark.bubble"
-        case .settingsValue: return "slider.horizontal.3"
-        case .afterResult: return "checkmark.rectangle"
-        }
-    }
-}
-
-enum OnboardingTelemetryEvent: Equatable, Sendable {
-    case pageViewed(pageIndex: Int, role: String)
-    case concernSelected(OnboardingConcern)
-    case trialCompleted(OnboardingTrialSample)
-    case skipped(fromPageIndex: Int)
-    case closed(fromPageIndex: Int)
-    case completed(concern: OnboardingConcern, sample: OnboardingTrialSample)
 }
 
 /// Only first-use acknowledgements live here. Captured images and sessions never enter defaults.
@@ -177,9 +86,8 @@ final class CapturePreferences: ObservableObject {
     private var welcomeSeen: Bool
     private var onboardingVersionSeen: Int
     private var enabledPostDestinations: Set<SocialPostDestination>
-    private var storedConcern: OnboardingConcern?
-    private var storedTrialSample: OnboardingTrialSample?
-    private(set) var onboardingEvents: [OnboardingTelemetryEvent] = []
+    private var collectionLossWarningSeen: Bool
+    private var storedPopupDuration: ResultPopupDuration
 
     private static let guideKey = "OneClip.hasSeenCaptureGuide"
     private static let collectionGuideKey = "OneClip.hasSeenCollectionGuide"
@@ -187,14 +95,14 @@ final class CapturePreferences: ObservableObject {
     private static let postDestinationsKey = "OneClip.postDestinations"
     private static let welcomeKey = "OneClip.hasSeenWelcome"
     private static let onboardingVersionKey = "OneClip.completedOnboardingVersion"
-    private static let onboardingConcernKey = "OneClip.onboardingConcern"
-    private static let onboardingTrialKey = "OneClip.onboardingTrialSample"
+    private static let lossWarningKey = "OneClip.hasSeenCollectionLossWarning"
+    private static let popupDurationKey = "OneClip.resultPopupDuration"
 
     /// Passing nil creates an isolated, memory-only store for injected tests and Debug panels.
     init(defaults: UserDefaults? = .standard,
          hasSeenCaptureGuide: Bool = false, hasSeenPasteHint: Bool = false,
          hasSeenCollectionGuide: Bool = false, hasSeenWelcome: Bool = false,
-         completedOnboardingVersion: Int = 0) {
+         completedOnboardingVersion: Int = 0, hasSeenCollectionLossWarning: Bool = false) {
         self.defaults = defaults
         captureGuideSeen = defaults?.object(forKey: Self.guideKey) as? Bool ?? hasSeenCaptureGuide
         collectionGuideSeen = defaults?.object(forKey: Self.collectionGuideKey) as? Bool ?? hasSeenCollectionGuide
@@ -203,16 +111,9 @@ final class CapturePreferences: ObservableObject {
         onboardingVersionSeen = defaults?.object(forKey: Self.onboardingVersionKey) as? Int ?? completedOnboardingVersion
         enabledPostDestinations = Set((defaults?.stringArray(forKey: Self.postDestinationsKey) ?? [])
             .compactMap(SocialPostDestination.init(rawValue:)))
-        if let rawConcern = defaults?.string(forKey: Self.onboardingConcernKey) {
-            storedConcern = OnboardingConcern(rawValue: rawConcern)
-        } else {
-            storedConcern = nil
-        }
-        if let rawSample = defaults?.string(forKey: Self.onboardingTrialKey) {
-            storedTrialSample = OnboardingTrialSample(rawValue: rawSample)
-        } else {
-            storedTrialSample = nil
-        }
+        collectionLossWarningSeen = defaults?.object(forKey: Self.lossWarningKey) as? Bool ?? hasSeenCollectionLossWarning
+        storedPopupDuration = defaults?.string(forKey: Self.popupDurationKey).flatMap(ResultPopupDuration.init(rawValue:))
+            ?? .standard
     }
 
     /// Existing users already acknowledged an introduction. Do not interrupt them after upgrading.
@@ -252,32 +153,20 @@ final class CapturePreferences: ObservableObject {
         set { onboardingVersionSeen = newValue; defaults?.set(newValue, forKey: Self.onboardingVersionKey) }
     }
 
-    var selectedOnboardingConcern: OnboardingConcern? {
-        get { storedConcern }
-        set {
-            storedConcern = newValue
-            if let newValue {
-                defaults?.set(newValue.rawValue, forKey: Self.onboardingConcernKey)
-            } else {
-                defaults?.removeObject(forKey: Self.onboardingConcernKey)
-            }
-        }
+    /// 集めた画像がスリープ・ロックなどで消えることを、最初の1枚を集めた時に一度だけ知らせた記録。
+    var hasSeenCollectionLossWarning: Bool {
+        get { collectionLossWarningSeen }
+        set { collectionLossWarningSeen = newValue; defaults?.set(newValue, forKey: Self.lossWarningKey) }
     }
 
-    var completedOnboardingTrial: OnboardingTrialSample? {
-        get { storedTrialSample }
+    /// 撮影後の小窓を自動で閉じるまでの時間。
+    var resultPopupDuration: ResultPopupDuration {
+        get { storedPopupDuration }
         set {
-            storedTrialSample = newValue
-            if let newValue {
-                defaults?.set(newValue.rawValue, forKey: Self.onboardingTrialKey)
-            } else {
-                defaults?.removeObject(forKey: Self.onboardingTrialKey)
-            }
+            objectWillChange.send()
+            storedPopupDuration = newValue
+            defaults?.set(newValue.rawValue, forKey: Self.popupDurationKey)
         }
-    }
-
-    var preferredInitialCollectionMode: Bool {
-        storedConcern?.prefersCollection ?? false
     }
 
     /// True on initial launch when welcome was never seen, or when a previously completed onboarding version is outdated.
@@ -288,23 +177,10 @@ final class CapturePreferences: ObservableObject {
         return onboardingVersionSeen < Self.currentOnboardingVersion
     }
 
-    func recordOnboardingEvent(_ event: OnboardingTelemetryEvent) {
-        onboardingEvents.append(event)
-        if onboardingEvents.count > 200 { onboardingEvents.removeFirst(onboardingEvents.count - 200) }
-    }
-
-    func recordOnboardingCompletion(concern: OnboardingConcern, trialSample: OnboardingTrialSample) {
-        selectedOnboardingConcern = concern
-        completedOnboardingTrial = trialSample
+    /// 初回の案内を閉じた（「あとで」・撮影の開始・ウインドウを閉じる）ことを記録する。再表示しない。
+    func recordOnboardingFinished() {
         completedOnboardingVersion = Self.currentOnboardingVersion
         hasSeenWelcome = true
-        onboardingEvents.append(.completed(concern: concern, sample: trialSample))
-    }
-
-    func recordOnboardingSkip(fromPage pageIndex: Int) {
-        completedOnboardingVersion = Self.currentOnboardingVersion
-        hasSeenWelcome = true
-        onboardingEvents.append(.skipped(fromPageIndex: pageIndex))
     }
 }
 

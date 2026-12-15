@@ -41,6 +41,7 @@ struct ProductHotKeyTests {
             ("SETTINGS-KEY-01 editing completion and cancellation require a fresh down edge", testHeldEditingBoundary),
             ("SETTINGS-KEY-02 local candidates and reordered native repeats cannot escape editing", testLocalCandidateRepeat),
             ("SETTINGS-KEY-03 a held unregistered candidate never replaces the effective key", testHeldRegistration),
+            ("SETTINGS-KEY-04 recommended keys apply only on request, only to unset roles, and report conflicts", testRecommendedChords),
             ("SETTINGS-KEY-04 native edge normalization survives stale release and registration changes", testNativeEdgeNormalization),
             ("M7-KEY-01 recording role routes, persists and rejects duplicates independently", testRecordingRole)
         ]
@@ -692,7 +693,7 @@ struct ProductHotKeyTests {
         try expect(controller.setRecordingChord(third), "Recording key could not be set again")
         controller.stop()
         try expect(backend.registrations.isEmpty && controller.activeRecordingChord == nil
-                   && controller.statusText(for: .recording) == "録画キーを停止しました", "Stop left the recording key registered")
+                   && controller.statusText(for: .recording) == "録画キーを止めました", "Stop left the recording key registered")
 
         // Corrupted preferences: the earlier role keeps a duplicate, the recording wish stays visible.
         recordingStore.saveChord(second)
@@ -991,6 +992,45 @@ struct ProductHotKeyTests {
     }
 
     @MainActor
+    static func testRecommendedChords() throws {
+        // Nothing is registered until the user asks.
+        let idle = Harness()
+        idle.controller.start()
+        try expect(idle.controller.desiredChord == nil && idle.controller.desiredCollectionChord == nil
+                   && idle.backend.attemptedChords.isEmpty, "Recommended keys were applied without a request")
+
+        // An explicit request sets both unset roles to the documented recommendation.
+        let outcome = idle.controller.applyRecommendedChords()
+        try expect(outcome.applied == [.single, .collection] && outcome.failure == nil
+                   && idle.controller.desiredChord == CaptureHotKeyRole.single.recommendedChord
+                   && idle.controller.desiredCollectionChord == CaptureHotKeyRole.collection.recommendedChord
+                   && idle.controller.desiredRecordingChord == nil,
+                   "The recommended keys were not applied to the unset roles only")
+        try expect(idle.store.chord == CaptureHotKeyRole.single.recommendedChord
+                   && idle.collectionStore.chord == CaptureHotKeyRole.collection.recommendedChord,
+                   "The recommended keys were not persisted")
+        idle.controller.stop()
+
+        // A key the user already chose is never replaced.
+        let chosen = Harness(saved: first)
+        chosen.controller.start()
+        let kept = chosen.controller.applyRecommendedChords()
+        try expect(kept.applied == [.collection] && chosen.controller.desiredChord == first && chosen.store.chord == first,
+                   "An existing key was replaced by the recommendation")
+        chosen.controller.stop()
+
+        // A registration failure is reported and the role stays unset instead of being forced.
+        let blocked = Harness()
+        blocked.controller.start()
+        if let single = CaptureHotKeyRole.single.recommendedChord { blocked.backend.registerFailuresForChord[single] = 1 }
+        let failed = blocked.controller.applyRecommendedChords()
+        try expect(failed.failure != nil && !failed.applied.contains(.single)
+                   && blocked.controller.desiredChord == nil && blocked.store.chord == nil,
+                   "A conflicting recommended key was forced or persisted")
+        blocked.controller.stop()
+    }
+
+    @MainActor
     static func testHeldRegistration() throws {
         for role in CaptureHotKeyRole.allCases {
             let h = Harness(saved: first, savedCollection: second)
@@ -1003,7 +1043,7 @@ struct ProductHotKeyTests {
             try expect(h.backend.attemptedChords == attempts && h.backend.registrations == registrations
                        && h.store.chord == first && h.collectionStore.chord == second,
                        "Held candidate changed the effective or persisted setting")
-            try expect(h.controller.statusText(for: role).contains("キーを離して"), "Held candidate did not explain recovery")
+            try expect(h.controller.statusText(for: role).contains("キーから指を離して"), "Held candidate did not explain recovery")
             h.backend.heldKeyCodes.remove(third.keyCode)
             try expect(h.controller.setChord(third, for: role), "Released candidate could not be explicitly registered")
             h.controller.settingsInteractionBlocked = false

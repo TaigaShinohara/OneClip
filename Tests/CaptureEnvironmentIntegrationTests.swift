@@ -419,7 +419,7 @@ struct CaptureEnvironmentIntegrationTests {
             h.singleWriter.accepts = false
             h.begin(.single); try h.select(.single); await h.single.waitForWorker()
             h.emit(.displayChanged)
-            let notice = "画面の構成が変わったため、未コピーの画像を破棄しました"
+            let notice = "ディスプレイの接続や設定が変わったため、コピーできていなかった画像が消えました。もう一度、範囲を選んでください"
             try expect(h.single.lossNotice == notice && h.single.statusText == notice,
                        "A discarded single image was not reported")
             h.emit(.systemSleep)
@@ -428,7 +428,7 @@ struct CaptureEnvironmentIntegrationTests {
             h.begin(.single)
             try expect(h.single.lossNotice == nil, "A new capture kept the old loss notice")
             h.emit(.systemSleep)
-            try expect(h.single.statusText == "利用状態が変わったため中止しました" && h.single.lossNotice == nil,
+            try expect(h.single.statusText == "Macがスリープしたため、撮影をやめました。もう一度範囲を選んでください" && h.single.lossNotice == nil,
                        "A cancelled selection was not reported as cancelled only")
         }
         // The failing poll delivers the event before the caller's own environment message.

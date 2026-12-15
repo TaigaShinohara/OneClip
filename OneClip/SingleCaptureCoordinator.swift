@@ -18,10 +18,20 @@ enum CaptureEnvironmentEvent: String, CaseIterable {
     case consoleUserChanged = "コンソールユーザー変更"
     case consoleUserUnavailable = "コンソールユーザー利用不可"
 
-    /// 破棄の案内に使う理由。画面の内容は含めない。
+    /// 消えた理由の案内に使う、日常の言葉の理由。画面の内容は含めない。
     var lossReason: String {
-        self == .displayChanged ? "画面の構成が変わったため" : "利用状態が変わったため"
+        switch self {
+        case .systemSleep: "Macがスリープしたため"
+        case .displaySleep: "ディスプレイがスリープしたため"
+        case .displayChanged: "ディスプレイの接続や設定が変わったため"
+        case .protectedDataUnavailable: "画面がロックされたため"
+        case .sessionResigned, .consoleSessionChanged, .consoleSessionUnavailable,
+             .consoleUserChanged, .consoleUserUnavailable: "ロックやユーザーの切り替えがあったため"
+        }
     }
+
+    /// 理由を特定できない時の言い方。
+    static let unspecifiedLossReason = "スリープやロックなどで画面の状態が変わったため"
 }
 
 enum CapturePermissionStatus: String {
@@ -40,8 +50,8 @@ struct SingleCaptureProblem: Equatable {
     var title: String {
         switch stage {
         case .selection: return "撮影を始められませんでした"
-        case .capture: return "画像を取得できませんでした"
-        case .encoding: return "画像を準備できませんでした"
+        case .capture: return "画面を撮影できませんでした"
+        case .encoding: return "画像を仕上げられませんでした"
         case .clipboard: return "画像をコピーできませんでした"
         }
     }
@@ -85,7 +95,7 @@ protocol SingleCaptureInterface: AnyObject {
 extension SingleCaptureInterface {
     func settingsCaptureScope(for selection: CaptureSelection) throws -> SettingsCaptureScope? { nil }
     var captureEntryBlocked: Bool { false }
-    var captureEnvironmentStatus: String { "利用状態を確認できません。復帰後にもう一度選んでください" }
+    var captureEnvironmentStatus: String { "今は画面の状態を確認できません。画面が使える状態に戻ってから、もう一度お試しください" }
     func validateCaptureEnvironment() -> Bool { true }
     func prepareCaptureEnvironment() -> Bool { validateCaptureEnvironment() }
     func showCaptureGuide(started: @escaping @MainActor () -> Void,
@@ -93,7 +103,7 @@ extension SingleCaptureInterface {
     func hideCaptureGuide() {}
     func focusCapturePrompt() {}
     var captureBlockedExplanation: String {
-        "表示中の画面や処理を終えてから、もう一度選んでください"
+        "今開いている画面や処理が終わってから、もう一度お試しください"
     }
 }
 
@@ -176,7 +186,7 @@ final class SingleCaptureCoordinator: ObservableObject {
     @Published private(set) var statusText = SingleCaptureCoordinator.initialStatusText
     // Results and invalidation notices can remain relevant after returning to idle.
     var hasStatusNotice: Bool { statusText != Self.initialStatusText }
-    @Published private(set) var permissionMessage = "選んだ範囲をコピーするために必要です。"
+    @Published private(set) var permissionMessage = "選んだ範囲を画像にするために、macOSの画面収録の許可が必要です。"
     @Published private(set) var permissionStatus = CapturePermissionStatus.notChecked
     @Published private(set) var problem: SingleCaptureProblem?
     /// 失効で未コピー画像を破棄した案内。次の撮影か、利用者が閉じるまで残す。
@@ -185,7 +195,7 @@ final class SingleCaptureCoordinator: ObservableObject {
     /// 再コピー中だけ保持する直前の失敗内容。取消で画像を保持したまま戻すために使う。
     @Published private var retryingProblem: SingleCaptureProblem?
     var isRetryingCopy: Bool { retryingProblem != nil }
-    static let stalledCancellationText = "画面の取得が応答していません。続く場合はOneClipを終了して開き直してください"
+    static let stalledCancellationText = "画面の撮影が止まっています。しばらく待っても変わらない時は、OneClipを終了してからもう一度開いてください"
 
     #if DEBUG
     // Fixed, in-memory test facts only. No screen contents, ranges or event history.
@@ -301,16 +311,17 @@ final class SingleCaptureCoordinator: ObservableObject {
         guard validateEnvironment(startIfNeeded: true) else { return }
         guard !hasRetainedImage else { interface.showProblem(activate: true); return }
         guard prepareExternalCapture() else {
-            statusText = "まとめ撮りの確認中のため、範囲をコピーを始められません。先にまとめ撮りの操作を終えてください"
-            interface.showFeedback("まとめ撮りの確認を先に終えてください")
+            statusText = "集めてコピーの確認中のため、範囲をコピーを始められません。先に集めてコピーの操作を終えてください"
+            interface.showFeedback("先に集めてコピーの確認を終えてください")
             return
         }
         if rememberOrigin { interface.rememberExternalApplication() }
-        guard preferences.hasSeenCaptureGuide else {
+        // 初回の案内（または「あとで」）を済ませていれば、撮影前に案内を挟まず許可・範囲選択へ進む。
+        guard preferences.hasSeenCaptureGuide || preferences.hasSeenWelcome else {
             let identifier = UUID()
             operationID = identifier
             phase = .onboarding
-            statusText = "範囲コピーの使い方を確認してください"
+            statusText = "はじめての案内を確認してください"
             interface.showCaptureGuide(started: { [weak self] in
                 guard let self, self.phase == .onboarding, self.operationID == identifier,
                       !self.isStopping else { return }
@@ -328,18 +339,18 @@ final class SingleCaptureCoordinator: ObservableObject {
         }
         problem = nil
         interface.hideProblem()
-        guard protectedDataCheck() else { invalidate(message: "画面を利用できません。解除後にもう一度選んでください。"); return }
+        guard protectedDataCheck() else { invalidate(message: "画面がロックされているため、撮影できません。ロックを解除してから、もう一度お試しください。"); return }
         guard observePermission() else {
             permissionMessage = permissionStatus == .noLongerAvailable
-                ? "以前の許可を確認できません。システム設定でOneClipを確認してください。"
-                : "選んだ範囲をコピーするために必要です。"
+                ? "画面収録の許可が、前回から変わったようです。システム設定の「画面収録」でOneClipをオンにしてください。"
+                : "選んだ範囲を画像にするために、macOSの画面収録の許可が必要です。"
             phase = .permission
-            statusText = "画面収録の許可を確認してください"
+            statusText = "画面収録の許可が必要です"
             interface.showPermission()
             return
         }
         guard interface.prepareForSelection() else {
-            fail("別の検証処理が終了してから、もう一度選んでください。", stage: .selection)
+            fail("ほかの処理が終わってから、もう一度お試しください。", stage: .selection)
             return
         }
         do {
@@ -352,7 +363,7 @@ final class SingleCaptureCoordinator: ObservableObject {
             operationID = identifier
             problem = nil
             phase = .selecting
-            statusText = "ドラッグで範囲を選択・Escで取消"
+            statusText = "ドラッグで範囲を囲みます。Escで取り消せます"
             interface.showSelection(on: display, selected: { [weak self] selection in
                 self?.confirm(selection, operationID: identifier)
             }, cancelled: { [weak self] in
@@ -360,7 +371,7 @@ final class SingleCaptureCoordinator: ObservableObject {
                 self?.cancel()
             })
         } catch {
-            fail("選択する画面を確認できません。画面の内側で、もう一度選んでください。", stage: .selection)
+            fail("撮影する画面を特定できませんでした。画面の内側で、もう一度範囲を選んでください。", stage: .selection)
         }
     }
 
@@ -371,22 +382,22 @@ final class SingleCaptureCoordinator: ObservableObject {
         _ = permissionRequest() // Only this explicit button can request OS permission.
         permissionMessage = observePermission()
             ? "許可を確認できました。範囲を選べます。"
-            : "まだ許可を確認できません。システム設定でOneClipをオンにしてください。"
+            : "まだ許可が確認できません。システム設定の「画面収録」でOneClipをオンにしてください。"
     }
 
     /// App activation refreshes the status only; capture and the OS request remain explicit actions.
     func refreshPermissionStatus() {
         guard phase == .permission, !isStopping, validateEnvironment() else { return }
         permissionMessage = observePermission()
-            ? "許可を確認できました。「範囲を選ぶ」で進めます。"
-            : "まだ許可を確認できません。設定後にもう一度確認してください。"
+            ? "許可を確認できました。「範囲を選ぶ」を押してください。"
+            : "まだ許可が確認できません。設定を変えたあと、もう一度「許可を確認」を押してください。"
     }
 
     func retryPermission() {
         guard phase == .permission, !isStopping, !interface.captureEntryBlocked else { return }
         guard validateEnvironment() else { return }
         guard observePermission() else {
-            permissionMessage = "まだ許可を確認できません。設定後にもう一度確認してください。"
+            permissionMessage = "まだ許可が確認できません。設定を変えたあと、もう一度「許可を確認」を押してください。"
             return
         }
         interface.hidePermission()
@@ -408,14 +419,14 @@ final class SingleCaptureCoordinator: ObservableObject {
             retryingProblem = nil
             worker?.cancel()
             problem = SingleCaptureProblem(stage: previous.stage,
-                                           message: "再コピーを取り消しました。取得画像は保持しています。",
+                                           message: "再コピーをやめました。撮った画像はまだ残っています。もう一度コピーするか、画像を消すか選んでください。",
                                            clipboardMayHaveChanged: previous.clipboardMayHaveChanged)
             phase = .failure
-            statusText = "未コピーの画像があります"
-            interface.showFeedback("再コピーを取り消しました。画像は保持しています")
+            statusText = "コピーできていない画像があります"
+            interface.showFeedback("再コピーをやめました。画像はまだ残っています")
             return
         }
-        invalidate(message: worker == nil ? "取り消しました。コピーしていません" : "取り消しています…")
+        invalidate(message: worker == nil ? "やめました。コピーはしていません" : "やめています…")
         if interface.isOneClipActive { interface.returnToExternalApplication() }
     }
 
@@ -466,7 +477,7 @@ final class SingleCaptureCoordinator: ObservableObject {
             switch phase {
             case .idle, .cancelling: message = statusText
             case .failure: message = Self.initialStatusText
-            default: message = event.lossReason + "中止しました"
+            default: message = event.lossReason + "、撮影をやめました。もう一度範囲を選んでください"
             }
         }
         invalidate(message: message)
@@ -476,7 +487,7 @@ final class SingleCaptureCoordinator: ObservableObject {
 
     @discardableResult private func recordLoss(reason: String) -> String? {
         guard hasRetainedImage else { return nil }
-        let notice = reason + "、未コピーの画像を破棄しました"
+        let notice = reason + "、コピーできていなかった画像が消えました。もう一度、範囲を選んでください"
         lossNotice = notice
         return notice
     }
@@ -512,7 +523,7 @@ final class SingleCaptureCoordinator: ObservableObject {
 
     func discard() {
         guard !isWorking else { return }
-        invalidate(message: "画像を破棄しました。コピーしていません")
+        invalidate(message: "画像を消しました。コピーはしていません")
         if interface.isOneClipActive { interface.returnToExternalApplication() }
     }
 
@@ -535,14 +546,14 @@ final class SingleCaptureCoordinator: ObservableObject {
         interface.hidePermission()
         if hasRetainedImage {
             phase = .failure
-            statusText = "未コピーの画像があります"
+            statusText = "コピーできていない画像があります"
             if problem == nil {
-                problem = SingleCaptureProblem(stage: .encoding, message: "処理を取り消しました。取得画像を保持しています。", clipboardMayHaveChanged: false)
+                problem = SingleCaptureProblem(stage: .encoding, message: "処理をやめました。撮った画像はまだ残っています。もう一度コピーするか、画像を消すか選んでください。", clipboardMayHaveChanged: false)
             }
         } else {
             phase = worker == nil ? .idle : .cancelling
             // A cancelled quit must not leave a stale "capturing/selecting" notice behind.
-            statusText = worker == nil ? Self.initialStatusText : "取り消しています…"
+            statusText = worker == nil ? Self.initialStatusText : "やめています…"
         }
         retryingProblem = nil
         watchStalledCancellation()
@@ -554,13 +565,13 @@ final class SingleCaptureCoordinator: ObservableObject {
         guard phase == .selecting, self.operationID == identifier else { return }
         // 選択画面は確定後の入力を受け付けないため、ここから先は必ず閉じて結果を示す。
         guard worker == nil, !interface.captureEntryBlocked, selection.display == selectionDisplay else {
-            fail("ほかの操作と重なったため、撮影せずに中止しました。もう一度選んでください。", stage: .selection)
+            fail("ほかの操作と重なったため、撮影をやめました。もう一度範囲を選んでください。", stage: .selection)
             return
         }
         guard validateEnvironment(), self.operationID == identifier else { return }
         let geometry: RegionCapturePlan
         do { geometry = try RegionGeometry.plan(selection: selection, filterScale: selection.display.scale) }
-        catch { fail("範囲を確認できません。もう一度選んでください。", stage: .selection); return }
+        catch { fail("選んだ範囲を確認できませんでした。もう一度範囲を選んでください。", stage: .selection); return }
         let budget: CaptureImageBudgetContext
         let ownedReservation: Int
         do {
@@ -578,11 +589,11 @@ final class SingleCaptureCoordinator: ObservableObject {
         let settings: SettingsCaptureScope?
         do { settings = try interface.settingsCaptureScope(for: selection) }
         catch {
-            fail("設定画面が変わりました。もう一度範囲を選んでください。", stage: .selection)
+            fail("設定の画面が動いたため、撮影をやめました。もう一度範囲を選んでください。", stage: .selection)
             return
         }
         guard interface.hideSelection() else {
-            fail("選択画面を閉じられませんでした。撮影せずに中止しました。", stage: .selection)
+            fail("範囲を選ぶ画面を閉じられなかったため、撮影をやめました。もう一度お試しください。", stage: .selection)
             return
         }
         #if DEBUG
@@ -604,9 +615,9 @@ final class SingleCaptureCoordinator: ObservableObject {
         guard workSlot.acquire(identifier, securityTrace: securityTrace, mode: .single) else {
             // Never leave the selection or retry in a silent dead end.
             if existing == nil {
-                fail("ほかの処理が終わっていないため、撮影を始められませんでした。少し待ってからもう一度お試しください。", stage: .selection)
+                fail("ほかの処理がまだ終わっていないため、撮影を始められませんでした。少し待ってから、もう一度お試しください。", stage: .selection)
             } else {
-                statusText = "ほかの処理が終わるまで再コピーを待っています"
+                statusText = "ほかの処理が終わるまで、再コピーを待っています"
                 interface.showProblem(activate: true)
             }
             return
@@ -615,7 +626,7 @@ final class SingleCaptureCoordinator: ObservableObject {
         isWorking = true
         problem = nil
         phase = existing == nil ? .capturing : .encoding
-        statusText = existing == nil ? "画像を取得しています…" : "画像を準備しています…"
+        statusText = existing == nil ? "画面を撮影しています…" : "画像を仕上げています…"
         worker = Task { [weak self, workSlot, securityTrace] in
             securityTrace.record(.workerStarted, mode: .single)
             defer {
@@ -632,8 +643,8 @@ final class SingleCaptureCoordinator: ObservableObject {
                 self.stallWatch = nil
                 if self.phase == .cancelling {
                     self.phase = .idle
-                    if self.statusText == "取り消しています…" || self.statusText == Self.stalledCancellationText {
-                        self.statusText = "取り消しました。コピーしていません"
+                    if self.statusText == "やめています…" || self.statusText == Self.stalledCancellationText {
+                        self.statusText = "やめました。コピーはしていません"
                     }
                 }
             }
@@ -658,7 +669,7 @@ final class SingleCaptureCoordinator: ObservableObject {
                 securityTrace.record(.resultAdopted, mode: .single, phase: .capturing)
                 if existing == nil { self.captureResultID = UUID() }
                 self.phase = .encoding
-                self.statusText = "画像を準備しています…"
+                self.statusText = "画像を仕上げています…"
                 let data: Data
                 let encodingPlan = try self.singleImagePlan(for: asset)
                 self.workerImageBytes = encodingPlan.estimatedPeakBytes - encodingPlan.retainingExtraBytes
@@ -696,14 +707,14 @@ final class SingleCaptureCoordinator: ObservableObject {
                     self.phase = .idle
                     self.statusText = "コピーしました"
                     self.interface.hideProblem()
-                    let text = self.preferences.hasSeenPasteHint ? "コピーしました" : "コピーしました。Command + Vで貼り付けられます"
+                    let text = self.preferences.hasSeenPasteHint ? "コピーしました" : "コピーしました。貼りたい所で、⌘と Vを同時に押してください"
                     self.preferences.hasSeenPasteHint = true
                     if self.onCaptureResult == nil { self.interface.showFeedback(text) }
                     if self.interface.isOneClipActive { self.interface.returnToExternalApplication() }
                 } else {
                     let conflict = result.code == .conflictBeforePrepare || result.code == .conflictAfterPrepare
-                    self.fail(conflict ? "ほかのコピーと重なったため、画像をコピーしませんでした。取得画像は保持しています。"
-                                       : "画像をコピーできませんでした。取得画像は保持しています。",
+                    self.fail(conflict ? "ほかのコピーと重なったため、画像をコピーできませんでした。撮った画像は残っているので、もう一度コピーしてください。"
+                                       : "画像をコピーできませんでした。撮った画像は残っているので、もう一度コピーしてください。",
                               clipboardMayHaveChanged: result.prepared, stage: .clipboard)
                 }
                 self.onCaptureResult?(data, result.writeAccepted, self.captureResultID)
@@ -711,29 +722,29 @@ final class SingleCaptureCoordinator: ObservableObject {
                 guard self.operationID == identifier, !self.isStopping else { return }
                 guard self.validateEnvironment(), self.operationID == identifier else { return }
                 if !self.protectedDataCheck() {
-                    self.recordLoss(reason: "利用状態が変わったため")
-                    self.invalidate(message: "利用状態が変わったため中止しました。もう一度選んでください。")
+                    self.recordLoss(reason: CaptureEnvironmentEvent.unspecifiedLossReason)
+                    self.invalidate(message: CaptureEnvironmentEvent.unspecifiedLossReason + "、撮影をやめました。もう一度範囲を選んでください。")
                     return
                 }
                 if !self.observePermission() {
-                    self.recordLoss(reason: "画面収録の許可を確認できなくなったため")
-                    self.invalidate(message: "画面収録の許可を確認できなくなったため中止しました。メニューから許可を確認し直してください。")
+                    self.recordLoss(reason: "画面収録の許可が確認できなくなったため")
+                    self.invalidate(message: "画面収録の許可が確認できなくなったため、撮影をやめました。もう一度範囲を選び、許可を確認してください。")
                     return
                 }
                 let message: String
                 if self.isImageBudgetFailure(error) {
                     message = self.budgetFailureMessage(retainingImage: self.hasRetainedImage)
                 } else if self.hasRetainedImage {
-                    message = "画像の準備ができませんでした。取得画像は保持しています。再コピーを試すか、破棄できます。"
+                    message = "画像を仕上げられませんでした。撮った画像は残っているので、もう一度コピーするか、画像を消してやり直してください。"
                 } else if let failure = error as? ScreenshotError {
                     switch failure {
-                    case .practiceUnavailable: message = "練習画面の内側で範囲を選んでください。画面を動かした場合は選び直してください。"
-                    case .settingsUnavailable: message = "設定画面が変わったため取得を中止しました。もう一度範囲を選んでください。"
-                    case .displayChanged: message = "画面の構成が変わったため取得を中止しました。もう一度選んでください。"
-                    case .imageLimitExceeded: message = "画像の大きさが上限を超えます。小さい範囲を選んでください。"
-                    default: message = "画像を取得できませんでした。もう一度範囲を選んでください。"
+                    case .practiceUnavailable: message = "練習画面の内側で範囲を選んでください。画面を動かした時は、選び直してください。"
+                    case .settingsUnavailable: message = "設定の画面が動いたため、撮影をやめました。もう一度範囲を選んでください。"
+                    case .displayChanged: message = "ディスプレイの接続や設定が変わったため、撮影をやめました。もう一度範囲を選んでください。"
+                    case .imageLimitExceeded: message = "範囲が大きすぎて扱えません。もう少し小さい範囲を選んでください。"
+                    default: message = "画面を撮影できませんでした。もう一度範囲を選んでください。"
                     }
-                } else { message = "画像を取得できませんでした。もう一度範囲を選んでください。" }
+                } else { message = "画面を撮影できませんでした。もう一度範囲を選んでください。" }
                 self.fail(message, stage: self.hasRetainedImage ? .encoding : .capture)
             }
         }
@@ -759,8 +770,8 @@ final class SingleCaptureCoordinator: ObservableObject {
 
     private func budgetFailureMessage(retainingImage: Bool) -> String {
         retainingImage
-            ? "画像の大きさ、または収集中の素材を含む画像バッファが上限を超えます。取得画像と収集中の素材は保持しています。再コピーを試すか、この画像を破棄して小さい範囲を選んでください。"
-            : "画像の大きさ、または収集中の素材を含む画像バッファが上限を超えます。収集中の素材は保持しています。小さい範囲を選んでください。"
+            ? "画像が大きすぎて、集めている画像と合わせると扱えません。集めた画像と今の画像はそのまま残っています。もう一度コピーするか、この画像を消して小さい範囲を選んでください。"
+            : "画像が大きすぎて、集めている画像と合わせると扱えません。集めた画像はそのまま残っています。もう少し小さい範囲を選んでください。"
     }
 
     private func isImageBudgetFailure(_ error: any Error) -> Bool {
@@ -777,7 +788,7 @@ final class SingleCaptureCoordinator: ObservableObject {
         let available = startIfNeeded ? interface.prepareCaptureEnvironment() : interface.validateCaptureEnvironment()
         guard available else {
             // Never turn a session-fence failure into an image-retaining retry problem.
-            recordLoss(reason: "利用状態が変わったため")
+            recordLoss(reason: CaptureEnvironmentEvent.unspecifiedLossReason)
             invalidate(message: interface.captureEnvironmentStatus)
             return false
         }
@@ -802,7 +813,7 @@ final class SingleCaptureCoordinator: ObservableObject {
         _ = interface.hideSelection()
         problem = SingleCaptureProblem(stage: stage, message: message, clipboardMayHaveChanged: clipboardMayHaveChanged)
         phase = .failure
-        statusText = hasRetainedImage ? "未コピーの画像があります" : stage == .selection ? "撮影を始められませんでした" : "取得できませんでした"
+        statusText = hasRetainedImage ? "コピーできていない画像があります" : stage == .selection ? "撮影を始められませんでした" : "撮影できませんでした"
         interface.showProblem(activate: false)
     }
 }

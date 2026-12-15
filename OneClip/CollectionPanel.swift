@@ -110,9 +110,9 @@ final class CollectionPanelController: NSObject, NSWindowDelegate {
         }
         let session = coordinator.sessionID
         let revision = coordinator.revision
-        presentConfirmation(title: "集めた素材をすべて破棄しますか？",
-                            message: "破棄すると元に戻せません。クリップボードの内容は変更しません。",
-                            keepTitle: "続ける", deleteTitle: "すべて破棄") { [weak coordinator] answer in
+        presentConfirmation(title: "集めた画像をすべて消しますか？",
+                            message: "消した画像は元に戻せません。クリップボードの内容は変わりません。",
+                            keepTitle: "消さずに続ける", deleteTitle: "すべて消す") { [weak coordinator] answer in
             let confirmed = answer && session != nil && coordinator?.sessionID == session
                 && coordinator?.revision == revision
             if confirmed { coordinator?.discard() }
@@ -130,9 +130,9 @@ final class CollectionPanelController: NSObject, NSWindowDelegate {
         guard coordinator.needsEndConfirmation else { coordinator.beginNewSession(); return }
         let session = coordinator.sessionID
         let revision = coordinator.revision
-        presentConfirmation(title: "今のまとめを終了して、新しく始めますか？",
-                            message: "今の素材は破棄されます。未コピーの素材や、前回コピー後の変更は元に戻せません。クリップボードの内容は変更しません。",
-                            keepTitle: "今のまとめを続ける", deleteTitle: "終了して新しく開始") { [weak coordinator] answer in
+        presentConfirmation(title: "今の画像を消して、最初から集め直しますか？",
+                            message: "集めた画像は消えます。まだコピーしていない画像や、コピー後に変えた分は元に戻せません。クリップボードの内容は変わりません。",
+                            keepTitle: "今の画像を続ける", deleteTitle: "消して最初から集める") { [weak coordinator] answer in
             guard answer, session != nil, coordinator?.sessionID == session,
                   coordinator?.revision == revision else { return }
             coordinator?.beginNewSession(discardConfirmed: true)
@@ -144,10 +144,10 @@ final class CollectionPanelController: NSObject, NSWindowDelegate {
               let target = coordinator.deletionTarget(assetID: assetID),
               let item = coordinator.items.first(where: { $0.id == assetID }) else { return }
         let index = item.index
-        presentConfirmation(title: "素材\(index + 1)を削除しますか？",
-                            message: "削除した素材は元に戻せません。撮り直せない場合があります。他の素材は残ります。",
-                            keepTitle: "残す", deleteTitle: "素材\(index + 1)を削除",
-                            image: item.image, imageLabel: "削除する素材\(index + 1)") { [weak self, weak coordinator] answer in
+        presentConfirmation(title: "\(index + 1)枚目の画像を削除しますか？",
+                            message: "削除した画像は元に戻せません。同じ画面をもう一度撮れないことがあります。ほかの画像は残ります。",
+                            keepTitle: "残す", deleteTitle: "\(index + 1)枚目を削除",
+                            image: item.image, imageLabel: "削除する\(index + 1)枚目の画像") { [weak self, weak coordinator] answer in
             guard let self, let coordinator, self.window?.isVisible == true,
                   coordinator.sessionID == target.sessionID, coordinator.revision == target.revision else { return }
             let deleted = answer && coordinator.delete(target)
@@ -362,7 +362,7 @@ struct CollectionPanelView: View {
                 Label(message, systemImage: "pause.circle")
                     .font(.callout).lineSpacing(3)
                     .fixedSize(horizontal: false, vertical: true)
-                Button("単発の画像を確認…") { coordinator.recoverExternalOperation() }
+                Button("範囲をコピーの画像を確認…") { coordinator.recoverExternalOperation() }
             }
             .oneClipCard(padding: 12)
         }
@@ -373,18 +373,18 @@ struct CollectionPanelView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 12) {
                     externalOperationNotice
-                    Label("素材は破棄されました", systemImage: "exclamationmark.triangle")
+                    Label("集めた画像が消えました", systemImage: "exclamationmark.triangle")
                         .font(.headline)
                     Text(notice).font(.callout).lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("以前の素材は使えません。利用できる状態で、新しく範囲を選んでください。")
+                    Text("消えた画像はもう使えません。もう一度、範囲を選んで集めてください。")
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 .oneClipCard(padding: 16)
             }
             HStack {
-                Button("新しく始める") { coordinator.beginNewSession() }
+                Button("最初から集める") { coordinator.beginNewSession() }
                     .buttonStyle(.borderedProminent)
                 Spacer(minLength: 0)
                 Button("閉じる") { CollectionPanelController.shared.closePanel() }
@@ -399,9 +399,9 @@ struct CollectionPanelView: View {
                 HStack(alignment: .top, spacing: 10) {
                     CollectionSourceImage(image: item.image, securityTrace: coordinator.securityTrace)
                         .frame(width: 72, height: 58)
-                        .accessibilityLabel("素材\(item.index + 1)の小画像")
+                        .accessibilityLabel("\(item.index + 1)枚目の画像のサムネイル")
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("素材\(item.index + 1)").font(.body.weight(.semibold))
+                        Text("\(item.index + 1)枚目の画像").font(.body.weight(.semibold))
                         Text("\(item.width) × \(item.height) px")
                             .font(.caption).foregroundStyle(.secondary)
                         DisclosureGroup("詳細") {
@@ -414,16 +414,16 @@ struct CollectionPanelView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                     VStack(alignment: .trailing, spacing: 8) {
-                        Button("撮り直し") { coordinator.replace(assetID: item.id) }
+                        Button("撮り直す") { coordinator.replace(assetID: item.id) }
                             .focused($focusedAction, equals: "replace-\(item.id)")
-                            .accessibilityLabel("素材\(item.index + 1)を撮り直す")
+                            .accessibilityLabel("\(item.index + 1)枚目の画像を撮り直す")
                         Button("削除…") {
                             CollectionPanelController.shared.requestDelete(assetID: item.id) { deleted in
                                 focusedAction = deleted ? "add" : "delete-\(item.id)"
                             }
                         }
                         .focused($focusedAction, equals: "delete-\(item.id)")
-                        .accessibilityLabel("素材\(item.index + 1)の削除を確認。元に戻せません")
+                        .accessibilityLabel("\(item.index + 1)枚目の画像の削除を確認。元に戻せません")
                     }
                 }
                 .disabled(!coordinator.canEdit)
@@ -433,8 +433,8 @@ struct CollectionPanelView: View {
                 HStack(spacing: 14) {
                     OneClipBadge(systemName: "plus.viewfinder", tone: .collection, size: 40)
                     VStack(alignment: .leading, spacing: 5) {
-                        Text("最初の素材を追加").font(.headline)
-                        Text("「追加」で、まとめたい範囲を選べます。")
+                        Text("最初の画像を追加").font(.headline)
+                        Text("「追加」を押して、集めたい範囲を選んでください。")
                             .font(.callout).foregroundStyle(.secondary)
                     }
                 }
@@ -448,7 +448,7 @@ struct CollectionPanelView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("完成プレビュー").font(.callout.weight(.semibold))
+                    Text("完成画像（これがコピーされます）").font(.callout.weight(.semibold))
                     Text("\(plan.width) × \(plan.height) px").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 6)
@@ -494,18 +494,18 @@ struct CollectionPanelView: View {
         VStack(alignment: .leading, spacing: 14) {
             if let pending = coordinator.pendingReplacement {
                 let image = showReplacementCandidate ? pending.candidate.image : pending.original.image
-                let label = showReplacementCandidate ? "新しい候補" : "現在の素材"
+                let label = showReplacementCandidate ? "撮り直した画像" : "今の画像"
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
                         externalOperationNotice
                         if hasStatus { statusNotice }
                         VStack(alignment: .leading, spacing: 8) {
-                            Text("素材\(pending.index + 1)の撮り直しを確認").font(.headline)
-                            Text("採用するまで現在の素材は変わりません。")
+                            Text("\(pending.index + 1)枚目の撮り直しを確認").font(.headline)
+                            Text("差し替えるまで、今の画像は変わりません。")
                                 .font(.caption).foregroundStyle(.secondary)
                             Picker("比較する画像", selection: $coordinator.replacementShowsCandidate) {
-                                Text("現在の素材").tag(false)
-                                Text("新しい候補").tag(true)
+                                Text("今の画像").tag(false)
+                                Text("撮り直した画像").tag(true)
                             }
                             .pickerStyle(.segmented).labelsHidden()
                             .focused($focusedAction, equals: "comparison-image")
@@ -514,14 +514,14 @@ struct CollectionPanelView: View {
                         VStack(alignment: .leading, spacing: 8) {
                             Text("\(label)・\(image.width) × \(image.height) px")
                                 .font(.caption.weight(.semibold))
-                            Self.zoomPicker("候補画像の表示倍率", selection: $coordinator.replacementZoomPercent)
+                            Self.zoomPicker("撮り直した画像の表示倍率", selection: $coordinator.replacementZoomPercent)
                             .focused($focusedAction, equals: "comparison-zoom")
                             CollectionSourcePreview(image: image, zoomPercent: coordinator.replacementZoomPercent,
                                                     actions: replacementActions, securityTrace: coordinator.securityTrace)
                                 .frame(height: 230)
                                 .focusable(coordinator.replacementActualPixels)
                                 .focused($focusedAction, equals: "comparison-preview")
-                                .accessibilityLabel("素材\(pending.index + 1)の\(label)")
+                                .accessibilityLabel("\(pending.index + 1)枚目の\(label)")
                                 .accessibilityHint("100%では矢印で移動、Homeで先頭、Tabで画像から移動できます")
                                 .onKeyPress(keys: CollectionPreviewNavigation.keys) { press in
                                     guard let command = CollectionPreviewNavigation.command(for: press.key,
@@ -535,7 +535,7 @@ struct CollectionPanelView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .oneClipCard(padding: 14)
-                        Text("現在と候補を切り替えて確認し、下のボタンで決めてください。Escは現在の素材を残します。")
+                        Text("2つを切り替えて見比べて、下のボタンで選んでください。Escで今の画像を残します。")
                             .font(.caption).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -543,11 +543,11 @@ struct CollectionPanelView: View {
                 }
                 VStack(alignment: .leading, spacing: 10) {
                     HStack(spacing: 12) {
-                        Button("現在の素材を残す") { coordinator.keepOriginalReplacement(id: pending.id) }
+                        Button("今の画像を残す") { coordinator.keepOriginalReplacement(id: pending.id) }
                             .focused($focusedAction, equals: "keep-old")
                             .disabled(coordinator.isWorking)
                         Spacer(minLength: 0)
-                        Button("候補を採用") { coordinator.acceptReplacement(id: pending.id) }
+                        Button("この画像に差し替える") { coordinator.acceptReplacement(id: pending.id) }
                             .buttonStyle(.borderedProminent)
                             .focused($focusedAction, equals: "adopt-replacement")
                             .onKeyPress(.return) { .handled }
@@ -565,7 +565,7 @@ struct CollectionPanelView: View {
     private var actionFooter: some View {
         VStack(alignment: .leading, spacing: 10) {
             if !expanded && coordinator.assets.count == 4 {
-                Text("4枚までです。追加するには素材を削除するか、撮り直してください。")
+                Text("画像は4枚までです。追加するには、どれかを削除するか撮り直してください。")
                     .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 12) {
@@ -581,20 +581,20 @@ struct CollectionPanelView: View {
                         coordinator.copy(); return .handled
                     }
                 Spacer(minLength: 0)
-                Button("全体を破棄…") { CollectionPanelController.shared.requestClose() }
+                Button("すべて消す…") { CollectionPanelController.shared.requestClose() }
                     .disabled(!coordinator.canEndSession)
                     .focused($focusedAction, equals: "discard")
             }
             .controlSize(.large)
             if !expanded {
-                Button(coordinator.needsEndConfirmation ? "新しいまとめを開始…" : "新しいまとめを開始") {
+                Button(coordinator.needsEndConfirmation ? "最初から集め直す…" : "最初から集め直す") {
                     CollectionPanelController.shared.requestNewSession()
                 }
                 .disabled(!coordinator.canEdit)
                 .focused($focusedAction, equals: "new-session")
             }
             if coordinator.isWorking {
-                Button(coordinator.phase == .cancelling ? "取消処理を待っています…" : "処理を取り消す・素材は残す") {
+                Button(coordinator.phase == .cancelling ? "やめています。少し待ってください…" : "やめる（集めた画像は残ります）") {
                     coordinator.cancelOperation()
                 }
                 .disabled(!coordinator.canEndSession)

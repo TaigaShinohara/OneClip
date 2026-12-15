@@ -260,7 +260,7 @@ struct RecordingCoordinatorTests {
             try expect(h.coordinator.latestRecordingURL != nil, "recording kept")
             try expect(h.recorded.isEmpty, "editor is not opened while the session changes")
             try expect(h.interface.feedback.last?.contains("最新の録画を編集") == true, "menu route explained")
-            try expect(h.interface.feedback.last?.contains("利用状態") == true
+            try expect(h.interface.feedback.last?.contains("画面の状態") == true
                        && h.interface.feedback.last?.contains("録画を保存しました") == true, "reason and save shown")
         }
         pass("RC-05 environment changes cancel before recording and keep a started recording")

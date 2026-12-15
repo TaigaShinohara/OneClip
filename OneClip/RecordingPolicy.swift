@@ -125,7 +125,7 @@ enum RecordingStopReason: String, Equatable, Sendable {
         case .user: return nil
         case .durationLimit: return "最長の録画時間（5分）に達したため、録画を停止しました。"
         case .diskSpace: return "空き容量が少なくなったため、録画を停止しました。"
-        case .environmentChanged: return "利用状態や画面の構成が変わったため、録画を停止しました。"
+        case .environmentChanged: return "スリープやロックなどで画面の状態が変わったため、録画を停止しました。"
         case .sourceStopped: return "画面の取得が止まったため、録画を停止しました。"
         }
     }

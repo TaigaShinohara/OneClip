@@ -48,111 +48,140 @@ struct OneClipApp: App {
             if !lossNotices.isEmpty {
                 // 同じ失効で複数の持ち主が破棄しても、それぞれ失ったものを示す。
                 ForEach(lossNotices, id: \.self) { Text($0) }
-                Button("破棄の案内を閉じる") {
+                Button("このお知らせを閉じる") {
                     capture.acknowledgeLoss(); annotation.acknowledgeLoss(); result.acknowledgeLoss()
                 }
             }
             if result.hasPendingSave {
                 Text(result.message)
-                Button(result.isSaving ? "画像を保存中…" : "画像の保存を再試行") { result.retrySave() }.disabled(result.isSaving)
+                Button(result.isSaving ? "画像を保存しています…" : "もう一度保存する") { result.retrySave() }.disabled(result.isSaving)
                 Button("保存せずに続ける") { result.discardUnsaved() }.disabled(result.isSaving)
             }
-            Button { OneClipModeActions.single() } label: {
-                Label("範囲をコピー", systemImage: "viewfinder")
-            }
-                .disabled(!OneClipModeActions.canStartSingle)
-            if capture.phase == .onboarding || capture.phase == .permission {
-                Button(capture.phase == .onboarding ? "撮影の案内を表示…" : "画面収録の許可画面を表示…") {
-                    capture.showPendingPrompt()
+            // 撮影・画像・設定の3つに分ける。状況で増える項目は、先頭に理由を添える。
+            Section("撮影") {
+                Button { OneClipModeActions.single() } label: {
+                    Label("範囲をコピー", systemImage: "viewfinder")
+                }
+                    .disabled(!OneClipModeActions.canStartSingle)
+                if capture.phase == .onboarding || capture.phase == .permission {
+                    Button(capture.phase == .onboarding ? "撮影の案内が隠れています。表示する…" : "画面収録の許可画面が隠れています。表示する…") {
+                        capture.showPendingPrompt()
+                    }
+                }
+                if capture.isWorking || [.selecting, .onboarding, .permission].contains(capture.phase) {
+                    Button(capture.isRetryingCopy ? "再コピーをやめる" : "今の撮影をやめる") { capture.cancel() }
+                        .disabled(capture.phase == .writing)
+                }
+                if capture.problem != nil {
+                    Button(capture.hasRetainedImage ? "コピーできていない画像があります。確認する…" : "撮影がうまくいきませんでした。内容を確認する…") {
+                        capture.showCurrentProblem()
+                    }
+                }
+                Button { OneClipModeActions.collection() } label: {
+                    Label(OneClipModeActions.collectionEntryTitle, systemImage: "square.stack")
+                }
+                    .disabled(!OneClipModeActions.canStartCollection)
+                if collection.isActive {
+                    Text(collection.contentStatusText)
+                    Text(collection.statusText)
+                    Button("集めた画像を確認・編集…") { collection.showPanel() }
+                    if collection.isCopiedCurrent {
+                        Button("コピーした画像にもう1枚足す…") { collection.beginOrAdd() }.disabled(!collection.canAdd)
+                    }
+                    Button("最初から集め直す…") { OneClipModeActions.newCollection() }.disabled(!collection.canEdit)
+                    Button("集めてコピーを終える…") {
+                        collection.showPanel(); CollectionPanelController.shared.requestClose()
+                    }.disabled(!collection.canEndSession)
+                }
+                if let notice = collection.invalidationNotice {
+                    Text(notice)
+                    Button("集めた画像が消えた理由を確認…") { collection.showPanel() }
+                }
+                if collection.externalOperationBlocked(), collection.isActive {
+                    Text(collection.blockedOperationMessage ?? "範囲をコピーの途中のため、集めた画像は見るだけです")
+                    Button("範囲をコピーの画像を確認…") { capture.showCurrentProblem() }
+                        .disabled(capture.problem == nil)
+                }
+                if UnreleasedFeatures.isVisible {
+                    switch recording.phase {
+                    case .idle:
+                        Button { OneClipModeActions.recording() } label: {
+                            Label("範囲を録画…", systemImage: "record.circle")
+                        }
+                            .disabled(!recording.canBegin)
+                    case .permission:
+                        Button("録画の許可画面を表示…") { NativeCaptureInterface.shared.focusRecordingPermission() }
+                        Button("録画をやめる") { recording.cancel() }
+                    case .selecting, .countdown:
+                        Button("録画をやめる") { recording.cancel() }
+                    case .recording:
+                        Text("録画中 \(recording.elapsedText)")
+                        Button("録画を止める") { recording.stop() }
+                    case .finalizing:
+                        Text("録画を保存しています…")
+                    }
                 }
             }
-            if capture.isWorking || [.selecting, .onboarding, .permission].contains(capture.phase) {
-                Button(capture.isRetryingCopy ? "再コピーを取り消す" : "撮影を取り消す") { capture.cancel() }
-                    .disabled(capture.phase == .writing)
-            }
-            if capture.problem != nil {
-                Button(capture.hasRetainedImage ? "未コピーの画像を確認…" : "取得結果を確認…") { capture.showCurrentProblem() }
-            }
-            Button { OneClipModeActions.collection() } label: {
-                Label(OneClipModeActions.collectionEntryTitle, systemImage: "square.stack")
-            }
-                .disabled(!OneClipModeActions.canStartCollection)
-            if collection.isActive {
-                Text(collection.contentStatusText)
-                Text(collection.statusText)
-                Button("集めた素材を編集…") { collection.showPanel() }
-                if collection.isCopiedCurrent {
-                    Button("このまとめに追加…") { collection.beginOrAdd() }.disabled(!collection.canAdd)
+            Section("画像") {
+                Button("最新の画像にコメント・記号を追加…") { result.annotateLatest() }
+                    .disabled(result.latestURL == nil || result.isSaving || result.hasPendingSave)
+                if annotation.isOpen {
+                    Button("コメント・記号の編集画面を表示…") { annotation.show() }
                 }
-                Button("新しいまとめを開始…") { OneClipModeActions.newCollection() }.disabled(!collection.canEdit)
-                Button("まとめ撮りの編集を終了…") {
-                    collection.showPanel(); CollectionPanelController.shared.requestClose()
-                }.disabled(!collection.canEndSession)
-            }
-            if let notice = collection.invalidationNotice {
-                Text(notice)
-                Button("前のまとめの結果を確認…") { collection.showPanel() }
-            }
-            if collection.externalOperationBlocked(), collection.isActive {
-                Text(collection.blockedOperationMessage ?? "単発の処理が終わるまで素材は閲覧のみです")
-                Button("単発の画像を確認…") { capture.showCurrentProblem() }
-                    .disabled(capture.problem == nil)
-            }
-            switch recording.phase {
-            case .idle:
-                Button { OneClipModeActions.recording() } label: {
-                    Label("範囲を録画…", systemImage: "record.circle")
-                }
-                    .disabled(!recording.canBegin)
-            case .permission:
-                Button("録画の許可画面を表示…") { NativeCaptureInterface.shared.focusRecordingPermission() }
-                Button("録画を取り消す") { recording.cancel() }
-            case .selecting, .countdown:
-                Button("録画を取り消す") { recording.cancel() }
-            case .recording:
-                Text("録画中 \(recording.elapsedText)")
-                Button("録画を停止") { recording.stop() }
-            case .finalizing:
-                Text("録画を保存しています…")
-            }
-            if clipEditor.isOpen {
-                Button("録画の編集画面を表示…") { clipEditor.show() }
-            } else {
-                Button("最新の録画を編集…") {
-                    if let url = recording.latestRecordingURL { Task { await clipEditor.open(url: url) } }
-                }
-                    .disabled(recording.latestRecordingURL == nil || recording.isActive)
-            }
-            Divider()
-            Button("最新の画像にコメント・記号を追加…") { result.annotateLatest() }
-                .disabled(result.latestURL == nil || result.isSaving || result.hasPendingSave)
-            if annotation.isOpen {
-                Button("コメント・記号の編集画面を表示…") { annotation.show() }
-            }
-            Menu("画像と保存先") {
-                Button("標準プレビューで編集…") { result.editLatest() }
+                Button("「プレビュー」アプリで編集…") { result.editLatest() }
                     .disabled(result.latestURL == nil || annotation.blocksCapture)
                 Button("保存フォルダを開く") { result.openFolder() }
-                Button("最新の録画をFinderで表示") { recording.revealLatest() }
-                    .disabled(recording.latestRecordingURL == nil)
-                Button("編集した動画をFinderで表示") {
-                    if let url = clipEditor.lastExportURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                if UnreleasedFeatures.isVisible {
+                    if clipEditor.isOpen {
+                        Button("録画の編集画面を表示…") { clipEditor.show() }
+                    } else {
+                        Button("最新の録画を編集…") {
+                            if let url = recording.latestRecordingURL { Task { await clipEditor.open(url: url) } }
+                        }
+                            .disabled(recording.latestRecordingURL == nil || recording.isActive)
+                    }
+                    Menu("録画と動画") {
+                        Button("最新の録画をFinderで表示") { recording.revealLatest() }
+                            .disabled(recording.latestRecordingURL == nil)
+                        Button("編集した動画をFinderで表示") {
+                            if let url = clipEditor.lastExportURL { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+                        }
+                            .disabled(clipEditor.lastExportURL == nil)
+                        Button("録画の保存フォルダを開く") { recording.openFolder() }
+                    }
+                    PostLatestImageMenu(destinations: preferences.postDestinations,
+                        disabled: result.latestURL == nil || result.isSaving || result.hasPendingSave
+                            || annotation.blocksCapture)
                 }
-                    .disabled(clipEditor.lastExportURL == nil)
-                Button("録画の保存フォルダを開く") { recording.openFolder() }
-                PostLatestImageMenu(destinations: preferences.postDestinations,
-                    disabled: result.latestURL == nil || result.isSaving || result.hasPendingSave
-                        || annotation.blocksCapture)
             }
-            Divider()
-            Button { CaptureSettingsController.shared.show() } label: {
-                Label("設定…", systemImage: "slider.horizontal.3")
+            Section("設定") {
+                Button { CaptureSettingsController.shared.show() } label: {
+                    Label("設定…", systemImage: "slider.horizontal.3")
+                }
+                    .disabled(capture.isWorking || capture.phase == .selecting || capture.phase == .permission || capture.phase == .onboarding || NativeCaptureInterface.shared.hasDiscardConfirmation || collection.isWorking || collection.phase == .selecting || collection.phase == .onboarding || collection.phase == .permission || NativeCaptureInterface.shared.collectionPresentationBlocksEntry)
+                    .keyboardShortcut(",")
+                Button("使い方…") { OneClipModeActions.usageGuide() }
+                    .disabled(NativeCaptureInterface.shared.hasDiscardConfirmation || capture.isWorking || collection.isWorking
+                              || capture.phase == .selecting || collection.phase == .selecting)
+                #if !APP_STORE
+                Button("アップデートを確認…") { updates.checkForUpdates(channel: .stable) }
+                    .disabled(!updates.canCheckForUpdates)
+                if updates.hasPostponedInstallation {
+                    Text(updates.statusText)
+                    Button("更新の準備ができました。再起動して更新する") { updates.resumeInstallationIfReady() }
+                        .disabled(!updates.canResumeInstallation)
+                }
+                #endif
+                Menu("OneClipについて") {
+                    Button("バージョン情報") {
+                        // メニューバー常駐アプリは前面化しないと情報パネルが裏に開く。
+                        NSApp.activate(ignoringOtherApps: true)
+                        NSApp.orderFrontStandardAboutPanel(nil)
+                    }
+                    Link("困ったとき（サポート）…", destination: URL(string: "https://github.com/TaigaShinohara/OneClip/issues")!)
+                    Link("プライバシーポリシー…", destination: URL(string: "https://github.com/TaigaShinohara/OneClip/blob/main/PRIVACY.md")!)
+                }
             }
-                .disabled(capture.isWorking || capture.phase == .selecting || capture.phase == .permission || capture.phase == .onboarding || NativeCaptureInterface.shared.hasDiscardConfirmation || collection.isWorking || collection.phase == .selecting || collection.phase == .onboarding || collection.phase == .permission || NativeCaptureInterface.shared.collectionPresentationBlocksEntry)
-                .keyboardShortcut(",")
-            Button("使い方…") { OneClipModeActions.usageGuide() }
-                .disabled(NativeCaptureInterface.shared.hasDiscardConfirmation || capture.isWorking || collection.isWorking
-                          || capture.phase == .selecting || collection.phase == .selecting)
             #if DEBUG
             Divider()
             if M7ClipLab.isEnabled {
@@ -182,24 +211,6 @@ struct OneClipApp: App {
             Button("M0 検証パネル…") { M0LabController.shared.show() }
                 .disabled(collection.isActive || collection.isWorking || capture.isWorking || capture.phase == .selecting || NativeCaptureInterface.shared.hasDiscardConfirmation || keys.desiredChord != nil || M2FailureLab.isEnabled || M3FailureLab.isEnabled)
             #endif
-            Divider()
-            #if !APP_STORE
-            Button("アップデートを確認…") { updates.checkForUpdates(channel: .stable) }
-                .disabled(!updates.canCheckForUpdates)
-            if updates.hasPostponedInstallation {
-                Text(updates.statusText)
-                Button("更新して再起動") { updates.resumeInstallationIfReady() }
-                    .disabled(!updates.canResumeInstallation)
-            }
-            Divider()
-            #endif
-            Button("OneClipについて") {
-                // メニューバー常駐アプリは前面化しないと情報パネルが裏に開く。
-                NSApp.activate(ignoringOtherApps: true)
-                NSApp.orderFrontStandardAboutPanel(nil)
-            }
-            Link("サポート…", destination: URL(string: "https://github.com/TaigaShinohara/OneClip/issues")!)
-            Link("プライバシーポリシー…", destination: URL(string: "https://github.com/TaigaShinohara/OneClip/blob/main/PRIVACY.md")!)
             Divider()
             Button("OneClipを終了") {
                 NSApplication.shared.terminate(nil)
@@ -280,8 +291,8 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
             capture.isWorking || [.selecting, .onboarding, .permission].contains(capture.phase)
         }
         collection.externalOperationMessage = {
-            capture.hasRetainedImage ? "単発の未コピー画像があります。確認して再コピーするか破棄してください。"
-                : "単発の処理が終わるまで、このまとめの追加・編集・コピーを停止しています。"
+            capture.hasRetainedImage ? "範囲をコピーの画像がまだコピーできていません。メニューから確認して、もう一度コピーするか消してください。"
+                : "範囲をコピーの処理が終わるまで、集めてコピーは使えません。少し待ってください。"
         }
         collection.recoverExternalOperation = { capture.showCurrentProblem() }
         capture.prepareExternalCapture = { collection.prepareForSingleCapture() }
@@ -541,10 +552,10 @@ enum OneClipModeActions {
     }
     static var collectionEntryTitle: String {
         let collection = CollectionCaptureCoordinator.shared
-        if collection.invalidationNotice != nil { return "前のまとめの結果を確認…" }
+        if collection.invalidationNotice != nil { return "集めた画像が消えた理由を確認…" }
         if collection.isCopiedCurrent { return "新しく集めてコピー…" }
-        if collection.assets.count == 4 { return "集めた素材を確認…" }
-        return collection.isActive ? "収集に追加…" : "集めてコピー…"
+        if collection.assets.count == 4 { return "集めた画像を確認…" }
+        return collection.isActive ? "集めた画像に追加…" : "集めてコピー…"
     }
     /// 開始できない撮影操作を無言で捨てず、止めている画面へ案内する。
     enum Entry: Equatable { case start, showEditor, showPrompt, ignore }

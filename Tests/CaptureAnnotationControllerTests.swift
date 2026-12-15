@@ -341,13 +341,13 @@ struct CaptureAnnotationControllerTests {
         h.environment.available = false
         h.controller.undo()
         try expect(!h.controller.isOpen
-                   && h.controller.lossNotice == "利用状態が変わったため、未出力のコメント・記号と元に戻す履歴を破棄しました。保存済みの画像は残っています",
+                   && h.controller.lossNotice == "スリープやロックなどで画面の状態が変わったため、保存・コピーしていないコメントと記号が消えました。保存した画像は残っています",
                    "A fenced edit did not report the discarded annotations")
         h.environment.available = true
         try await h.load()
         try expect(h.controller.lossNotice == nil, "A new document kept the old loss notice")
         h.controller.environmentDidChange(.displayChanged)
-        try expect(h.controller.lossNotice?.hasPrefix("画面の構成が変わったため、注釈の編集画面を閉じ") == true,
+        try expect(h.controller.lossNotice?.hasPrefix("ディスプレイの接続や設定が変わったため、コメントの編集画面を閉じ") == true,
                    "A clean document was closed without a notice")
     }
     static func testReentryKeepsDocument(_ root: URL) async throws {

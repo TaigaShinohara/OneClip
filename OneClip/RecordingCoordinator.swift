@@ -288,7 +288,7 @@ final class RecordingCoordinator: ObservableObject {
     func environmentDidChange() {
         switch phase {
         case .permission, .selecting, .countdown:
-            finishWithoutRecording("利用状態や画面の構成が変わったため、録画を取り消しました")
+            finishWithoutRecording("スリープやロックなどで画面の状態が変わったため、録画を取り消しました")
         case .recording:
             ticker?.cancel()
             setPhase(.finalizing)

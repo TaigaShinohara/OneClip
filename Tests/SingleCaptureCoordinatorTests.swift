@@ -754,7 +754,7 @@ struct SingleCaptureCoordinatorTests {
         await h.coordinator.waitForWorker()
         try expect(h.capturer.calls == 0 && h.clipboard.calls == 0 && !h.coordinator.hasRetainedImage,
                    "Changed settings window reached capture or clipboard")
-        try expect(h.coordinator.phase == .failure && h.coordinator.problem?.message.contains("設定画面") == true,
+        try expect(h.coordinator.phase == .failure && h.coordinator.problem?.message.contains("設定の画面") == true,
                    "Changed settings did not explain why selection stopped")
         h.interface.rejectSettings = false
         h.coordinator.retrySelection()
@@ -994,7 +994,7 @@ struct SingleCaptureCoordinatorTests {
                    "Stalled cancellation released the worker or gave no guidance")
         try h.capturer.release()
         await h.coordinator.waitForWorker()
-        try expect(h.coordinator.phase == .idle && h.coordinator.statusText == "取り消しました。コピーしていません"
+        try expect(h.coordinator.phase == .idle && h.coordinator.statusText == "やめました。コピーはしていません"
                    && h.clipboard.calls == 0, "Late return did not clear the stalled guidance")
     }
 
@@ -1138,55 +1138,39 @@ struct SingleCaptureCoordinatorTests {
         try expect(welcomeDomain.count == 1 && welcomeDomain["OneClip.hasSeenWelcome"] as? Bool == true,
                    "Explicit welcome acknowledgement persisted unexpected preference keys")
 
-        // Compact onboarding, window-dot math and persisted state
+        // One-page onboarding: finishing (or skipping) records one version and never forces a choice
         defaults.removePersistentDomain(forName: suiteName)
         let onboardingStore = CapturePreferences(defaults: defaults)
-        try expect(onboardingStore.shouldPresentOnboardingOnLaunch && !onboardingStore.preferredInitialCollectionMode,
+        try expect(onboardingStore.shouldPresentOnboardingOnLaunch,
                    "Fresh preferences did not request onboarding on launch")
-        onboardingStore.recordOnboardingCompletion(concern: .multi, trialSample: .settingsValue)
+        onboardingStore.recordOnboardingFinished()
         let restoredOnboarding = CapturePreferences(defaults: defaults)
         try expect(!restoredOnboarding.shouldPresentOnboardingOnLaunch
                    && restoredOnboarding.hasSeenWelcome
                    && restoredOnboarding.completedOnboardingVersion == CapturePreferences.currentOnboardingVersion
-                   && restoredOnboarding.selectedOnboardingConcern == .multi
-                   && restoredOnboarding.completedOnboardingTrial == .settingsValue
-                   && restoredOnboarding.preferredInitialCollectionMode,
+                   && !restoredOnboarding.hasSeenCaptureGuide && !restoredOnboarding.hasSeenCollectionGuide,
                    "Onboarding completion state was not persisted and restored")
-        for concern in OnboardingConcern.allCases {
-            let specs = OnboardingPageCatalog.pages(for: concern, trialSample: .issueArea)
-            try expect(specs.count == OnboardingPageCatalog.totalPageCount && specs.count == 5,
-                       "The compact guide must retain its five distinct steps")
-            try expect(specs.map(\.role) == [.identity, .selection, .interaction, .match, .connection],
-                       "Guide order skipped mode discovery, practice or the actual entry point")
-            try expect(specs.map(\.index) == Array(0..<specs.count),
-                       "Guide progress no longer matches persisted page events")
-            for spec in specs {
-                try expect(!spec.headline.isEmpty && spec.headline.count <= 22,
-                           "Headline exceeded single-claim length budget on page \(spec.pageNumber)")
-                try expect(spec.subtitle.count <= 60 && !spec.heroDescription.isEmpty,
-                           "Page \(spec.pageNumber) missed subtitle limit or accessible description")
-                try expect(!spec.headline.contains("必ず") && !spec.headline.contains("絶対に") && !spec.headline.contains("誰でも")
-                           && !spec.subtitle.contains("必ず") && !spec.subtitle.contains("絶対に") && !spec.subtitle.contains("誰でも"),
-                           "Page \(spec.pageNumber) contained forbidden guarantee copy")
-                try expect(spec.requiresChoiceToAdvance == (spec.role == .selection || spec.role == .interaction),
-                           "Only selection and interaction pages may omit the Next button")
-            }
-            for sample in OnboardingTrialSample.allCases {
-                let result = OnboardingPageCatalog.pages(for: concern, trialSample: sample)[3]
-                try expect(result.heroDescription.contains(sample.title),
-                           "Practice result lost the selected sample's accessible description")
-            }
+
+        // Result popup duration: default, persistence, every option has a title and a bounded duration
+        defaults.removePersistentDomain(forName: suiteName)
+        let popup = CapturePreferences(defaults: defaults)
+        try expect(popup.resultPopupDuration == .seconds15, "The result popup default changed")
+        popup.resultPopupDuration = .untilClosed
+        try expect(CapturePreferences(defaults: defaults).resultPopupDuration == .untilClosed
+                   && ResultPopupDuration.untilClosed.seconds == nil,
+                   "The result popup duration was not persisted or 'until closed' still had a timeout")
+        for option in ResultPopupDuration.allCases {
+            try expect(!option.title.isEmpty && (option.seconds == nil || (option.seconds ?? 0) >= 8),
+                       "A result popup option had no title or a too-short duration")
         }
-        var previousCurrentDotPage = -1
-        for pageIndex in 0..<OnboardingPageCatalog.totalPageCount {
-            let dots = OnboardingWindowDots.compute(currentPage: pageIndex, totalPages: OnboardingPageCatalog.totalPageCount)
-            try expect(dots.count == 5, "Window dots must display at most 5 dots")
-            let currentDots = dots.filter(\.isCurrent)
-            try expect(currentDots.count == 1 && currentDots[0].pageIndex == pageIndex
-                       && currentDots[0].pageIndex == previousCurrentDotPage + 1,
-                       "Window dots did not advance by 1 on page \(pageIndex)")
-            previousCurrentDotPage = currentDots[0].pageIndex
-        }
+
+        // Collection loss warning is shown once and remembered
+        defaults.removePersistentDomain(forName: suiteName)
+        let warned = CapturePreferences(defaults: defaults)
+        try expect(!warned.hasSeenCollectionLossWarning, "The loss warning started as already seen")
+        warned.hasSeenCollectionLossWarning = true
+        try expect(CapturePreferences(defaults: defaults).hasSeenCollectionLossWarning,
+                   "The loss warning acknowledgement was not persisted")
     }
 
     @MainActor
@@ -1266,7 +1250,7 @@ struct SingleCaptureCoordinatorTests {
         h.coordinator.begin()
         try expect(h.coordinator.phase == .permission && h.coordinator.permissionStatus == .noLongerAvailable,
                    "Previously observed permission did not become unavailable")
-        try expect(h.coordinator.permissionMessage.contains("以前") && h.permissions.requestCalls == 0,
+        try expect(h.coordinator.permissionMessage.contains("前回から変わった") && h.permissions.requestCalls == 0,
                    "Revocation omitted recovery guidance or requested automatically")
         h.permissions.allowed = true
         await Task.yield()
@@ -1342,7 +1326,7 @@ struct SingleCaptureCoordinatorTests {
         h.clipboard.mode = .accepted
         h.coordinator.retryCopy()
         await h.coordinator.waitForWorker()
-        try expect(h.preferences.hasSeenPasteHint && h.interface.feedback.last?.contains("Command + V") == true,
+        try expect(h.preferences.hasSeenPasteHint && h.interface.feedback.last?.contains("⌘と V") == true,
                    "First accepted write did not acknowledge/show the paste hint")
         try h.beginAndSelect()
         await h.coordinator.waitForWorker()

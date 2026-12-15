@@ -86,9 +86,9 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
     }
     var captureBlockedExplanation: String {
         if resultServices.blocksCapture() {
-            return "画像の保存が終わるまで操作できません。保存に失敗した場合は、メニューから再試行するか、保存せずに続けてください"
+            return "画像を保存しているため、まだ撮影できません。保存できなかった場合は、メニューの「もう一度保存する」か「保存せずに続ける」を選んでください"
         }
-        return "表示中の画面や処理を終えてから、もう一度選んでください"
+        return "今開いている画面や処理が終わってから、もう一度お試しください"
     }
     func explainAnnotationBlock(_ message: String) {
         guard annotationServices.blocksCapture() else { return }
@@ -113,7 +113,6 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
     weak var usageReturnWindow: NSWindow?
     var onboardingWindow: NSWindow?
     weak var onboardingReturnWindow: NSWindow?
-    var onboardingActivePage = 0
     var expandedSelectionHelp = false
     var permissionOwner: CaptureUIOwner?
     /// 録画の許可画面が表示する状態の持ち主（製品では RecordingCoordinator.shared）。
@@ -333,9 +332,7 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
         if window === endAllWindow {
             answerEndAll(false)
         } else if window === onboardingWindow {
-            CapturePreferences.shared.recordOnboardingEvent(.closed(fromPageIndex: onboardingActivePage))
-            CapturePreferences.shared.completedOnboardingVersion = CapturePreferences.currentOnboardingVersion
-            CapturePreferences.shared.hasSeenWelcome = true
+            CapturePreferences.shared.recordOnboardingFinished()
             if NSApp.isActive, let returnWindow = onboardingReturnWindow, returnWindow.isVisible {
                 returnWindow.makeKeyAndOrderFront(nil)
             }

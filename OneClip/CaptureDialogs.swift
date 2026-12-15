@@ -10,11 +10,11 @@ extension NativeCaptureInterface {
             return
         }
         guard activate || NSApp.isActive else {
-            showFeedback("コピーできませんでした。OneClipのメニューから確認できます")
+            showFeedback("コピーできませんでした。画面上の「OneClip」マークのメニューで内容を確認できます")
             return
         }
         if problemWindow == nil {
-            problemWindow = makeWindow(title: "OneClip — コピーの確認", size: NSSize(width: 470, height: 400))
+            problemWindow = makeWindow(title: "OneClip — コピーできませんでした", size: NSSize(width: 470, height: 400))
         }
         problemWindow?.contentView = NSHostingView(rootView: CaptureProblemView(coordinator: coordinator, interface: self))
         show(problemWindow)
@@ -150,14 +150,14 @@ struct CaptureDiscardConfirmationView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            OneClipHeading(title: "未コピーの画像を破棄しますか？", systemName: "trash", tone: .warning)
-            Text("破棄すると、この画像は再コピーできません。")
+            OneClipHeading(title: "コピーできていない画像を消しますか？", systemName: "trash", tone: .warning)
+            Text("消すと、この画像はもうコピーできません。もう一度撮り直してください。")
                 .font(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("画像を残す", action: kept).keyboardShortcut(.defaultAction)
+                Button("消さずに残す", action: kept).keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
                 Spacer()
-                Button("破棄する", action: discarded)
+                Button("画像を消す", action: discarded)
             }
             .buttonBorderShape(.capsule).controlSize(.large)
         }
@@ -176,20 +176,20 @@ private struct CaptureEndAllConfirmationView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            OneClipHeading(title: "保持している画像と素材を破棄して終了しますか？",
+            OneClipHeading(title: "コピーしていない画像が残っています。消して終了しますか？",
                            systemName: "exclamationmark", tone: .warning)
             VStack(alignment: .leading, spacing: 8) {
-                if singleImage { Text("範囲をコピー：未コピーの画像 1枚") }
-                if collectionCount > 0 { Text("集めてコピー：収集中の素材 \(collectionCount)枚") }
-                if hasCandidate { Text("取り直し：確認中の候補 1枚") }
-                Text("終了後はこれらの画像を復元できません。クリップボードは変更しません。")
+                if singleImage { Text("範囲をコピー：コピーできていない画像 1枚") }
+                if collectionCount > 0 { Text("集めてコピー：集めた画像 \(collectionCount)枚") }
+                if hasCandidate { Text("撮り直し：確認中の新しい画像 1枚") }
+                Text("終了すると、これらの画像は元に戻せません。今コピーしているものは変わりません。")
                     .foregroundStyle(.secondary)
             }
             .font(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             HStack {
-                Button("戻る", action: kept).keyboardShortcut(.cancelAction)
+                Button("終了せずに戻る", action: kept).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button("すべて破棄して終了", role: .destructive, action: discarded)
+                Button("画像を消して終了", role: .destructive, action: discarded)
             }
             .buttonStyle(.bordered).buttonBorderShape(.capsule).controlSize(.large)
         }
@@ -203,33 +203,33 @@ struct CaptureProblemView: View {
     let interface: NativeCaptureInterface
     var body: some View {
         VStack(alignment: .leading, spacing: 22) {
-            OneClipHeading(title: coordinator.problem?.title ?? "処理を完了できませんでした",
+            OneClipHeading(title: coordinator.problem?.title ?? "うまくいきませんでした",
                            systemName: "exclamationmark", tone: .warning)
             VStack(alignment: .leading, spacing: 14) {
                 Text(coordinator.problem?.message ?? "")
                     .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 if coordinator.hasRetainedImage {
-                    Label("取得した画像をメモリに保持しています。「再コピー」は同じ画像を使い、撮り直しません。", systemImage: "photo")
+                    Label("撮った画像は、まだ残っています。「もう一度コピー」は同じ画像をコピーします（撮り直しはしません）。", systemImage: "photo")
                         .font(.callout).foregroundStyle(.secondary)
                         .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 }
                 if coordinator.problem?.clipboardMayHaveChanged == true {
-                    Label("書込み準備後に失敗したため、以前のクリップボード内容は残っていない場合があります。", systemImage: "exclamationmark.circle")
+                    Label("コピーの途中で失敗したため、前にコピーしていた内容が消えている場合があります。", systemImage: "exclamationmark.circle")
                         .font(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 }
             }
             .oneClipCard()
             HStack {
                 if coordinator.hasRetainedImage {
-                    Button("再コピー") { coordinator.retryCopy() }
+                    Button("もう一度コピー") { coordinator.retryCopy() }
                         .buttonStyle(.borderedProminent).disabled(coordinator.isWorking)
                     Spacer()
-                    Button("破棄…") { interface.closeProblem() }.disabled(coordinator.isWorking)
+                    Button("この画像を消す…") { interface.closeProblem() }.disabled(coordinator.isWorking)
                 } else {
-                    Button("もう一度選択") { coordinator.retrySelection() }
+                    Button("範囲を選び直す") { coordinator.retrySelection() }
                         .buttonStyle(.borderedProminent).disabled(coordinator.isWorking)
                     Spacer()
-                    Button("閉じる") { coordinator.cancel() }
+                    Button("やめる") { coordinator.cancel() }
                 }
             }
             .buttonBorderShape(.capsule).controlSize(.large)

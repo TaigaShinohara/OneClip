@@ -45,8 +45,8 @@ extension NativeCaptureInterface {
     }
 
     /// Reading this guide never starts an operation or changes either retained-image owner.
-    func showUsageGuide(initialCollection: Bool? = nil, fromOnboarding: Bool = false) {
-        if usageGuideWindow?.isVisible == true && initialCollection == nil && !fromOnboarding {
+    func showUsageGuide() {
+        if usageGuideWindow?.isVisible == true {
             show(usageGuideWindow)
             return
         }
@@ -56,7 +56,7 @@ extension NativeCaptureInterface {
               coordinator?.phase != .selecting, coordinator?.phase != .permission,
               collectionCoordinator?.phase != .selecting, collectionCoordinator?.phase != .permission else { return }
         if replacingOnboarding {
-            CapturePreferences.shared.recordOnboardingSkip(fromPage: onboardingActivePage)
+            CapturePreferences.shared.recordOnboardingFinished()
             if usageReturnWindow == nil {
                 usageReturnWindow = onboardingReturnWindow
             }
@@ -68,9 +68,8 @@ extension NativeCaptureInterface {
         if usageGuideWindow == nil {
             usageGuideWindow = makeWindow(title: "OneClip — 使い方", size: NSSize(width: 500, height: 560))
         }
-        let preferredMode = initialCollection ?? CapturePreferences.shared.preferredInitialCollectionMode
         usageGuideWindow?.contentView = NSHostingView(rootView: CaptureUsageGuideView(
-            collection: preferredMode,
+            collection: false,
             reopenOnboarding: { [weak self] in self?.showOnboarding() },
             closed: { [weak self] modes in self?.closeUsageGuide(seenModes: modes) },
             contentSizeChanged: { [weak self] in self?.refitContent { $0.usageGuideWindow } }))
@@ -89,7 +88,7 @@ extension NativeCaptureInterface {
     }
 }
 
-/// First-use instructions retain the consequences of the next capture action.
+/// 初回の案内を見ていない場合だけ使う、短い撮影前の案内。
 private struct CaptureGuideInstructions: View {
     let collection: Bool
     @Environment(\.colorScheme) private var colorScheme
@@ -97,28 +96,27 @@ private struct CaptureGuideInstructions: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
-            guideStep(symbol: collection ? "1.circle" : "cursorarrow", title: collection ? "必要な箇所を、最大4枚" : "ドラッグで範囲を選択",
+            guideStep(symbol: collection ? "1.circle" : "cursorarrow", title: collection ? "必要な所を、4枚まで集める" : "ドラッグで範囲を囲む",
                       message: collection
-                        ? "範囲を選ぶと素材が追加されます。別のアプリを操作しながら集められます。"
-                        : "1つの画面内でドラッグし、離すとコピー・保存します。")
+                        ? "範囲を選ぶと、1枚ずつ集まります。ほかのアプリを操作しながら集められます。"
+                        : "囲んで指を離すと、コピーして保存します。")
             Divider()
-            guideStep(symbol: collection ? "doc.on.clipboard" : "keyboard", title: collection ? "完成画像を確認してコピー" : "矢印でも選べます",
+            guideStep(symbol: collection ? "doc.on.clipboard" : "keyboard", title: collection ? "確認して、コピー" : "矢印のキーでも選べます",
                       message: collection
-                        ? "収集中はクリップボードを変更しません。撮影順に並ぶ完成画像を確認し、最後に「コピー」でコピー・保存します。"
-                        : "矢印で範囲を作成・移動し、Shift + 矢印で大きさを変えます。Enterで確定、Escapeで取り消せます。")
+                        ? "集めている間はコピーされません。できあがりを確認して、最後に「コピー」を押します。"
+                        : "矢印のキーで動かし、Shiftを押しながら矢印で大きさを変えます。Enterで決定、Escで取り消せます。")
         }
         .oneClipCard()
         VStack(alignment: .leading, spacing: 8) {
             if collection {
-                Label("取り直しは新旧を確認してから差し替えます。取消なら元の素材を残します。", systemImage: "arrow.uturn.backward")
-                Text("パネルを閉じても素材は残ります。未コピーの素材や変更の破棄は確認します。スリープ・ロック・ユーザー切替・画面構成変更では破棄します。")
+                Text("集めた画像は、スリープ・ロック・ユーザーの切り替え・画面の接続の変更で消えます。コピー後に保存した画像は残ります。")
                     .foregroundStyle(.secondary)
             } else {
-                Label("確定すると、今のクリップボードを置き換えます。", systemImage: "doc.on.clipboard")
-                Text("撮影に必要な場合だけ画面収録の許可を案内します。")
+                Label("決定すると、今コピーしているものが画像に置き換わります。", systemImage: "doc.on.clipboard")
+                Text("必要な場合だけ、画面収録の許可をお願いします。")
                     .foregroundStyle(.secondary)
             }
-            Text("完成画像はこのMacに自動保存し、終了やロック後も残ります。保存期限はありません。")
+            Text("撮った画像はこのMacに自動で保存され、アプリを終了しても残ります。")
                 .foregroundStyle(.secondary)
         }
         .font(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
@@ -154,17 +152,17 @@ struct CaptureDataNotice: View {
         DisclosureGroup(title, isExpanded: $showsDetails) {
             VStack(alignment: .leading, spacing: 10) {
                 if includesPermissionNotice {
-                    Text("撮影に必要な場合だけ画面収録の許可を案内します。")
+                    Text("撮影に必要な場合だけ、画面収録の許可をお願いします。")
                 }
-                Text("撮影原本・注釈入りPNG・標準「プレビュー」用の編集コピーは、終了・ロック・素材の破棄後も残ります。自動削除は行いません。")
-                Text("保存先はこのアプリ専用のフォルダです。不要な画像は保存フォルダで管理してください。")
+                Text("撮った画像、コメントを付けた画像、「プレビュー」アプリ用の編集コピーは、アプリを終了したりロックしたりしても残ります。自動では消しません。")
+                Text("保存先はOneClip専用のフォルダです。要らない画像は、保存フォルダで自分で消してください。")
                 Button("保存フォルダを開く") { CaptureResultController.shared.openFolder() }
                     .disabled(isActionDisabled)
-                PostLatestImageMenu(destinations: preferences.postDestinations,
+                if UnreleasedFeatures.isVisible { PostLatestImageMenu(destinations: preferences.postDestinations,
                     disabled: isActionDisabled || result.latestURL == nil || result.isSaving
-                        || result.hasPendingSave || annotation.blocksCapture)
-                Text("コメントや囲みは画像を説明するための機能です。写った機密情報を隠すことはできず、原本も残ります。")
-                Text("画像やコメントを外部送信せず、選択範囲や収集セッションも保存しません。コピー後の画像や、標準「プレビュー」・貼り付け先での扱いは、各アプリとOSに従います。")
+                        || result.hasPendingSave || annotation.blocksCapture) }
+                Text("コメントや囲みは、説明するための機能です。写った大事な情報を隠すことはできず、元の画像も残ります。")
+                Text("画像やコメントをインターネットへ送ることはなく、選んだ範囲や集めた画像の記録も残しません。コピーした後の画像は、貼り付け先や「プレビュー」アプリの扱いに従います。")
                 Link("プライバシーポリシー", destination: URL(string: "https://github.com/TaigaShinohara/OneClip/blob/main/PRIVACY.md")!)
                     .disabled(isActionDisabled)
             }
@@ -189,9 +187,9 @@ struct CaptureGuideView: View {
                            systemName: collection ? "square.stack" : "viewfinder", tone: tone)
             CaptureGuideInstructions(collection: collection)
             HStack {
-                Button("取消", action: cancelled).keyboardShortcut(.cancelAction)
+                Button("やめる", action: cancelled).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(collection ? "最初の範囲を選ぶ" : "範囲選択を始める", action: started)
+                Button(collection ? "最初の範囲を選ぶ" : "範囲を選ぶ", action: started)
                     .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
             }
             .buttonBorderShape(.capsule).controlSize(.large).tint(tone.color(for: colorScheme))
@@ -232,7 +230,7 @@ struct CaptureUsageGuideView: View {
                            tone: activeTone)
 
             VStack(alignment: .leading, spacing: 10) {
-                Picker("撮影の使い方", selection: $collection) {
+                Picker("使い方の種類", selection: $collection) {
                     Text("範囲をコピー").tag(false)
                     Text("集めてコピー").tag(true)
                 }
@@ -241,21 +239,21 @@ struct CaptureUsageGuideView: View {
                 .frame(maxWidth: .infinity)
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(collection ? "集めて、一枚に" : "ドラッグして、離すだけ")
+                    Text(collection ? "集めて、1枚にする" : "ドラッグして、離すだけ")
                         .font(.title3.weight(.semibold))
                     Text(collection
-                         ? "1つの画面内で範囲を選び、最大4枚を追加します。"
-                         : "1つの画面内で範囲を選択。離すとコピー・保存します。")
+                         ? "範囲を選ぶたびに、画像が1枚ずつ集まります（4枚まで）。"
+                         : "1つの画面の中で範囲を囲み、指を離すとコピーと保存をします。")
                     CaptureUsageDiagram(collection: collection)
                         .frame(height: 82)
                         .frame(maxWidth: .infinity)
                         .accessibilityHidden(true)
                     if collection {
-                        Text("撮影順に並ぶ完成画像を確認し、最後に「コピー」でコピー・保存します。")
+                        Text("撮った順に並んだ完成画像を確認して、最後に「コピー」を押します。")
                     }
-                    Label("撮影後の小画像から注釈を追加できます。", systemImage: "text.bubble")
+                    Label("撮影のあとに右下へ出る小窓から、コメントや記号を足せます。小窓が消えても、メニューの「最新の画像にコメント・記号を追加…」から足せます。", systemImage: "text.bubble")
                         .foregroundStyle(.secondary)
-                    if !collection {
+                    if !collection && UnreleasedFeatures.isVisible {
                         Label("「範囲を録画…」は停止後の編集画面でカット・分割して保存できます。", systemImage: "record.circle")
                             .foregroundStyle(.secondary)
                     }
@@ -268,23 +266,23 @@ struct CaptureUsageGuideView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 noticeRow(systemName: "menubar.rectangle",
-                          text: "メニューバーから撮影。キーの変更は「設定…」へ。")
+                          text: "画面上の「OneClip」マークから撮影します。キーで撮りたい時は、「設定…」の「おすすめのキーを設定する」を押します。")
                 noticeRow(systemName: "doc.on.clipboard",
                           text: collection
-                          ? "収集中はクリップボードを変更しません。最後の「コピー」で置き換えます。"
-                          : "確定すると、今のクリップボードを置き換えます。")
+                          ? "集めている間は、コピーしているものは変わりません。最後の「コピー」を押した時に置き換わります。"
+                          : "決定すると、今コピーしているものが画像に置き換わります。")
                 noticeRow(systemName: "internaldrive",
-                          text: "画像はこのMacに自動保存され、終了・ロック後も残ります。保存期限はありません。")
+                          text: "画像はこのMacに自動で保存され、終了やロックのあとも残ります。")
             }
 
             VStack(alignment: .leading, spacing: 10) {
                 Divider()
-                DisclosureGroup(collection ? "操作と素材の扱い" : "キーボードでの操作",
+                DisclosureGroup(collection ? "集めた画像の扱い" : "キーボードでの操作",
                                 isExpanded: $showsOperationDetails) {
                     operationDetails.padding(.top, 8)
                 }
                 Divider()
-                CaptureDataNotice(title: "保存・権限の詳細", includesPermissionNotice: true,
+                CaptureDataNotice(title: "保存と許可の詳しい説明", includesPermissionNotice: true,
                                   contentSizeChanged: contentSizeChanged)
             }
             .font(.callout)
@@ -293,7 +291,7 @@ struct CaptureUsageGuideView: View {
 
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Button("初回ガイドをもう一度見る…", action: reopenOnboarding)
+                    Button("はじめの案内をもう一度見る…", action: reopenOnboarding)
                         .buttonStyle(.borderless)
                         .font(.caption)
                 }
@@ -331,15 +329,15 @@ struct CaptureUsageGuideView: View {
 
     private var operationDetails: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Text("矢印で範囲を作成・移動し、Shift + 矢印で大きさを変えます。Enterで確定、Escapeで取り消せます。")
-            if !collection {
+            Text("矢印のキーで範囲を作って動かし、Shiftを押しながら矢印で大きさを変えます。Enterで決定、Escで取り消せます。")
+            if !collection && UnreleasedFeatures.isVisible {
                 Text("録画の編集画面：Spaceで再生・停止、←→で1フレーム、Shift + ←→で1秒、I／Oで始点・終点、Sで分割、Deleteで区間の削除、⌘Sで保存してコピーします。")
             }
             if collection {
-                Text("範囲を選ぶと素材が追加されます。別のアプリを操作しながら集められます。")
-                Text("取り直しは、新しい範囲を確認してから差し替えます。途中で取り消すと旧素材を残します。")
-                Text("収集パネルを閉じても素材は残ります。未コピーの素材・変更の破棄や、未コピー画像を残して終了する時は確認します。")
-                Text("スリープ・ロック・ユーザー切替・画面構成変更では素材を破棄します。保存済みの完成画像は残ります。")
+                Text("範囲を選ぶたびに、画像が1枚ずつ集まります。ほかのアプリを操作しながら集められます。")
+                Text("撮り直しは、新しい画像を見比べてから差し替えます。途中でやめると、元の画像が残ります。")
+                Text("パネルを閉じても、集めた画像は残ります。コピーしていない画像を消す時や、残したまま終了する時は確認します。")
+                Text("スリープ・ロック・ユーザーの切り替え・ディスプレイの接続や設定の変更があると、集めた画像は消えます（安全のため、画面の内容を残さない仕組みです）。コピーして保存した画像は残ります。")
             }
         }
         .font(.callout).foregroundStyle(.secondary).lineSpacing(3)
