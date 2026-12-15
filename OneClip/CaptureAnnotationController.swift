@@ -156,7 +156,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
             // the available finite capacity; the loader checks each allocation against it.
             workerImageBytes = limits.maximumImageBytes - extra
         } catch {
-            statusText = "画像を開く作業領域を確保できませんでした。ほかの処理が終わってから再試行してください。"
+            statusText = "メモリが足りず、画像を開けませんでした。ほかの処理が終わってから、もう一度開いてください。"
             return false
         }
         let loadingOperation = loader
@@ -594,7 +594,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
                 case (true, true): self.statusText = "注釈入り画像を保存・コピーしました。AIの入力欄に貼り付けられます。"
                 case (true, false): self.statusText = "コピーしました。保存に失敗しています。メニューから保存を再試行できます。"
                 case (false, true): self.statusText = "画像は保存しました。コピーできませんでした。「保存してコピー」で再試行できます。"
-                case (false, false): self.statusText = "保存・コピーができませんでした。注釈を保持しています。保存の再試行か破棄をメニューから選べます。"
+                case (false, false): self.statusText = "保存もコピーもできませんでした。コメント・記号は残っています。メニューから、もう一度保存するか、消すか選べます。"
                 }
             } catch {
                 guard self.operationID == identifier, self.isOpen else { return }
@@ -670,10 +670,10 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         if isDirty {
             guard showsWindow else { return false }
             let alert = NSAlert()
-            alert.messageText = "未出力のコメント・記号を破棄して閉じますか？"
-            alert.informativeText = "撮影原本と、既に保存・コピーした画像は残ります。"
+            alert.messageText = "保存・コピーしていないコメントと記号が消えます。閉じますか？"
+            alert.informativeText = "撮った元の画像と、すでに保存・コピーした画像は残ります。"
             alert.addButton(withTitle: "編集に戻る")
-            alert.addButton(withTitle: "破棄して閉じる")
+            alert.addButton(withTitle: "消して閉じる")
             NSApp.activate(ignoringOtherApps: true)
             guard alert.runModal() == .alertSecondButtonReturn else { return false }
         }
@@ -683,10 +683,10 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     /// 環境失効だけがここを通る。通常の閉鎖と終了は`invalidate()`を使う。
     func environmentDidChange(_ event: CaptureEnvironmentEvent? = nil) {
         if isOpen {
-            let reason = event?.lossReason ?? "利用状態が変わったため"
-            let lost = isDirty ? "未出力のコメント・記号と元に戻す履歴を破棄しました"
-                : "注釈の編集画面を閉じ、元に戻す履歴を破棄しました"
-            lossNotice = reason + "、" + lost + "。保存済みの画像は残っています"
+            let reason = event?.lossReason ?? CaptureEnvironmentEvent.unspecifiedLossReason
+            let lost = isDirty ? "保存・コピーしていないコメントと記号が消えました"
+                : "コメントの編集画面を閉じました"
+            lossNotice = reason + "、" + lost + "。保存した画像は残っています"
         }
         invalidate()
     }

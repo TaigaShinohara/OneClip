@@ -38,7 +38,7 @@ final class CaptureConsoleUserMonitor {
     }
 
     private(set) var isReady = false
-    private(set) var statusText = "コンソール利用状態の監視は未開始です"
+    private(set) var statusText = "ログイン中ユーザーの状態の監視は未開始です"
     #if DEBUG
     private(set) var registrationAttempts = 0
     private(set) var deliveries = 0
@@ -95,7 +95,7 @@ final class CaptureConsoleUserMonitor {
         case .changed, .unchanged:
             if currentConsoleIsAvailable() {
                 isReady = true
-                statusText = "コンソール利用状態を確認できました"
+                statusText = "ログイン中ユーザーの状態を確認できました"
             } else {
                 reportUnavailable()
             }
@@ -117,7 +117,7 @@ final class CaptureConsoleUserMonitor {
             guard currentConsoleIsAvailable() else { reportUnavailable(); return false }
             isReady = true
             unavailabilityReported = false
-            statusText = "コンソール利用状態を確認できました"
+            statusText = "ログイン中ユーザーの状態を確認できました"
             return true
         }
     }
@@ -139,8 +139,8 @@ final class CaptureConsoleUserMonitor {
         isReady = false
         unavailabilityReported = false
         statusText = cleanUp()
-            ? "コンソール利用状態の監視を停止しました"
-            : "コンソール利用状態の監視を停止しました。通知の解除は未完了です"
+            ? "ログイン中ユーザーの状態の監視を停止しました"
+            : "ログイン中ユーザーの状態の監視を停止しました。通知の解除は未完了です"
     }
 
     private func currentConsoleIsAvailable() -> Bool {
@@ -151,13 +151,13 @@ final class CaptureConsoleUserMonitor {
     private func reportChanged() {
         isReady = false
         unavailabilityReported = false
-        statusText = "コンソール利用状態が変わったため中止しました。新しい操作で確認してください"
+        statusText = "ログイン中のユーザーが変わったため、撮影をやめました。もう一度範囲を選んでください"
         invalidated(.changed)
     }
 
     private func reportUnavailable() {
         isReady = false
-        statusText = "コンソール利用状態を確認できません。復帰後に新しい操作で確認してください"
+        statusText = "ログイン中ユーザーの状態を確認できません。復帰後に新しい操作で確認してください"
         guard !unavailabilityReported else { return }
         unavailabilityReported = true
         invalidated(.unavailable)
@@ -167,7 +167,7 @@ final class CaptureConsoleUserMonitor {
         generation = nil
         isReady = false
         _ = cleanUp()
-        statusText = "コンソール利用状態の監視を確認できません。撮影を停止しています"
+        statusText = "ログイン中ユーザーの状態の監視を確認できません。撮影を停止しています"
         guard !unavailabilityReported else { return }
         unavailabilityReported = true
         invalidated(.unavailable)

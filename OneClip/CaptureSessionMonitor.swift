@@ -73,7 +73,7 @@ final class CaptureSessionMonitor {
     }
 
     private(set) var isReady = false
-    private(set) var statusText = "利用状態の監視は未開始です"
+    private(set) var statusText = "画面の状態の監視は未開始です"
     #if DEBUG
     private(set) var registrationAttempts = 0
     private(set) var dispatchDeliveries = 0
@@ -142,7 +142,7 @@ final class CaptureSessionMonitor {
         case .changed, .unchanged:
             if currentSessionIsAvailable() {
                 isReady = true
-                statusText = "利用状態を確認できました"
+                statusText = "画面の状態を確認できました"
             } else {
                 reportUnavailable()
             }
@@ -160,8 +160,8 @@ final class CaptureSessionMonitor {
         isReady = false
         unavailabilityReported = false
         statusText = cleanUpTokens()
-            ? "利用状態の監視を停止しました"
-            : "利用状態の監視を停止しました。通知の解除は未完了です"
+            ? "画面の状態の監視を停止しました"
+            : "画面の状態の監視を停止しました。通知の解除は未完了です"
     }
 
     private func inspect() -> Bool {
@@ -181,14 +181,14 @@ final class CaptureSessionMonitor {
             // Merely returning to the console does not auto-resume a stopped operation.
             isReady = true
             unavailabilityReported = false
-            statusText = "利用状態を確認できました"
+            statusText = "画面の状態を確認できました"
             return isReady
         }
     }
 
     private func reportChanged() {
         isReady = false
-        statusText = "利用状態が変わったため中止しました。新しい操作で確認してください"
+        statusText = "画面の状態が変わったため、撮影をやめました。もう一度範囲を選んでください"
         unavailabilityReported = false
         invalidated(.consoleChanged)
     }
@@ -212,7 +212,7 @@ final class CaptureSessionMonitor {
 
     private func reportUnavailable() {
         isReady = false
-        statusText = "利用状態を確認できません。復帰後に新しい操作で確認してください"
+        statusText = "画面の状態を確認できません。復帰後に新しい操作で確認してください"
         guard !unavailabilityReported else { return }
         unavailabilityReported = true
         invalidated(.unavailable)
@@ -222,7 +222,7 @@ final class CaptureSessionMonitor {
         generation = nil
         isReady = false
         _ = cleanUpTokens()
-        statusText = "利用状態の監視を確認できません。撮影を停止しています"
+        statusText = "画面の状態の監視を確認できません。撮影を停止しています"
         guard !unavailabilityReported else { return }
         unavailabilityReported = true
         invalidated(.unavailable)

@@ -113,7 +113,7 @@ enum M0ImageError: Error, Equatable, LocalizedError, Sendable {
         case .outputPixelLimit: "余白を含む完成画像の画素数が上限を超えます。既存の素材は保持します。"
         case .memoryLimit: "画像バッファの見積りまたは実データが予算を超えます。既存の素材は保持します。"
         case .arithmeticOverflow: "画像サイズを安全に計算できません。"
-        case .contextCreationFailed: "画像の作業領域を確保できません。"
+        case .contextCreationFailed: "メモリが足りず、画像を作れません。ほかの処理が終わってから、もう一度お試しください。"
         case .encodingFailed: "PNGを作成できません。素材を保持して再試行してください。"
         }
     }

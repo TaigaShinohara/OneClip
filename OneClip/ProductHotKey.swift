@@ -35,32 +35,32 @@ struct HotKeyChord: Codable, Equatable, Hashable, Sendable {
     var validationMessage: String? {
         guard modifiers & ~Self.supportedModifiers == 0,
               modifiers & UInt32(controlKey | optionKey | cmdKey) != 0 else {
-            return "Control、Option、Commandのいずれかを含む組合せを選んでください。"
+            return "Control・Option・Commandのどれかを含む組み合わせを選んでください。"
         }
         guard Self.keyNames[keyCode] != nil else {
-            return "Enter、Esc、Tab、Delete、矢印などの操作キーは使えません。文字・数字・記号・ファンクションキーを選んでください。"
+            return "Enter・Esc・Tab・Delete・矢印などは使えません。文字・数字・記号・ファンクションキーを選んでください。"
         }
         let withoutShift = modifiers & ~UInt32(shiftKey)
         if withoutShift == UInt32(cmdKey), Self.standardCommandKeys.contains(keyCode) {
-            return "標準の編集・アプリ操作と重なるため、この組合せは使えません。別の修飾キーも加えてください。"
+            return "コピーや貼り付けなど、いつもの操作と重なるため使えません。ControlやOptionも一緒に押す組み合わせにしてください。"
         }
         if keyCode == UInt32(kVK_Space), withoutShift == UInt32(controlKey) || modifiers & UInt32(cmdKey) != 0 {
-            return "Spotlightや入力ソースの切替えと重なるため、別の組合せを選んでください。"
+            return "Spotlightや入力ソースの切り替えと重なるため、別の組み合わせを選んでください。"
         }
         if [UInt32(kVK_ANSI_3), UInt32(kVK_ANSI_4), UInt32(kVK_ANSI_5)].contains(keyCode),
            modifiers & UInt32(cmdKey | shiftKey) == UInt32(cmdKey | shiftKey),
            modifiers & UInt32(optionKey) == 0 {
-            return "macOSのスクリーンショット操作と重なるため、別の組合せを選んでください。"
+            return "macOSのスクリーンショットのキーと重なるため、別の組み合わせを選んでください。"
         }
         if keyCode == UInt32(kVK_ANSI_8), modifiers == UInt32(controlKey | optionKey | cmdKey) {
-            return "macOSの「色を反転」と重なるため、別の組合せを選んでください。"
+            return "macOSの「色を反転」と重なるため、別の組み合わせを選んでください。"
         }
         if modifiers == UInt32(controlKey | cmdKey),
            [UInt32(kVK_ANSI_Q), UInt32(kVK_ANSI_F)].contains(keyCode) {
-            return "macOSのロックやフルスクリーン操作と重なるため、別の組合せを選んでください。"
+            return "macOSのロックや全画面のキーと重なるため、別の組み合わせを選んでください。"
         }
         if withoutShift == UInt32(controlKey), Self.focusFunctionKeys.contains(keyCode) {
-            return "macOSのフォーカス移動と重なるため、別の組合せを選んでください。"
+            return "macOSのフォーカス移動と重なるため、別の組み合わせを選んでください。"
         }
         return nil
     }
@@ -127,10 +127,34 @@ enum CaptureHotKeyRole: String, CaseIterable, Identifiable, Sendable {
     }
     var keyName: String {
         switch self {
-        case .single: "撮影キー"
-        case .collection: "まとめ撮りキー"
+        case .single: "範囲をコピーのキー"
+        case .collection: "集めてコピーのキー"
         case .recording: "録画キー"
         }
+    }
+
+    /// 「おすすめのキー」。⌃⌥⌘に数字を組み合わせた形で、macOSの標準操作や
+    /// 一般的なアプリのキーと重なりにくい。初期値としては設定せず、利用者が選んだ時だけ設定する。
+    var recommendedChord: HotKeyChord? {
+        let modifiers = UInt32(controlKey | optionKey | cmdKey)
+        switch self {
+        case .single: return HotKeyChord(keyCode: UInt32(kVK_ANSI_1), modifiers: modifiers)
+        case .collection: return HotKeyChord(keyCode: UInt32(kVK_ANSI_2), modifiers: modifiers)
+        case .recording: return nil
+        }
+    }
+}
+
+struct RecommendedChordOutcome: Equatable {
+    let applied: [CaptureHotKeyRole]
+    let failure: String?
+
+    /// 画面表示と読み上げに使う結果の文。
+    var message: String {
+        if let failure { return "設定できなかったキーがあります。" + failure }
+        if applied.isEmpty { return "すでにキーが設定されているため、変更していません。" }
+        let names = applied.compactMap { role in role.recommendedChord.map { "\(role.title)：\($0.keycapLabels.joined())" } }
+        return "設定しました。" + names.joined(separator: "、")
     }
 }
 
@@ -239,10 +263,10 @@ final class ProductHotKeyController: ObservableObject {
 
     @Published private(set) var desiredChord: HotKeyChord?
     @Published private(set) var activeChord: HotKeyChord?
-    @Published private(set) var statusText = "撮影キーは未設定です。メニューから使えます"
+    @Published private(set) var statusText = "範囲をコピーのキーは未設定です。メニューから撮れます"
     @Published private(set) var desiredCollectionChord: HotKeyChord?
     @Published private(set) var activeCollectionChord: HotKeyChord?
-    @Published private(set) var collectionStatusText = "まとめ撮りキーは未設定です。メニューから使えます"
+    @Published private(set) var collectionStatusText = "集めてコピーのキーは未設定です。メニューから撮れます"
     @Published private(set) var desiredRecordingChord: HotKeyChord?
     @Published private(set) var activeRecordingChord: HotKeyChord?
     @Published private(set) var recordingStatusText = "録画キーは未設定です。メニューから使えます"
@@ -307,9 +331,9 @@ final class ProductHotKeyController: ObservableObject {
         desiredCollectionChord = self.collectionStore.loadChord()
         desiredRecordingChord = self.recordingStore.loadChord()
         backend.onPressed = { [weak self] press in self?.receive(press) }
-        if desiredChord != nil { statusText = "保存した撮影キーは、まだ登録していません" }
-        if desiredCollectionChord != nil { collectionStatusText = "保存したまとめ撮りキーは、まだ登録していません" }
-        if desiredRecordingChord != nil { recordingStatusText = "保存した録画キーは、まだ登録していません" }
+        if desiredChord != nil { statusText = "保存した範囲をコピーのキーは、まだ使えない状態です" }
+        if desiredCollectionChord != nil { collectionStatusText = "保存した集めてコピーのキーは、まだ使えない状態です" }
+        if desiredRecordingChord != nil { recordingStatusText = "保存した録画キーは、まだ使えない状態です" }
     }
 
     /// No constructor registration. Startup restoration and retry are explicit lifecycle operations.
@@ -340,6 +364,19 @@ final class ProductHotKeyController: ObservableObject {
     @discardableResult
     func setRecordingChord(_ chord: HotKeyChord?) -> Bool {
         setChord(chord, for: .recording)
+    }
+
+    /// 利用者が明示的に「おすすめのキー」を選んだ時だけ呼ぶ。すでに設定済みのキーは変えない。
+    /// 登録できない場合（ほかのキーと重なるなど）は、その役割だけ未設定のまま理由を返す。
+    func applyRecommendedChords() -> RecommendedChordOutcome {
+        var applied: [CaptureHotKeyRole] = []
+        var failure: String?
+        for role in [CaptureHotKeyRole.single, .collection] where desiredChord(for: role) == nil {
+            guard let chord = role.recommendedChord else { continue }
+            if setChord(chord, for: role) { applied.append(role) }
+            else if failure == nil { failure = statusText(for: role) }
+        }
+        return RecommendedChordOutcome(applied: applied, failure: failure)
     }
 
     func desiredChord(for role: CaptureHotKeyRole) -> HotKeyChord? {
@@ -386,7 +423,7 @@ final class ProductHotKeyController: ObservableObject {
     func setChord(_ chord: HotKeyChord?, for role: CaptureHotKeyRole) -> Bool {
         guard !transactionInProgress else { return false }
         guard isStarted else {
-            setStatus("\(role.keyName)は停止中です。メニューから使えます", for: role)
+            setStatus("\(role.keyName)は止まっています。メニューから使えます", for: role)
             return false
         }
         transactionInProgress = true
@@ -399,7 +436,7 @@ final class ProductHotKeyController: ObservableObject {
             let wishOwners = restoring ? Array(CaptureHotKeyRole.allCases.prefix { $0 != role }) : others
             if reservedChords().contains(chord) || others.contains(where: { activeChord(for: $0) == chord })
                 || wishOwners.contains(where: { desiredChord(for: $0) == chord }) {
-                setStatus("OneClip内の別のキーと重なっています。別の組合せを選んでください", for: role)
+                setStatus("OneClipの別のキーと同じです。別の組み合わせを選んでください", for: role)
                 return false
             }
         }
@@ -411,7 +448,7 @@ final class ProductHotKeyController: ObservableObject {
         }
         guard let chord else {
             if let registration = registrations[role], let error = backend.unregister(registration) {
-                setStatus("\(role.keyName)を解除できませんでした\(error.displayDetail)。現在のキーは登録したままです", for: role)
+                setStatus("\(role.keyName)を解除できませんでした\(error.displayDetail)。今のキーはそのまま使えます", for: role)
                 return false
             }
             registrations.removeValue(forKey: role)
@@ -424,15 +461,15 @@ final class ProductHotKeyController: ObservableObject {
         // A local recorder may have selected a key that was not registered yet. Do not
         // register that chord while it is held: its next repeat could look like a new hotkey.
         guard !backend.isKeyDown(chord.keyCode) else {
-            setStatus("キーを離してから、もう一度登録してください。現在の設定は変えていません", for: role)
+            setStatus("キーから指を離してから、もう一度お試しください。今の設定は変わっていません", for: role)
             return false
         }
         let newRegistration: HotKeyRegistration
         switch backend.register(chord) {
         case .success(let registration): newRegistration = registration
         case .failure(let error):
-            let previous = registrations[role] == nil ? "メニューから使えます" : "以前のキーは登録したままです"
-            setStatus("\(role.keyName)を登録できませんでした\(error.displayDetail)。別の組合せを選んでください。\(previous)", for: role)
+            let previous = registrations[role] == nil ? "メニューから撮れます" : "前のキーはそのまま使えます"
+            setStatus("\(role.keyName)を設定できませんでした\(error.displayDetail)。ほかのアプリと重なっている可能性があります。別の組み合わせを選んでください。\(previous)", for: role)
             finishIfUnused()
             return false
         }
@@ -443,9 +480,9 @@ final class ProductHotKeyController: ObservableObject {
                 registrations.removeValue(forKey: role)
                 setActive(nil, for: role)
                 refreshCleanupState()
-                setStatus("変更を完了できず、2件の登録解除が必要です\(rollbackError.displayDetail)。すべてのキーを停止しています。「解除」か登録の再試行を選んでください", for: role)
+                setStatus("キーの変更を終えられませんでした\(rollbackError.displayDetail)。安全のため、すべてのキーを止めています。「解除」か「もう一度試す」を押してください", for: role)
             } else {
-                setStatus("以前のキーを解除できませんでした\(error.displayDetail)。設定を変更せず、以前のキーを使います", for: role)
+                setStatus("前のキーを解除できませんでした\(error.displayDetail)。設定は変えず、前のキーをそのまま使います", for: role)
             }
             return false
         }
@@ -465,7 +502,7 @@ final class ProductHotKeyController: ObservableObject {
         for role in CaptureHotKeyRole.allCases { setActive(nil, for: role) }
         refreshCleanupState()
         if retryPendingCleanup() {
-            for role in CaptureHotKeyRole.allCases { setStatus("\(role.keyName)を停止しました", for: role) }
+            for role in CaptureHotKeyRole.allCases { setStatus("\(role.keyName)を止めました", for: role) }
         }
     }
 
@@ -558,7 +595,7 @@ final class ProductHotKeyController: ObservableObject {
         if pendingCleanup.isEmpty { finishIfUnused() }
         refreshCleanupState()
         guard !hasPendingCleanup else {
-            let text = "登録解除を完了できません。すべてのキーは停止中です。解除か登録の再試行を選んでください"
+            let text = "キーの解除を終えられませんでした。安全のため、すべてのキーを止めています。「解除」か「もう一度試す」を押してください"
             for role in CaptureHotKeyRole.allCases { setStatus(text, for: role) }
             return false
         }
@@ -573,7 +610,7 @@ final class ProductHotKeyController: ObservableObject {
         pendingHandlerCleanup = backend.finish() != nil
         refreshCleanupState()
         if pendingHandlerCleanup {
-            let text = "キーの終了処理が完了していません。すべてのキーは停止中です。解除か登録の再試行を選んでください"
+            let text = "キーの後片付けを終えられませんでした。安全のため、すべてのキーを止めています。「解除」か「もう一度試す」を押してください"
             for role in CaptureHotKeyRole.allCases { setStatus(text, for: role) }
         }
     }
@@ -588,11 +625,11 @@ final class ProductHotKeyController: ObservableObject {
 
     private func currentStatusText(for role: CaptureHotKeyRole) -> String {
         if activeChord(for: role) != nil {
-            return "\(role.keyName)を登録しました。OSや他アプリとのすべての重複を検出できるわけではありません"
+            return "\(role.keyName)を設定しました。ほかのアプリと重なっていても、すべては見つけられません"
         } else if desiredChord(for: role) != nil {
-            return "保存した\(role.keyName)は未登録です。メニューから使えます。再登録を試してください"
+            return "保存した\(role.keyName)は、まだ使えない状態です。メニューから撮れます。設定で「このキーをもう一度登録」を押してください"
         } else {
-            return "\(role.keyName)は未設定です。メニューから使えます"
+            return "\(role.keyName)は未設定です。メニューから撮れます"
         }
     }
 

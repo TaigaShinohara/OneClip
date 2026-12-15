@@ -50,9 +50,9 @@ enum SaveFailureReason: Sendable, Equatable {
     /// 先頭に句点付きで連結できる補足文。分類できない場合は空。
     var guidance: String {
         switch self {
-        case .noSpace: "ディスクの空き容量が足りません。空きを作ってから再試行してください"
-        case .notPermitted: "保存先フォルダへ書き込む権限がありません。権限を確認してから再試行してください"
-        case .unsafeFolder: "保存先フォルダの所有者・権限・アクセス制御が想定と異なるため、安全のため保存しませんでした"
+        case .noSpace: "Macの空き容量が足りないため、保存できませんでした。不要なファイルを消して空きを作ってから、もう一度保存してください"
+        case .notPermitted: "保存先のフォルダに画像を入れる許可がありません。フォルダを確認してから、もう一度保存してください"
+        case .unsafeFolder: "保存先のフォルダが、OneClipの想定と違う状態になっていたため、安全のため保存しませんでした。保存フォルダを開いて、別のフォルダやファイルに置き換わっていないか確認してください"
         case .other: ""
         }
     }
@@ -160,6 +160,8 @@ final class CaptureResultController: ObservableObject {
     private var captureID = UUID()
     private var mode = CaptureResultMode.single
     private var previewDismissed = false
+    /// ポインタが小窓に乗っている間は、自動で閉じない。
+    private var previewHovering = false
     private struct SavedResult: Sendable {
         let id: UUID
         let url: URL
@@ -243,8 +245,8 @@ final class CaptureResultController: ObservableObject {
             guard limits.maximumImageBytes > 0, total <= limits.maximumImageBytes else { throw M0ImageError.memoryLimit }
         } catch {
             message = copied
-                ? "コピーしました。保存の作業領域を確保できませんでした。ほかの処理が終わってから再試行してください"
-                : "コピーできませんでした。保存の作業領域を確保できませんでした。ほかの処理が終わってから再試行してください"
+                ? "コピーしました。ただし、メモリが足りず保存できませんでした。ほかの処理が終わってから、もう一度保存してください"
+                : "コピーできませんでした。メモリが足りず保存もできませんでした。ほかの処理が終わってから、もう一度お試しください"
             securityTrace.record(.archiveOutcome, mode: traceMode, phase: .writing, outcome: .rejected)
             showPreview()
             return
@@ -259,7 +261,7 @@ final class CaptureResultController: ObservableObject {
         saveWorkerPNGBytes = workerBytes.partialValue
         workerThumbnailReserveBytes = Self.thumbnailWorkspaceReserveBytes
         isSaving = true
-        message = copied ? "コピーしました。保存中…" : "コピーできませんでした。保存中…"
+        message = copied ? "コピーしました。保存しています…" : "コピーできませんでした。保存しています…"
         trace.record(.archiveQueued, mode: workerMode, phase: .writing)
         showPreview()
         Task { @MainActor [weak self] in
@@ -335,11 +337,11 @@ final class CaptureResultController: ObservableObject {
     func prepareToQuit() -> Bool {
         guard hasPendingSave || isSaving else { return true }
         let alert = NSAlert()
-        alert.messageText = isSaving ? "画像を保存しています" : "まだ保存されていない画像があります"
-        alert.informativeText = isSaving ? "保存が完了してから終了してください。" : "保存を再試行するか、保存せずに終了できます。"
-        alert.addButton(withTitle: isSaving ? "戻る" : "保存を再試行")
+        alert.messageText = isSaving ? "画像を保存しています" : "まだ保存できていない画像があります"
+        alert.informativeText = isSaving ? "保存が終わってから、もう一度終了してください。" : "もう一度保存するか、保存せずに終了できます。保存せずに終了すると、この画像はなくなります。"
+        alert.addButton(withTitle: isSaving ? "戻る" : "もう一度保存")
         if !isSaving {
-            alert.addButton(withTitle: "キャンセル")
+            alert.addButton(withTitle: "終了をやめる")
             alert.addButton(withTitle: "保存せずに終了")
         }
         NSApp.activate(ignoringOtherApps: true)
@@ -361,6 +363,7 @@ final class CaptureResultController: ObservableObject {
 
     func dismissPreview() {
         previewDismissed = true
+        previewHovering = false
         revision = UUID()
         dismissal?.cancel()
         dismissal = nil
@@ -372,13 +375,13 @@ final class CaptureResultController: ObservableObject {
     }
 
     func environmentDidChange(_ event: CaptureEnvironmentEvent? = nil) {
-        let reason = event?.lossReason ?? "利用状態が変わったため"
+        let reason = event?.lossReason ?? CaptureEnvironmentEvent.unspecifiedLossReason
         if pendingPNG != nil {
             if isSaving {
                 interruptedSave = (recordID, reason)
-                lossNotice = reason + "、保存中の画像をメモリから破棄しました。書込みの結果を確認しています"
+                lossNotice = reason + "、保存中の画像をメモリから消しました。保存できたかどうかを確認しています"
             } else {
-                lossNotice = reason + "、保存できなかった画像を破棄しました。この画像は再保存できません"
+                lossNotice = reason + "、保存できていなかった画像が消えました。この画像はもう保存できないので、必要なら撮り直してください"
             }
         }
         // Saved files intentionally persist; in-memory screen content does not.
@@ -396,9 +399,9 @@ final class CaptureResultController: ObservableObject {
             editingURL = output.reused ? existing?.editingURL : nil
             if !output.reused { savedResults[mode] = SavedResult(id: captureID, url: url) }
             // 利用者が案内を閉じた後に、同じ案内を出し直さない。
-            if lossNotice != nil { lossNotice = interrupted.reason + "表示を閉じました。画像の保存は完了しています" }
+            if lossNotice != nil { lossNotice = interrupted.reason + "、画面の表示は閉じました。画像の保存は終わっています" }
         } else {
-            lossNotice = interrupted.reason + "、保存できなかった画像を破棄しました。この画像は再保存できません"
+            lossNotice = interrupted.reason + "、保存できていなかった画像が消えました。この画像はもう保存できないので、必要なら撮り直してください"
         }
     }
 
@@ -407,7 +410,7 @@ final class CaptureResultController: ObservableObject {
             try archive.createDirectory()
             NSWorkspace.shared.open(archive.directory)
         } catch {
-            showError("保存フォルダを開けませんでした", detail: "空き容量とフォルダへのアクセスを確認してください。")
+            showError("保存フォルダを開けませんでした", detail: "Macの空き容量が足りているか確認してから、もう一度お試しください。")
         }
     }
 
@@ -428,7 +431,7 @@ final class CaptureResultController: ObservableObject {
         if editor.open(url) { dismissPreview() }
         // The current document stayed open (kept by choice, or still working): just return to it.
         else if editor.isOpen { editor.show() }
-        else { showError("注釈画面を開けませんでした", detail: editor.statusText) }
+        else { showError("コメントの編集画面を開けませんでした", detail: editor.statusText) }
     }
 
     func editLatest() {
@@ -442,7 +445,7 @@ final class CaptureResultController: ObservableObject {
                 Self.editWorkspaceReserveBytes, externalRetainedBytes())
             guard limits.maximumImageBytes > 0, total <= limits.maximumImageBytes else { throw M0ImageError.memoryLimit }
         } catch {
-            message = "編集用の作業領域を確保できませんでした。ほかの処理が終わってから再試行してください"
+            message = "メモリが足りず、編集用の画像を用意できませんでした。ほかの処理が終わってから、もう一度お試しください"
             showPreview()
             return
         }
@@ -453,7 +456,7 @@ final class CaptureResultController: ObservableObject {
         let workerMode = traceMode
         editWorkerReserveBytes = Self.editWorkspaceReserveBytes
         isSaving = true // The same admission and quit fence covers this real disk worker.
-        message = "編集用の画像を準備しています…原本は保存されています"
+        message = "編集用の画像を用意しています…元の画像は保存されています"
         showPreview()
         Task { @MainActor [weak self] in
             let target = await Task.detached(priority: .userInitiated) { () -> URL? in
@@ -494,7 +497,7 @@ final class CaptureResultController: ObservableObject {
             guard !self.previewDismissed else { return }
             guard self.recordID == identifier, !self.previewDismissed else { return }
             guard let target else {
-                self.message = "編集用の画像を作れませんでした。原本は保存されています。空き容量を確認して、もう一度お試しください"
+                self.message = "編集用の画像を用意できませんでした。元の画像は保存されています。Macの空き容量を確認して、もう一度お試しください"
                 self.showPreview()
                 return
             }
@@ -519,7 +522,7 @@ final class CaptureResultController: ObservableObject {
             guard used >= 0, maximumBytes > 0 else { throw M0ImageError.memoryLimit }
         } catch {
             presentPostError("画像をコピーできませんでした",
-                              detail: "作業領域を確保できませんでした。ほかの処理が終わってから再試行してください。")
+                              detail: "メモリが足りませんでした。ほかの処理が終わってから、もう一度お試しください。")
             return
         }
         let identifier = recordID
@@ -539,13 +542,13 @@ final class CaptureResultController: ObservableObject {
             guard let png, self.postServices.copy(png) else {
                 self.presentPostError("画像をコピーできませんでした",
                     detail: "\(destination.title)の投稿画面は開いていません。" + (usesEditingCopy
-                        ? "標準プレビューの編集コピーを読めない場合、編集前の画像は代わりにコピーしません。保存フォルダを確認してください。"
+                        ? "「プレビュー」アプリで編集した画像を読み込めませんでした（編集前の画像は代わりにコピーしません）。保存フォルダを開いて確認してください。"
                         : "保存した画像は残っています。もう一度お試しください。"))
                 return
             }
             guard self.postServices.open(destination.composeURL) else {
                 self.presentPostError("\(destination.title)の投稿画面を開けませんでした",
-                    detail: "画像はコピーしました。ブラウザで\(destination.title)の投稿画面を開き、⌘Vで貼り付けてください。")
+                    detail: "画像はコピーできています。ブラウザで\(destination.title)の投稿画面を開き、⌘と Vを同時に押して貼り付けてください。")
                 return
             }
             self.message = "⌘Vで画像を貼り付けて投稿"
@@ -608,9 +611,9 @@ final class CaptureResultController: ObservableObject {
     private func presentPreviewOpenError(editing: Bool = false) {
         if let present = previewServices.errorPresenter { present() }
         else {
-            showError("プレビューを開けませんでした", detail: editing
-                ? "保存フォルダから編集用の画像を開いてください。原本は保存されています。"
-                : "保存フォルダから画像を開いてください。原本は保存されています。")
+            showError("「プレビュー」アプリを開けませんでした", detail: editing
+                ? "保存フォルダを開いて、編集用の画像を自分で開いてください。元の画像は保存されています。"
+                : "保存フォルダを開いて、画像を自分で開いてください。元の画像は保存されています。")
         }
     }
 
@@ -620,7 +623,7 @@ final class CaptureResultController: ObservableObject {
         let token = revision
         guard previewsEnabled, !previewDismissed else { return }
         if panel == nil {
-            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 284, height: 224),
+            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 284, height: 248),
                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             window.backgroundColor = .clear
             window.isOpaque = false
@@ -638,10 +641,11 @@ final class CaptureResultController: ObservableObject {
             edit: { [weak self] in guard self?.revision == token else { return }; self?.annotateLatest() },
             postTitle: preferences.postDestinations.count == 1
                 ? "\(preferences.postDestinations[0].title)に投稿" : "投稿…",
-            post: preferences.postDestinations.isEmpty || hasPendingSave ? nil
+            post: !UnreleasedFeatures.isVisible || preferences.postDestinations.isEmpty || hasPendingSave ? nil
                 : { [weak self, destinations = preferences.postDestinations] in
                     self?.postFromPreview(destinations, token: token)
                 },
+            hoverChanged: { [weak self] hovering in self?.previewHoverChanged(hovering, token: token) },
             close: { [weak self] in guard self?.revision == token else { return }; self?.dismissPreview() },
             retry: { [weak self] in guard self?.revision == token else { return }; self?.retrySave() },
             discard: { [weak self] in guard self?.revision == token else { return }; self?.discardUnsaved() }))
@@ -654,20 +658,37 @@ final class CaptureResultController: ObservableObject {
         if panel?.isVisible == true { securityTrace.record(.resultPreviewShown, mode: traceMode) }
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                              userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
-        if !hasPendingSave && !isSaving {
-            dismissal = Task { @MainActor [weak self] in
-                do { try await Task.sleep(for: .seconds(8)) } catch { return }
-                guard self?.revision == token else { return }
-                self?.dismissPreview()
-            }
+        previewHovering = false
+        scheduleDismissal(token: token)
+    }
+
+    /// 設定した時間が過ぎたら小窓を閉じる。保存の途中・失敗の確認中・ポインタが乗っている間・
+    /// VoiceOverの使用中、または「自分で閉じるまで」の設定では閉じない。
+    private func scheduleDismissal(token: UUID) {
+        dismissal?.cancel()
+        dismissal = nil
+        guard !hasPendingSave, !isSaving, !previewHovering, !previewDismissed,
+              !NSWorkspace.shared.isVoiceOverEnabled,
+              let seconds = preferences.resultPopupDuration.seconds else { return }
+        dismissal = Task { @MainActor [weak self] in
+            do { try await Task.sleep(for: .seconds(seconds)) } catch { return }
+            guard self?.revision == token else { return }
+            self?.dismissPreview()
         }
+    }
+
+    private func previewHoverChanged(_ hovering: Bool, token: UUID) {
+        guard revision == token, !previewDismissed else { return }
+        previewHovering = hovering
+        if hovering { dismissal?.cancel(); dismissal = nil }
+        else { scheduleDismissal(token: token) }
     }
 
     private func showError(_ title: String, detail: String) {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = detail
-        alert.addButton(withTitle: "閉じる")
+        alert.addButton(withTitle: "OK")
         NSApp.activate(ignoringOtherApps: true)
         alert.runModal()
     }
@@ -717,6 +738,7 @@ private struct CaptureResultView: View {
     let edit: () -> Void
     let postTitle: String
     let post: (() -> Void)?
+    let hoverChanged: (Bool) -> Void
     let close: () -> Void
     let retry: () -> Void
     let discard: () -> Void
@@ -728,8 +750,8 @@ private struct CaptureResultView: View {
                 Text(message).font(.caption).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Button(action: close) { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).help("プレビューを閉じる。保存した画像は残ります")
-                    .accessibilityLabel("プレビューを閉じる")
+                    .buttonStyle(.plain).help("小窓を閉じます。保存した画像は残ります。あとからメニューでも使えます")
+                    .accessibilityLabel("小窓を閉じる")
             }
             Button(action: edit) {
                 Group {
@@ -740,10 +762,10 @@ private struct CaptureResultView: View {
                 .background(.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain).disabled(failed || saving)
-            .accessibilityLabel("撮影画像にコメント・記号を追加")
+            .accessibilityLabel("撮った画像にコメント・記号を追加")
             if failed {
                 HStack {
-                    Button(saving ? "保存中…" : "保存を再試行", action: retry).disabled(saving)
+                    Button(saving ? "保存しています…" : "もう一度保存", action: retry).disabled(saving)
                     Button("保存せずに続ける", action: discard).disabled(saving)
                 }.font(.caption)
             } else {
@@ -755,9 +777,12 @@ private struct CaptureResultView: View {
                     }
                 }
                 .font(.callout).disabled(saving)
+                Text("消えても、あとでメニューから追加できます")
+                    .font(.caption2).foregroundStyle(.secondary)
             }
         }
-        .padding(12).frame(width: 284, height: 224)
+        .onHover(perform: hoverChanged)
+        .padding(12).frame(width: 284, height: 248)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.primary.opacity(contrast == .increased ? 0.45 : 0.12)))
     }
@@ -770,7 +795,9 @@ struct PostLatestImageMenu: View {
     let disabled: Bool
 
     var body: some View {
-        if destinations.count == 1, let only = destinations.first {
+        if !UnreleasedFeatures.isVisible {
+            EmptyView()
+        } else if destinations.count == 1, let only = destinations.first {
             Button("最新画像を\(only.title)に投稿") { CaptureResultController.shared.postLatest(to: only) }
                 .disabled(disabled)
         } else if !destinations.isEmpty {

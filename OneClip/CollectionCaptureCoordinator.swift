@@ -166,10 +166,10 @@ final class CollectionCaptureCoordinator: ObservableObject {
     var isCopiedCurrent: Bool { copiedContentRevision == contentRevision && copiedContentRevision != nil }
     var needsEndConfirmation: Bool { pendingReplacement != nil || (hasRetainedImages && !isCopiedCurrent) }
     var contentStatusText: String {
-        guard !assets.isEmpty else { return "素材はありません。追加できます" }
+        guard !assets.isEmpty else { return "まだ画像がありません。範囲を選んで追加できます" }
         let state = copiedContentRevision == nil ? "未コピー"
-            : (isCopiedCurrent ? "前回コピー後に素材変更なし" : "前回コピー後に素材変更あり")
-        return "このまとめ：\(assets.count)/4枚・\(state)"
+            : (isCopiedCurrent ? "コピー後の変更なし" : "コピー後に変更あり")
+        return "集めた画像：\(assets.count)/4枚・\(state)"
     }
     var latestResultText: String { statusText }
     var canEdit: Bool { isActive && phase == .ready && !isWorking && !interface.captureEntryBlocked
@@ -206,7 +206,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
             guard environmentAvailable() else { return false }
             if !permissionCheck() || !protectedDataCheck() {
                 // Entry into the other mode must also fence this mode's retained images.
-                invalidate(message: "利用状態または画面収録の許可が変わりました")
+                invalidate(message: "画面収録の許可かMacの状態が変わりました。")
             }
         }
         completed = nil
@@ -270,7 +270,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
               !externalOperationBlocked(), pendingReplacement == nil || discardConfirmed else { return }
         guard environmentAvailable(start: true) else { return }
         if needsEndConfirmation && !discardConfirmed {
-            statusText = "未コピーの素材または変更があります。終了を確認してから新しく始めてください"
+            statusText = "コピーしていない画像があります。先に今の集めてコピーを終えてから、新しく始めてください"
             showPanel(); return
         }
         // Admission precedes ending a copied draft; an ordinary gate rejection preserves it.
@@ -294,7 +294,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
         if invalidationNotice != nil { interface.showCollection(activate: true); return }
         if !isActive { sessionID = UUID(); revision = UUID(); contentRevision = UUID(); phase = .ready }
         if rememberOrigin { interface.rememberCollectionOrigin() }
-        if !preferences.hasSeenCollectionGuide {
+        if !(preferences.hasSeenCollectionGuide || preferences.hasSeenWelcome) {
             let token = revision
             phase = .onboarding
             interface.showCollectionGuide(started: { [weak self] in
@@ -311,7 +311,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
         }
         guard phase == .ready else { return }
         guard assets.count < limits.maximumCount else {
-            statusText = "4枚まで集められます。追加するには素材を削除するか、取り直してください"
+            statusText = "画像は4枚まで集められます。追加するには、どれかを削除するか撮り直してください"
             interface.showCollection(activate: true)
             return
         }
@@ -321,7 +321,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
     func showPanel() {
         if !isActive, invalidationNotice != nil { interface.showCollection(activate: true); return }
         guard isActive, environmentAvailable() else { return }
-        guard permissionCheck(), protectedDataCheck() else { invalidate(message: "利用状態が変わったため素材を破棄しました"); return }
+        guard permissionCheck(), protectedDataCheck() else { invalidate(message: CaptureEnvironmentEvent.unspecifiedLossReason + "です。"); return }
         interface.showCollection(activate: true)
     }
 
@@ -340,12 +340,12 @@ final class CollectionCaptureCoordinator: ObservableObject {
         guard environmentAvailable() else { return }
         guard observePermission() else {
             // Never retain existing sources after a permission loss.
-            if !assets.isEmpty { invalidate(message: "画面収録の許可を確認できなくなったため、素材を破棄しました"); return }
+            if !assets.isEmpty { invalidate(message: "画面収録の許可を確認できなくなりました。"); return }
             phase = .permission
             interface.showCollectionPermission()
             return
         }
-        guard protectedDataCheck() else { invalidate(message: "画面を利用できません。解除後に選び直してください"); return }
+        guard protectedDataCheck() else { invalidate(message: "画面がロックされているなどで撮影できません。解除してから、もう一度範囲を選んでください"); return }
         completed = nil // Release old output/PNG before acquiring a candidate.
         guard interface.prepareForCollectionSelection() else { fail("別の操作が終わってから追加してください"); return }
         do {
@@ -359,7 +359,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
             let token = revision
             phase = .selecting
             securityTrace.record(.operationStarted, mode: .collection, phase: .selecting)
-            statusText = index.map { "素材\($0 + 1)を取り直す範囲を選択・Escで旧素材を保持" } ?? "追加する範囲を選択・Escで取消"
+            statusText = index.map { "\($0 + 1)枚目を撮り直す範囲を選んでください（Escで今の画像を残します）" } ?? "追加する範囲を選んでください（Escでやめます）"
             interface.hideCollection()
             interface.showSelection(on: display, selected: { [weak self] selection in
                 self?.confirm(selection, token: token)
@@ -404,7 +404,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
         guard phase == .selecting, revision == token else { return }
         // 選択画面は確定後の入力を受け付けないため、ここから先は必ず閉じて結果を示す。
         guard selection.display == selectionDisplay, worker == nil, !interface.captureEntryBlocked else {
-            fail("ほかの操作と重なったため、取得せずに中止しました。素材は保持しています。範囲を選び直してください")
+            fail("ほかの操作と重なったため、撮影をやめました。集めた画像は残っています。もう一度範囲を選んでください")
             return
         }
         guard environmentAvailable() else { return }
@@ -459,11 +459,12 @@ final class CollectionCaptureCoordinator: ObservableObject {
                             original: self.assets[target], candidate: candidate)
                         self.replacementShowsCandidate = true; self.replacementActualPixels = false
                         self.phase = .reviewingReplacement
-                        self.statusText = "新旧の素材を確認してください。まだ置き換えていません"
+                        self.statusText = "撮り直した画像を確認してください。まだ差し替えていません"
                     } else {
                         self.assets.append(candidate); self.assetIDs.append(UUID())
                         self.contentRevision = UUID(); self.phase = .ready
-                        self.statusText = "素材を追加しました。完成画像を確認してコピーできます"
+                        self.statusText = "画像を追加しました。完成画像を確認してからコピーできます"
+                            + self.firstLossWarningSuffix()
                     }
                     self.hasAdoptedSource = true
                     securityTrace.record(.resultAdopted, mode: .collection, phase: .capturing)
@@ -475,7 +476,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
                         self.environmentDidChange(.displayChanged)
                         return
                     }
-                    self.fail(self.errorMessage(error, fallback: "取得できませんでした。旧素材は保持しています。範囲を選び直してください"))
+                    self.fail(self.errorMessage(error, fallback: "撮影できませんでした。元の画像は残っています。もう一度範囲を選んでください"))
                 }
             }
         } catch { fail(errorMessage(error, fallback: "範囲を確認できません。選び直してください")) }
@@ -488,7 +489,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
               assetIDs.indices.contains(pending.index), assetIDs[pending.index] == pending.assetID,
               environmentAvailable() else { return }
         guard permissionCheck(), protectedDataCheck() else {
-            invalidate(message: "利用状態または画面収録の許可が変わりました"); return
+            invalidate(message: "画面収録の許可かMacの状態が変わりました。"); return
         }
         do {
             _ = try M0ImageComposer.validateChange(existing: assets, replacementIndex: pending.index,
@@ -497,19 +498,19 @@ final class CollectionCaptureCoordinator: ObservableObject {
             assets[pending.index] = pending.candidate
             pendingReplacement = nil; completed = nil
             contentRevision = UUID(); revision = UUID(); phase = .ready
-            statusText = "素材を置き換えました。完成画像を確認してコピーできます"
-        } catch { statusText = errorMessage(error, fallback: "置き換えられません。旧素材は保持しています") }
+            statusText = "画像を差し替えました。完成画像を確認してからコピーできます"
+        } catch { statusText = errorMessage(error, fallback: "差し替えられませんでした。元の画像は残っています。もう一度試してください") }
     }
 
     func keepOriginalReplacement(id: UUID) {
         guard pendingReplacement?.id == id, !isWorking else { return }
         guard environmentAvailable() else { return }
         guard permissionCheck(), protectedDataCheck() else {
-            invalidate(message: "利用状態または画面収録の許可が変わりました"); return
+            invalidate(message: "画面収録の許可かMacの状態が変わりました。"); return
         }
         if let image = pendingReplacement?.candidate.image { trackRetiringImage(image) }
         pendingReplacement = nil; revision = UUID(); phase = .ready
-        statusText = "元の素材を残しました。素材の内容は変わっていません"
+        statusText = "今の画像を残しました。内容は変わっていません"
     }
 
     func retryReplacement(id: UUID) {
@@ -528,7 +529,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
         guard canEdit, !workSlot.isOccupied, assets.indices.contains(index), let sessionID else { return nil }
         guard environmentAvailable() else { return nil }
         guard permissionCheck(), protectedDataCheck() else {
-            invalidate(message: "利用状態が変わったため素材を破棄しました")
+            invalidate(message: CaptureEnvironmentEvent.unspecifiedLossReason + "です。")
             return nil
         }
         return CollectionDeletionTarget(sessionID: sessionID, revision: revision, index: index, assetID: assetIDs[index])
@@ -540,13 +541,13 @@ final class CollectionCaptureCoordinator: ObservableObject {
               revision == target.revision, assets.indices.contains(target.index), assetIDs[target.index] == target.assetID else { return false }
         guard environmentAvailable() else { return false }
         guard permissionCheck(), protectedDataCheck() else {
-            invalidate(message: "利用状態が変わったため素材を破棄しました")
+            invalidate(message: CaptureEnvironmentEvent.unspecifiedLossReason + "です。")
             return false
         }
         trackRetiringImage(assets[target.index].image)
         completed = nil; assets.remove(at: target.index); assetIDs.remove(at: target.index)
         revision = UUID(); contentRevision = UUID()
-        statusText = assets.isEmpty ? "素材はありません。追加できます" : "素材を削除しました。完成画像を確認してください"
+        statusText = assets.isEmpty ? "まだ画像がありません。範囲を選んで追加できます" : "画像を削除しました。完成画像を確認してください"
         return true
     }
 
@@ -555,7 +556,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
 
     private func encodeAndOptionallyCopy(write: Bool) {
         guard canCopy, environmentAvailable(), let session = sessionID else { return }
-        guard permissionCheck(), protectedDataCheck() else { invalidate(message: "利用状態が変わったため素材を破棄しました"); return }
+        guard permissionCheck(), protectedDataCheck() else { invalidate(message: CaptureEnvironmentEvent.unspecifiedLossReason + "です。"); return }
         interface.rememberCollectionOrigin()
         let identifier = UUID()
         guard workSlot.acquire(identifier, securityTrace: securityTrace, mode: .collection) else { return }
@@ -564,13 +565,13 @@ final class CollectionCaptureCoordinator: ObservableObject {
         let extra: Int
         do { extra = try additionalRetainedImageBytes() }
         catch {
-            fail("画像の作業領域の解放を待ってから、もう一度コピーしてください")
+            fail("ほかの処理がメモリを使っています。少し待ってから、もう一度コピーしてください")
             workSlot.release(identifier, securityTrace: securityTrace, mode: .collection)
             return
         }
         var compositionLimits = limits
         guard extra >= 0, extra < limits.maximumImageBytes else {
-            fail("画像の作業領域の解放を待ってから、もう一度コピーしてください"); workSlot.release(identifier, securityTrace: securityTrace, mode: .collection); return
+            fail("ほかの処理がメモリを使っています。少し待ってから、もう一度コピーしてください"); workSlot.release(identifier, securityTrace: securityTrace, mode: .collection); return
         }
         compositionLimits.maximumImageBytes -= extra
         let sources = assets // Immutable aliases, not duplicated image buffers.
@@ -580,7 +581,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
             workerImageBytes = cached == nil ? admitted.estimatedPeakBytes - extra
                 : try Self.ownerBytes(sources: sources, completed: cached, previewBytes: admitted.previewReserveBytes)
         } catch {
-            fail("画像の作業領域の解放を待ってから、もう一度コピーしてください")
+            fail("ほかの処理がメモリを使っています。少し待ってから、もう一度コピーしてください")
             workSlot.release(identifier, securityTrace: securityTrace, mode: .collection)
             return
         }
@@ -626,24 +627,24 @@ final class CollectionCaptureCoordinator: ObservableObject {
                     self.copiedContentRevision = content
                     self.completed = nil
                     self.phase = .ready
-                    self.statusText = "このまとめをコピーしました。次のまとめ撮りを始めるまで編集できます"
+                    self.statusText = "集めた画像をコピーしました。新しく集め直すまでは、続けて編集できます"
                     self.interface.hideCollection()
                     if self.onCaptureResult == nil {
-                        self.interface.showFeedback("コピーしました。Command + Vで貼り付け。素材は次のまとめ撮りまで編集できます")
+                        self.interface.showFeedback("コピーしました。貼りたい所で、⌘と Vを同時に押してください。集めた画像は続けて編集できます")
                     }
                     if self.interface.isOneClipActive { self.interface.returnToCollectionOrigin() }
                 } else {
                     let conflict = outcome.code == .conflictBeforePrepare || outcome.code == .conflictAfterPrepare
                     let reason = conflict ? "ほかのコピーと重なりました。" : "コピーできませんでした。"
                     let boundary = outcome.prepared
-                        ? "書込み準備後に中止したため、以前のクリップボード内容は残っていない場合があります。"
-                        : "書込み前に中止しました。"
-                    self.fail(reason + boundary + "素材を保持しています。確認して再試行してください")
+                        ? "コピーの準備が進んでいたため、以前コピーした内容は残っていないかもしれません。"
+                        : "コピーを始める前にやめました。"
+                    self.fail(reason + boundary + "集めた画像は残っています。もう一度コピーしてください")
                 }
                 self.onCaptureResult?(result.pngData, outcome.writeAccepted, content)
             } catch {
                 guard self.isCurrent(session: session, token: token), !Task.isCancelled else { return }
-                self.fail(self.errorMessage(error, fallback: "完成画像を準備できませんでした。素材を保持しています。再試行できます"))
+                self.fail(self.errorMessage(error, fallback: "完成画像を作れませんでした。集めた画像は残っています。もう一度コピーしてください"))
             }
         }
     }
@@ -652,16 +653,24 @@ final class CollectionCaptureCoordinator: ObservableObject {
         guard isActive, !isStopping, [.selecting, .capturing, .encoding, .permission].contains(phase) else { return }
         guard environmentAvailable() else { return }
         guard permissionCheck(), protectedDataCheck() else {
-            invalidate(message: "利用状態または画面収録の許可が変わったため素材を破棄しました")
+            invalidate(message: "画面収録の許可かMacの状態が変わりました。")
             return
         }
         if !hasAdoptedSource && assets.isEmpty && worker == nil { discard(); return }
         revision = UUID(); selectionDisplay = nil; replacementIndex = nil
         worker?.cancel(); _ = interface.hideCollectionSelection(); interface.hideCollectionPermission()
         phase = worker == nil ? .ready : .cancelling
-        statusText = worker == nil ? "取り消しました。素材は保持しています"
-            : "取り消しています。処理の終了を待っています。素材\(assets.count)枚は残っています"
+        statusText = worker == nil ? "やめました。集めた画像は残っています"
+            : "やめています。少し待ってください。集めた画像\(assets.count)枚は残っています"
         interface.showCollection(activate: interface.isOneClipActive)
+    }
+
+    /// 最初の1枚を集めたときだけ、「スリープなどで消える」ことを状態文に添える。
+    /// 集めた画像は安全のためメモリにしか置かず、保持せずに先に知らせる方針（docs/ROADMAP.md D06）。
+    private func firstLossWarningSuffix() -> String {
+        guard !preferences.hasSeenCollectionLossWarning else { return "" }
+        preferences.hasSeenCollectionLossWarning = true
+        return "。集めた画像は、スリープ・ロック・ユーザーの切り替えで消えます。先にコピーしておくと安心です"
     }
 
     func discard() {
@@ -670,7 +679,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
         worker?.cancel(); releaseSession()
         securityTrace.record(.operationInvalidated, mode: .collection)
         interface.hideCollection(); interface.dismissCollectionUI()
-        statusText = "まとめ撮りの編集を終了しました。クリップボードは変更していません"
+        statusText = "集めてコピーを終えました。クリップボードは変更していません"
         if interface.isOneClipActive { interface.returnToCollectionOrigin() }
     }
 
@@ -679,10 +688,10 @@ final class CollectionCaptureCoordinator: ObservableObject {
         let count = assets.count
         let hadCandidate = pendingReplacement != nil
         if count > 0 {
-            let copyState = copiedContentRevision == nil ? "このまとめはコピーしていません。"
-                : (isCopiedCurrent ? "この内容の前回コピーは成功しました。" : "前回コピー後の変更はコピーしていません。")
-            invalidationNotice = "前のまとめ\(count)枚を破棄しました。\(message) \(copyState)"
-                + (hadCandidate ? "取り直し候補も破棄しました。" : "")
+            let copyState = copiedContentRevision == nil ? "集めた画像はコピーできていませんでした。"
+                : (isCopiedCurrent ? "集めた内容は、すでにコピーできています。" : "コピー後に変えた分は、コピーできていません。")
+            invalidationNotice = "集めた画像\(count)枚が消えました。\(message)必要なら、もう一度集めてください。\(copyState)"
+                + (hadCandidate ? "撮り直した画像も消えました。" : "")
         }
         if worker != nil { securityTrace.record(.cancellationRequested, mode: .collection) }
         worker?.cancel(); releaseSession()
@@ -692,20 +701,20 @@ final class CollectionCaptureCoordinator: ObservableObject {
     }
 
     func environmentDidChange(_ event: CaptureEnvironmentEvent) {
-        invalidate(message: event == .displayChanged ? "画面の構成が変わったため素材を破棄しました" : "利用状態が変わったため素材を破棄しました")
+        invalidate(message: event == .displayChanged ? "ディスプレイの接続や設定が変わりました。" : event.lossReason + "です。")
     }
 
     func prepareToQuit() {
         guard phase != .writing else { return }
         guard environmentAvailable() else { return }
         if hasRetainedImages && (!permissionCheck() || !protectedDataCheck()) {
-            invalidate(message: "利用状態が変わったため素材を破棄しました"); return
+            invalidate(message: CaptureEnvironmentEvent.unspecifiedLossReason + "です。"); return
         }
         revision = UUID(); worker?.cancel(); selectionDisplay = nil; replacementIndex = nil
         _ = interface.hideCollectionSelection(); interface.hideCollectionGuide(); interface.hideCollectionPermission()
         phase = worker == nil ? (pendingReplacement != nil ? .reviewingReplacement : (isActive ? .ready : .idle)) : .cancelling
     }
-    func stop() { isStopping = true; invalidate(message: "終了しました") }
+    func stop() { isStopping = true; invalidate(message: "OneClipを終了しました。") }
     func waitForWorker() async { await worker?.value }
 
     private func releaseSession() {
@@ -726,14 +735,14 @@ final class CollectionCaptureCoordinator: ObservableObject {
         worker = nil; isWorking = false
         if phase == .cancelling {
             phase = isActive ? .ready : .idle
-            if isActive { statusText = "取り消しました。素材\(assets.count)枚は残っています" }
+            if isActive { statusText = "やめました。集めた画像\(assets.count)枚は残っています" }
         }
     }
     private func isCurrent(session: UUID?, token: UUID) -> Bool {
         guard session != nil, sessionID == session, revision == token, !isStopping else { return false }
         guard environmentAvailable() else { return false }
         guard protectedDataCheck(), permissionCheck() else {
-            invalidate(message: "利用状態または画面収録の許可が変わったため素材を破棄しました")
+            invalidate(message: "画面収録の許可かMacの状態が変わりました。")
             return false
         }
         return sessionID == session && revision == token
@@ -749,9 +758,9 @@ final class CollectionCaptureCoordinator: ObservableObject {
         interface.showCollection(activate: interface.isOneClipActive)
     }
     private func errorMessage(_ error: any Error, fallback: String) -> String {
-        if error as? ScreenshotError == .settingsUnavailable { return "設定画面が変わりました。旧素材を保持しています。範囲を選び直してください" }
-        if let error = error as? M0ImageError { return (error.errorDescription ?? fallback) + " 小さい範囲にするか、不要な素材を削除してください。" }
-        if let error = error as? ScreenshotError, error == .imageLimitExceeded { return "画像が上限を超えます。旧素材を保持しています。小さい範囲を選んでください" }
+        if error as? ScreenshotError == .settingsUnavailable { return "設定が変わったため撮影をやめました。元の画像は残っています。もう一度範囲を選んでください" }
+        if let error = error as? M0ImageError { return (error.errorDescription ?? fallback) + " 範囲を小さくするか、いらない画像を削除してください。" }
+        if let error = error as? ScreenshotError, error == .imageLimitExceeded { return "画像が大きすぎて追加できません。元の画像は残っています。範囲を小さくして、もう一度選んでください" }
         return fallback
     }
 }

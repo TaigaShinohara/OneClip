@@ -246,7 +246,7 @@ private struct M2FailureLabView: View {
                 Text("保持画像: \(capture.hasRetainedImage ? "あり" : "なし")・保持PNG: \(capture.hasRetainedPNG ? "あり" : "なし")")
                 Text("セッション監視: \(NativeCaptureInterface.shared.captureEnvironmentStatus)")
                 Text(NativeCaptureInterface.shared.captureSessionDiagnostics)
-                Text("利用状態の失効: \(capture.environmentInvalidationCount)回・最終通知: \(capture.lastEnvironmentEvent)")
+                Text("画面の状態の失効: \(capture.environmentInvalidationCount)回・最終通知: \(capture.lastEnvironmentEvent)")
                 Text("直近失効時: 処理中 \(capture.invalidatedWhileWorking ? "はい" : "いいえ")・画像保持 \(capture.invalidatedWithImage ? "あり" : "なし")")
                 Text("手動待機: \(lab.pendingWorker?.rawValue ?? "なし")")
                 Text("取得開始 \(lab.captureStarts)・画像準備開始 \(lab.encodingStarts)")

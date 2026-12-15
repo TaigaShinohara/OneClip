@@ -88,7 +88,7 @@ struct CollectionCaptureCoordinatorTests {
             return nil
         }
         var environmentAvailable = true
-        var captureEnvironmentStatus: String { "模擬利用状態を確認できません" }
+        var captureEnvironmentStatus: String { "模擬の画面の状態を確認できません" }
         var prepareResult = true
         var hideSelectionResult = true
         var selectionCalls = 0
@@ -557,7 +557,7 @@ struct CollectionCaptureCoordinatorTests {
             try expect(h.capturer.calls == calls && h.clipboard.calls == 0 && !h.slot.isOccupied
                        && h.coordinator.assets.count == 1 && h.coordinator.assets[0].image === original,
                        "Settings rejection captured, wrote, or lost an existing source")
-            try expect(h.coordinator.phase == .ready && h.coordinator.statusText.contains("設定画面"),
+            try expect(h.coordinator.phase == .ready && h.coordinator.statusText.contains("設定が変わった"),
                        "Settings rejection did not return to the retained collection")
             h.interface.rejectSettings = false
             try await h.add(index: 2)
@@ -565,7 +565,7 @@ struct CollectionCaptureCoordinatorTests {
             h.capturer.errorNext = .settingsUnavailable
             h.coordinator.replace(at: 0); try h.select(); await h.coordinator.waitForWorker()
             try expect(h.coordinator.assets[0].image === original && h.clipboard.calls == 0
-                       && h.coordinator.statusText.contains("設定画面"),
+                       && h.coordinator.statusText.contains("設定が変わった"),
                        "Late settings invalidation replaced old material or lost its explanation")
         }
     }
@@ -912,10 +912,10 @@ struct CollectionCaptureCoordinatorTests {
             try expect(h.coordinator.hasRetainedImages && h.coordinator.completed != nil && h.interface.feedback.isEmpty,
                        "Clipboard rejection lost retry data or announced success")
             if mode == .rejectedBeforePrepare {
-                try expect(h.clipboard.count == 1 && h.coordinator.statusText.contains("書込み前")
+                try expect(h.clipboard.count == 1 && h.coordinator.statusText.contains("コピーを始める前")
                            && !h.coordinator.statusText.contains("残っていない"), "Pre-prepare failure claimed a clear")
             } else {
-                try expect(h.coordinator.statusText.contains("書込み準備後") && h.coordinator.statusText.contains("残っていない"),
+                try expect(h.coordinator.statusText.contains("コピーの準備が進んでいた") && h.coordinator.statusText.contains("残っていない"),
                            "Post-prepare rejection omitted clipboard uncertainty")
             }
             h.clipboard.mode = .accepted
@@ -1233,8 +1233,8 @@ struct CollectionCaptureCoordinatorTests {
         h.coordinator.cancelOperation()
         let selections = h.interface.selectionCalls, writes = h.clipboard.calls
         try expect(h.coordinator.phase == .cancelling && h.coordinator.isWorking && h.slot.isOccupied
-                   && h.coordinator.latestResultText.contains("取り消して")
-                   && !h.coordinator.latestResultText.contains("取り消しました"),
+                   && h.coordinator.latestResultText.contains("やめています")
+                   && !h.coordinator.latestResultText.contains("やめました"),
                    "Cancellation reported completion before the worker returned")
         h.coordinator.beginFromShortcut(); h.coordinator.copy()
         try expect(h.interface.selectionCalls == selections && h.clipboard.calls == writes
@@ -1242,7 +1242,7 @@ struct CollectionCaptureCoordinatorTests {
                    "Cancellation waiting started the next operation or changed copy state")
         try h.composer.release(); await h.coordinator.waitForWorker()
         try expect(h.coordinator.phase == .ready && !h.slot.isOccupied && h.coordinator.completed == nil
-                   && h.coordinator.latestResultText.contains("取り消しました")
+                   && h.coordinator.latestResultText.contains("やめました")
                    && h.coordinator.sessionID == session && h.coordinator.contentRevision == content
                    && h.coordinator.copiedContentRevision == copied && h.coordinator.isCopiedCurrent
                    && h.clipboard.calls == writes && h.coordinator.assets[0].image === image,
@@ -1258,9 +1258,9 @@ struct CollectionCaptureCoordinatorTests {
         h.clipboard.mode = .rejectedAfterPrepare
         h.coordinator.copy(); await h.coordinator.waitForWorker()
         try expect(h.coordinator.isCopiedCurrent && h.coordinator.copiedContentRevision == copied
-                   && h.coordinator.contentStatusText.contains("前回コピー後に素材変更なし")
+                   && h.coordinator.contentStatusText.contains("コピー後の変更なし")
                    && h.coordinator.latestResultText.contains("コピーできませんでした")
-                   && h.coordinator.latestResultText.contains("残っていない場合")
+                   && h.coordinator.latestResultText.contains("残っていないかもしれません")
                    && h.clipboard.accepted == 1 && h.coordinator.hasRetainedImages,
                    "A prior successful copy hid the latest recopy failure or its clipboard uncertainty")
     }
@@ -1275,9 +1275,9 @@ struct CollectionCaptureCoordinatorTests {
             let count = h.coordinator.assets.count
             h.coordinator.environmentDidChange(.systemSleep)
             guard let notice = h.coordinator.invalidationNotice else { throw Failure(description: "Missing invalidation notice") }
-            let expectedCopyState = copyState == 0 ? "このまとめはコピーしていません"
-                : (copyState == 1 ? "この内容の前回コピーは成功しました" : "前回コピー後の変更はコピーしていません")
-            try expect(notice.contains("前のまとめ\(count)枚") && notice.contains(expectedCopyState)
+            let expectedCopyState = copyState == 0 ? "集めた画像はコピーできていませんでした"
+                : (copyState == 1 ? "集めた内容は、すでにコピーできています" : "コピー後に変えた分は、コピーできていません")
+            try expect(notice.contains("集めた画像\(count)枚") && notice.contains(expectedCopyState)
                        && !h.coordinator.isActive && h.coordinator.assets.isEmpty,
                        "Invalidation omitted the previous image count or the last copied content state")
             h.coordinator.environmentDidChange(.displayChanged)
@@ -1327,7 +1327,7 @@ struct CollectionCaptureCoordinatorTests {
         let uncopiedSession = h.coordinator.sessionID
         h.coordinator.beginNewSession()
         try expect(h.coordinator.sessionID == uncopiedSession && h.coordinator.hasRetainedImages
-                   && h.coordinator.latestResultText.contains("終了を確認"),
+                   && h.coordinator.latestResultText.contains("先に今の集めてコピーを終えて"),
                    "An unconfirmed new draft discarded uncopied content")
         h.coordinator.beginNewSession(discardConfirmed: true)
         try expect(h.coordinator.phase == .selecting && h.coordinator.sessionID != uncopiedSession

@@ -423,7 +423,7 @@ struct CaptureResultControllerTests {
         controller.environmentDidChange(.displayChanged)
         controller.environmentDidChange(.systemSleep)
         try expect(!controller.hasPendingSave && controller.retainedImageBytes == 0
-                   && controller.lossNotice == "画面の構成が変わったため、保存できなかった画像を破棄しました。この画像は再保存できません",
+                   && controller.lossNotice == "ディスプレイの接続や設定が変わったため、保存できていなかった画像が消えました。この画像はもう保存できないので、必要なら撮り直してください",
                    "A discarded unsaved image was not reported once with its first reason")
         try FileManager.default.removeItem(at: blocked)
         controller.retrySave()
@@ -445,7 +445,7 @@ struct CaptureResultControllerTests {
         try expect(!controller.isSaving && !controller.hasPendingSave && controller.latestURL != nil
                    && controller.thumbnailHeldBytes == 0 && controller.retainedImageBytes == 0,
                    "Late save callback restored image state or lost the saved file reference")
-        try expect(controller.lossNotice?.hasSuffix("画像の保存は完了しています") == true,
+        try expect(controller.lossNotice?.hasSuffix("画像の保存は終わっています") == true,
                    "A completed interrupted save was not reported")
         try expect(!controller.isPreviewVisible, "Late callback reopened preview")
         let files = try outputs(in: archive)
@@ -525,7 +525,7 @@ struct CaptureResultControllerTests {
             controller.retrySave()
             try expect(!controller.isSaving && controller.hasPendingSave && controller.retainedImageBytes == png.count
                        && controller.saveWorkerPNGBytes == 0 && controller.workerThumbnailReserveBytes == 0
-                       && controller.message.contains("作業領域"), "Invalid external budget started a worker or lost the pending capture")
+                       && controller.message.contains("メモリ"), "Invalid external budget started a worker or lost the pending capture")
         }
         try expect(!trace.snapshot().entries.contains { $0.code == .archiveQueued || $0.code == .archiveStarted },
                    "A rejected budget allocated a thumbnail/save worker")
@@ -711,7 +711,7 @@ struct CaptureResultControllerTests {
             controller.editLatest()
             try expect(!controller.isSaving && controller.editWorkerReserveBytes == 0
                        && controller.retainedImageBytes == before && opened.isEmpty
-                       && controller.message.contains("作業領域"), "Editing bypassed its checked workspace admission")
+                       && controller.message.contains("メモリ"), "Editing bypassed its checked workspace admission")
         }
         try expect(!trace.snapshot().entries.contains { $0.code == .editCopyStarted },
                    "An over-budget editing request reached file IO")

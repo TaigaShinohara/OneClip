@@ -179,12 +179,12 @@ private struct CaptureSettingsView: View {
                     header.padding(.bottom, 20)
                     if keys.hasPendingCleanup {
                         VStack(alignment: .leading, spacing: 10) {
-                            Label("すべてのキーを停止しています", systemImage: "exclamationmark.triangle")
+                            Label("すべてのキーを止めています", systemImage: "exclamationmark.triangle")
                                 .font(.callout.weight(.semibold))
-                            Button("登録解除を再試行") {
+                            Button("キーの解除をもう一度試す") {
                                 resetInput(for: role)
                                 let succeeded = keys.retryCleanup()
-                                report(succeeded ? "登録解除を完了しました。" : keys.statusText(for: role))
+                                report(succeeded ? "キーを解除しました。" : keys.statusText(for: role))
                             }.disabled(recording)
                             ForEach(CaptureHotKeyRole.allCases) { keyRole in
                                 if let detail = keys.statusDetail(for: keyRole),
@@ -199,13 +199,13 @@ private struct CaptureSettingsView: View {
                         .padding(.bottom, 16)
                     }
                     VStack(spacing: 16) {
-                        ForEach(CaptureHotKeyRole.allCases) { keyRole in
+                        ForEach(visibleRoles) { keyRole in
                             shortcutCard(for: keyRole)
                         }
                     }
                     .padding(.bottom, 22)
                     if keys.settingsInteractionBlocked {
-                        Text("キーの設定を確定するか取り消すと撮影できます。")
+                        Text("キーの設定を決定するか取り消すと、撮影できるようになります。")
                             .font(.callout).foregroundStyle(.secondary)
                             .padding(.horizontal, 4).padding(.bottom, 16)
                     }
@@ -215,6 +215,10 @@ private struct CaptureSettingsView: View {
                     }
                     .disabled(recording || candidate != nil || keys.settingsInteractionBlocked)
                     .padding(.horizontal, 4).padding(.bottom, 16)
+                    resultPopupSection
+                        .disabled(recording || candidate != nil || keys.settingsInteractionBlocked)
+                        .padding(.horizontal, 4).padding(.bottom, 16)
+                    if UnreleasedFeatures.isVisible {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("撮影後の投稿先").font(.callout.weight(.semibold))
                         LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading),
@@ -226,13 +230,14 @@ private struct CaptureSettingsView: View {
                                     set: { preferences.setPostDestination(destination, enabled: $0) }))
                             }
                         }
-                        Text("選んだ投稿先を、撮影後の小画像とメニューに表示します。画像をコピーして投稿画面をブラウザで開くので、⌘Vで貼り付けて投稿してください。投稿欄が出ない場合は、開いたページで投稿の作成を選んでください。OneClipは画像を送信しません。")
+                        Text("選んだ投稿先を、撮影後の小窓とメニューに表示します。画像をコピーして投稿画面をブラウザで開くので、⌘Vで貼り付けて投稿してください。投稿欄が出ない場合は、開いたページで投稿の作成を選んでください。OneClipは画像を送信しません。")
                             .font(.callout).foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     .disabled(recording || candidate != nil || keys.settingsInteractionBlocked)
                     .padding(.horizontal, 4).padding(.bottom, 16)
-                    Text("撮影画像はこのMacに自動保存し、保存期限はありません。")
+                    }
+                    Text("撮った画像はこのMacに自動で保存します。自動では消えません。")
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                         .padding(.horizontal, 4).padding(.bottom, 10)
@@ -241,11 +246,11 @@ private struct CaptureSettingsView: View {
                     AppUpdateSettingsSection().padding(.top, 20)
                         .padding(.horizontal, 4).padding(.bottom, 16)
                     #endif
-                    DisclosureGroup("キーの使い方", isExpanded: $showsHelp) {
+                    DisclosureGroup("キーの決め方", isExpanded: $showsHelp) {
                         VStack(alignment: .leading, spacing: 10) {
-                            Text("⌃ Control・⌥ Option・⌘ Commandのいずれかと、文字や数字などを組み合わせます。撮影・まとめ撮り・録画には、それぞれ別のキーを設定します。")
-                            Text("ほかのアプリと重なる場合は、別の組み合わせを試してください。反応しない場合はシステム設定のショートカットも確認できます。すべての重複は自動検出できません。")
-                            Text("キーは物理的な位置で保存します。")
+                            Text("⌃ Control・⌥ Option・⌘ Commandのどれかと、文字や数字を組み合わせます。「範囲をコピー」と「集めてコピー」には、別々のキーを設定します。")
+                            Text("ほかのアプリと同じキーだと、反応しないことがあります。その時は別の組み合わせを試してください。重なりをすべて自動で見つけることはできません。")
+                            Text("キーは、キーボード上の位置で記録します。")
                         }
                         .font(.callout).foregroundStyle(.secondary).lineSpacing(3)
                         .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
@@ -265,18 +270,54 @@ private struct CaptureSettingsView: View {
         .onChange(of: keys.settingsInteractionBlocked) { _, blocked in
             if !blocked && (recording || candidate != nil) {
                 resetInput(for: role)
-                inputMessage = "キー入力を取り消しました。現在の設定は変えていません。"
+                inputMessage = "キーの入力を取り消しました。今の設定は変わっていません。"
             }
         }
     }
 
     private var header: some View {
         VStack(alignment: .leading, spacing: 7) {
-            Text("撮影キー").font(.system(size: 20, weight: .semibold, design: .rounded))
-            Text("未設定でも、メニューから撮影できます。")
+            Text("ショートカットキー").font(.system(size: 20, weight: .semibold, design: .rounded))
+            Text("決めなくても、画面上の「OneClip」マークのメニューから撮れます。")
                 .font(.callout).foregroundStyle(.secondary)
+            if needsRecommendedKeys {
+                Button("おすすめのキーを設定する") {
+                    resetInput(for: role)
+                    let message = keys.applyRecommendedChords().message
+                    report(message)
+                }
+                .disabled(recording || candidate != nil || keys.hasPendingCleanup || keys.settingsInteractionBlocked)
+                .accessibilityHint("範囲をコピーにControl・Option・Commandと1、集めてコピーに2を組み合わせたキーを設定します")
+                .padding(.top, 4)
+                Text("押した時だけ設定します。範囲をコピーは ⌃⌥⌘1、集めてコピーは ⌃⌥⌘2 です。ほかのアプリと重なって登録できない時は、理由を表示して未設定のままにします。")
+                    .font(.caption).foregroundStyle(.secondary).lineSpacing(2)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
         }
         .padding(.horizontal, 4)
+    }
+
+    private var visibleRoles: [CaptureHotKeyRole] {
+        CaptureHotKeyRole.allCases.filter { $0 != .recording || UnreleasedFeatures.isVisible }
+    }
+
+    private var needsRecommendedKeys: Bool {
+        [CaptureHotKeyRole.single, .collection].contains { keys.desiredChord(for: $0) == nil }
+    }
+
+    private var resultPopupSection: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text("撮影後の小窓").font(.callout.weight(.semibold))
+            Picker("小窓を閉じるまでの時間", selection: Binding(
+                get: { preferences.resultPopupDuration },
+                set: { preferences.resultPopupDuration = $0 })) {
+                ForEach(ResultPopupDuration.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.menu).frame(maxWidth: 320, alignment: .leading)
+            Text("撮影のあとに右下へ出る小窓です。マウスを重ねている間は閉じません。閉じても、あとからメニューの「最新の画像にコメント・記号を追加…」で使えます。")
+                .font(.callout).foregroundStyle(.secondary)
+                .fixedSize(horizontal: false, vertical: true)
+        }
     }
 
     private func shortcutCard(for keyRole: CaptureHotKeyRole) -> some View {
@@ -301,7 +342,7 @@ private struct CaptureSettingsView: View {
                 } else if let chord = keys.activeChord(for: keyRole) {
                     ShortcutKeycaps(chord: chord)
                 } else {
-                    Text(keys.desiredChord(for: keyRole) == nil ? "未設定" : "未登録")
+                    Text(keys.desiredChord(for: keyRole) == nil ? "未設定" : "使えない状態")
                         .font(.callout).foregroundStyle(.secondary)
                         .padding(.horizontal, 10).padding(.vertical, 5)
                         .background(Color.primary.opacity(0.05), in: Capsule())
@@ -311,7 +352,7 @@ private struct CaptureSettingsView: View {
                     Button("解除") {
                         resetInput(for: keyRole)
                         let succeeded = keys.setChord(nil, for: keyRole)
-                        report(succeeded ? "キーを解除しました。メニューから使えます。" : keys.statusText(for: keyRole))
+                        report(succeeded ? "キーを解除しました。メニューから撮れます。" : keys.statusText(for: keyRole))
                     }
                     .buttonStyle(.borderless).foregroundStyle(.secondary)
                     .opacity(recording ? 0.45 : 1)
@@ -322,12 +363,12 @@ private struct CaptureSettingsView: View {
             if let saved = keys.desiredChord(for: keyRole),
                saved != keys.activeChord(for: keyRole), !keys.hasPendingCleanup {
                 VStack(alignment: .leading, spacing: 8) {
-                    Text("保存したキーは未登録です").font(.callout)
+                    Text("保存したキーは、まだ使えない状態です").font(.callout)
                     ShortcutKeycaps(chord: saved)
-                    Button("このキーで再登録") {
+                    Button("このキーをもう一度登録") {
                         resetInput(for: keyRole)
                         let succeeded = keys.setChord(saved, for: keyRole)
-                        report(succeeded ? "キーを再登録しました。" : keys.statusText(for: keyRole))
+                        report(succeeded ? "キーを登録しました。" : keys.statusText(for: keyRole))
                     }.disabled(recording)
                 }
             }
@@ -335,7 +376,7 @@ private struct CaptureSettingsView: View {
                 if recording {
                     VStack(alignment: .leading, spacing: 10) {
                         Divider()
-                        Text("⌃・⌥・⌘のいずれかと、文字や数字を押します。")
+                        Text("⌃・⌥・⌘のどれかと、文字や数字を押してください。")
                             .font(.callout).foregroundStyle(.secondary)
                         ShortcutRecorder(keys: keys, recording: $recording, candidate: $candidate, message: $inputMessage)
                             .frame(height: 42)
@@ -347,7 +388,7 @@ private struct CaptureSettingsView: View {
                         Text("新しいキー").font(.callout).foregroundStyle(.secondary)
                         ShortcutKeycaps(chord: candidate)
                         HStack {
-                            Button("このキーを設定") {
+                            Button("このキーに決める") {
                                 guard keys.settingsInteractionBlocked, CaptureSettingsController.shared.canAcceptKeySetting else {
                                     resetInput(for: role)
                                     return
