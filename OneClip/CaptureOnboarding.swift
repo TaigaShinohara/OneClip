@@ -81,11 +81,14 @@ struct OneClipOnboardingView: View {
             Text("初めて撮るときだけ、macOSの「画面収録」の許可が必要です。撮った画像はこのMacの中にだけ保存されます。")
                 .font(.callout).foregroundStyle(.secondary).lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
-            if needsShortcut {
+            // 設定に成功するとボタンは要らなくなるが、何を設定したかの文は残す。
+            if needsShortcut || !shortcutMessage.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
-                    Button("おすすめのキーを設定する") { applyRecommendedKeys() }
-                        .buttonStyle(.link)
-                        .accessibilityHint("範囲をコピーに Control・Option・Command と 1、集めてコピーに 2 を組み合わせたキーを設定します")
+                    if needsShortcut {
+                        Button("おすすめのキーを設定する") { applyRecommendedKeys() }
+                            .buttonStyle(.link)
+                            .accessibilityHint("範囲をコピーに Control・Option・Command と 1、集めてコピーに 2 を組み合わせたキーを設定します")
+                    }
                     Text(shortcutMessage.isEmpty
                          ? "押した時だけ設定します。範囲をコピーは ⌃⌥⌘1、集めてコピーは ⌃⌥⌘2 です。あとから設定で変えられます。"
                          : shortcutMessage)
