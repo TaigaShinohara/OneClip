@@ -14,9 +14,22 @@ macOS 14以降が対象で、Apple Silicon／Intelの両方に対応した版で
 2. コピーしたい範囲をドラッグで選びます。
 3. 貼りたい所で、⌘ と V を同時に押します。画像は自動で保存もされます。
 
+| 1. メニューから選ぶ | 2. 撮ると右下に小窓が出る |
+| :---: | :---: |
+| <img src="docs/images/app-menu.png" width="300" alt="OneClipのメニュー。「撮影」に範囲をコピーと集めてコピー、「画像」に保存フォルダを開く、「設定」に設定と使い方が並んでいる"> | <img src="docs/images/app-result.png" width="284" alt="撮影後の小窓。「コピー・保存しました」の下に撮った画像と「コメント・記号を追加」ボタンがある"> |
+
+<details>
+<summary>初めて起動したときの画面</summary>
+
+<img src="docs/images/app-onboarding.png" width="500" alt="初回案内。メニューから選ぶ、ドラッグで囲む、⌘Vで貼るの3つの手順と、「あとで」「範囲をコピーを試す」のボタンがある">
+
+</details>
+
+上の画面写真は、開発中の最新版のアプリで撮影しています（小窓の中身は架空の画像です）。公開中の1.0.1とは、表示が一部異なります。
+
 ![必要な部分を撮り、一枚にまとめ、コメントを添える機能紹介](docs/images/oneclip-demo.gif)
 
-上の画像は、架空の素材で作った機能紹介です。実際の画面を録画したものではありません。[静止画](docs/images/oneclip-overview.png)・[コメント入りの完成画像の例](docs/images/annotated-output.png)もあります。実際のメニューや小窓の画面写真は、まだ掲載できていません（実機での撮り直しが必要です）。
+上の画像は、架空の素材で作った機能紹介です。実際の画面を録画したものではありません。[静止画](docs/images/oneclip-overview.png)・[コメント入りの完成画像の例](docs/images/annotated-output.png)もあります。
 
 ### 最初に知っておくこと
 
