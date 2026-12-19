@@ -368,8 +368,10 @@ enum M0ImageComposer {
         return image
     }
 
+    private static let srgbColorSpace = CGColorSpace(name: CGColorSpace.sRGB)
+
     fileprivate static func makeContext(width: Int, height: Int, bytesPerRow: Int) -> CGContext? {
-        guard let colorSpace = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard let colorSpace = srgbColorSpace else { return nil }
         return CGContext(data: nil, width: width, height: height, bitsPerComponent: 8,
                          bytesPerRow: bytesPerRow, space: colorSpace,
                          bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue |

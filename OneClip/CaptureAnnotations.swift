@@ -208,15 +208,34 @@ enum CaptureAnnotationRenderer {
         return plan
     }
 
-    static func render(image: CGImage, annotations: [CaptureAnnotation], limits: M0ImageLimits = .init(),
-                       retainingExtraBytes: Int = 0,
+    static func render(image: CGImage, annotations: [CaptureAnnotation], cropRect: CGRect? = nil,
+                       limits: M0ImageLimits = .init(), retainingExtraBytes: Int = 0,
                        checkCancellation: @Sendable () throws -> Void = { try Task.checkCancellation() }) throws -> M0CompositionResult {
         try checkCancellation()
         let result = try autoreleasepool {
-            let plan = try makePlan(image: image, annotations: annotations, limits: limits, retainingExtraBytes: retainingExtraBytes)
+            let fullPlan = try makePlan(image: image, annotations: annotations, limits: limits, retainingExtraBytes: retainingExtraBytes)
             try checkCancellation()
-            let output = try renderedImage(image: image, annotations: annotations, checkCancellation: checkCancellation)
+            let rendered = try renderedImage(image: image, annotations: annotations, checkCancellation: checkCancellation)
             try checkCancellation()
+            let output: CGImage
+            let plan: M0CompositionPlan
+            if let cropRect {
+                let bounds = CGRect(x: 0, y: 0, width: rendered.width, height: rendered.height)
+                let rect = cropRect.integral.intersection(bounds)
+                guard rect.width >= 1, rect.height >= 1 else { throw CaptureAnnotationError.invalidAnnotation }
+                let width = Int(rect.width), height = Int(rect.height)
+                plan = try makePlan(width: width, height: height, sourceStride: rendered.bytesPerRow,
+                                    annotationReserve: 0, limits: limits, extra: retainingExtraBytes)
+                guard let context = makeContext(width: width, height: height, stride: try multiply(width, 4)),
+                      let piece = rendered.cropping(to: rect) else { throw M0ImageError.contextCreationFailed }
+                context.interpolationQuality = .none
+                context.draw(piece, in: CGRect(x: 0, y: 0, width: width, height: height))
+                guard let croppedImage = context.makeImage() else { throw M0ImageError.contextCreationFailed }
+                output = croppedImage
+            } else {
+                output = rendered
+                plan = fullPlan
+            }
             let buffer = NSMutableData()
             guard let destination = CGImageDestinationCreateWithData(buffer as CFMutableData,
                     UTType.png.identifier as CFString, 1, nil) else { throw M0ImageError.encodingFailed }
@@ -306,43 +325,51 @@ enum CaptureAnnotationRenderer {
 
     /// The caller supplies a top-left-origin, Y-down pixel coordinate system.
     /// `backdrop` is the original image, blurred behind comment bubbles (frosted glass).
+    /// Pass `blurredBackdrop` (from `makeBlurredBackdrop(for:)`) to reuse one blurred image across redraws.
     static func draw(_ annotations: [CaptureAnnotation], in context: CGContext, imageSize: CGSize,
-                     backdrop: CGImage? = nil) throws {
+                     backdrop: CGImage? = nil, blurredBackdrop: CGImage? = nil) throws {
         try validateAnnotations(annotations); try validateSize(imageSize)
         context.saveGState(); defer { context.restoreGState() }
         context.clip(to: CGRect(origin: .zero, size: imageSize))
         context.setAllowsAntialiasing(true); context.setShouldAntialias(true)
         context.setLineCap(.round); context.setLineJoin(.round)
         for annotation in annotations {
-            try autoreleasepool {
-                switch annotation.kind {
-                case .comment:
-                    let layout = try commentLayout(annotation, size: imageSize)
-                    let bubble = createBubblePath(rect: layout.rect, tailTip: layout.tailTip)
-                    drawFrostedGlass(bubble, backdrop: backdrop, imageSize: imageSize, context: context)
-                    context.setStrokeColor(annotation.color.contrastColor)
-                    context.setLineWidth(min(4, min(imageSize.width, imageSize.height) / 3))
-                    context.addPath(bubble); context.strokePath()
-                    context.setStrokeColor(annotation.color.cgColor)
-                    context.setLineWidth(max(1.5, min(2.5, min(imageSize.width, imageSize.height) / 4)))
-                    context.addPath(bubble); context.strokePath()
-                    drawTextFrame(layout.frame, rect: layout.textRect, context: context)
-                case .number:
-                    let layout = try numberLayout(annotation, size: imageSize)
-                    context.setFillColor(annotation.color.cgColor); context.fillEllipse(in: layout.rect.insetBy(dx: 1, dy: 1))
-                    context.setStrokeColor(annotation.color.contrastColor); context.setLineWidth(2)
-                    context.strokeEllipse(in: layout.rect.insetBy(dx: 1, dy: 1))
-                    drawCenteredLine(layout.line, rect: layout.rect, context: context)
-                case .rectangle:
-                    stroke(CGPath(rect: try rectangle(annotation, size: imageSize), transform: nil), color: annotation.color, context: context, size: imageSize)
-                case .freehand:
-                    guard annotation.points.count >= 2 else { break }
-                    let path = CGMutablePath()
-                    let pixelPoints = annotation.points.map { point($0, size: imageSize, inset: 0) }
-                    path.move(to: pixelPoints[0])
-                    for p in pixelPoints.dropFirst() { path.addLine(to: p) }
-                    stroke(path, color: annotation.color, context: context, size: imageSize)
-                }
+            try drawValidatedAnnotation(annotation, in: context, imageSize: imageSize,
+                                        backdrop: backdrop, blurredBackdrop: blurredBackdrop)
+        }
+    }
+
+    private static func drawValidatedAnnotation(_ annotation: CaptureAnnotation, in context: CGContext,
+                                                imageSize: CGSize, backdrop: CGImage?, blurredBackdrop: CGImage?) throws {
+        try autoreleasepool {
+            switch annotation.kind {
+            case .comment:
+                let layout = try commentLayout(annotation, size: imageSize)
+                let bubble = createBubblePath(rect: layout.rect, tailTip: layout.tailTip)
+                drawFrostedGlass(bubble, backdrop: backdrop, blurredBackdrop: blurredBackdrop,
+                                 imageSize: imageSize, context: context)
+                context.setStrokeColor(annotation.color.contrastColor)
+                context.setLineWidth(min(4, min(imageSize.width, imageSize.height) / 3))
+                context.addPath(bubble); context.strokePath()
+                context.setStrokeColor(annotation.color.cgColor)
+                context.setLineWidth(max(1.5, min(2.5, min(imageSize.width, imageSize.height) / 4)))
+                context.addPath(bubble); context.strokePath()
+                drawTextFrame(layout.frame, rect: layout.textRect, context: context)
+            case .number:
+                let layout = try numberLayout(annotation, size: imageSize)
+                context.setFillColor(annotation.color.cgColor); context.fillEllipse(in: layout.rect.insetBy(dx: 1, dy: 1))
+                context.setStrokeColor(annotation.color.contrastColor); context.setLineWidth(2)
+                context.strokeEllipse(in: layout.rect.insetBy(dx: 1, dy: 1))
+                drawCenteredLine(layout.line, rect: layout.rect, context: context)
+            case .rectangle:
+                stroke(CGPath(rect: try rectangle(annotation, size: imageSize), transform: nil), color: annotation.color, context: context, size: imageSize)
+            case .freehand:
+                guard annotation.points.count >= 2 else { break }
+                let path = CGMutablePath()
+                let pixelPoints = annotation.points.map { point($0, size: imageSize, inset: 0) }
+                path.move(to: pixelPoints[0])
+                for p in pixelPoints.dropFirst() { path.addLine(to: p) }
+                stroke(path, color: annotation.color, context: context, size: imageSize)
             }
         }
     }
@@ -377,32 +404,69 @@ enum CaptureAnnotationRenderer {
 
     private static func renderedImage(image: CGImage, annotations: [CaptureAnnotation],
                                       checkCancellation: @Sendable () throws -> Void) throws -> CGImage {
+        let imageSize = CGSize(width: image.width, height: image.height)
+        try validateAnnotations(annotations); try validateSize(imageSize)
         guard let context = makeContext(width: image.width, height: image.height, stride: try multiply(image.width, 4)) else { throw M0ImageError.contextCreationFailed }
         context.interpolationQuality = .none
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        context.translateBy(x: 0, y: CGFloat(image.height)); context.scaleBy(x: 1, y: -1)
-        for annotation in annotations {
-            try checkCancellation()
-            try draw([annotation], in: context, imageSize: CGSize(width: image.width, height: image.height),
-                     backdrop: image)
+        if !annotations.isEmpty {
+            let commentCount = annotations.reduce(0) { $0 + ($1.kind == .comment ? 1 : 0) }
+            let blurredBackdrop = commentCount >= 2 ? makeBlurredBackdrop(for: image) : nil
+            context.saveGState()
+            context.translateBy(x: 0, y: CGFloat(image.height)); context.scaleBy(x: 1, y: -1)
+            context.clip(to: CGRect(origin: .zero, size: imageSize))
+            context.setAllowsAntialiasing(true); context.setShouldAntialias(true)
+            context.setLineCap(.round); context.setLineJoin(.round)
+            for annotation in annotations {
+                try checkCancellation()
+                try drawValidatedAnnotation(annotation, in: context, imageSize: imageSize,
+                                            backdrop: image, blurredBackdrop: blurredBackdrop)
+            }
+            context.restoreGState()
         }
         try checkCancellation()
         guard let output = context.makeImage() else { throw M0ImageError.contextCreationFailed }
         return output
     }
 
+    private static let srgbColorSpace = CGColorSpace(name: CGColorSpace.sRGB)
+    private static let frostedWhite = CGColor(gray: 1, alpha: 0.62)
+
     private static func makeContext(width: Int, height: Int, stride: Int) -> CGContext? {
-        guard let color = CGColorSpace(name: CGColorSpace.sRGB) else { return nil }
+        guard let color = srgbColorSpace else { return nil }
         return CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: stride, space: color,
             bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue | CGBitmapInfo.byteOrder32Big.rawValue)
     }
 
     private static let blurContext = CIContext(options: [.cacheIntermediates: false])
 
+    /// 画像全体を1/4縮小して一度だけぼかす。対話的な再描画や複数吹き出し書き出しで毎回ぼかし直さないために使う。
+    static func makeBlurredBackdrop(for image: CGImage) -> CGImage? {
+        let scale: CGFloat = 0.25
+        let width = max(1, Int(CGFloat(image.width) * scale)), height = max(1, Int(CGFloat(image.height) * scale))
+        guard let small = makeContext(width: width, height: height, stride: width * 4) else { return nil }
+        small.interpolationQuality = .medium
+        small.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
+        guard let reduced = small.makeImage() else { return nil }
+        let input = CIImage(cgImage: reduced)
+        let output = input.clampedToExtent().applyingGaussianBlur(sigma: 3).cropped(to: input.extent)
+        return blurContext.createCGImage(output, from: input.extent)
+    }
+
     /// 吹き出しの内側を、背後の原画像のぼかしと半透明の白で塗る。白の濃さは黒文字が読める下限を保つ。
-    private static func drawFrostedGlass(_ bubble: CGPath, backdrop: CGImage?, imageSize: CGSize, context: CGContext) {
+    private static func drawFrostedGlass(_ bubble: CGPath, backdrop: CGImage?, blurredBackdrop: CGImage?,
+                                         imageSize: CGSize, context: CGContext) {
         context.saveGState(); defer { context.restoreGState() }
         context.addPath(bubble); context.clip()
+        if let blurredBackdrop {
+            context.saveGState()
+            context.translateBy(x: 0, y: imageSize.height); context.scaleBy(x: 1, y: -1)
+            context.interpolationQuality = .high
+            context.draw(blurredBackdrop, in: CGRect(origin: .zero, size: imageSize))
+            context.restoreGState()
+            context.setFillColor(frostedWhite); context.fill(bubble.boundingBoxOfPath)
+            return
+        }
         let area = bubble.boundingBoxOfPath.insetBy(dx: -24, dy: -24).integral
             .intersection(CGRect(origin: .zero, size: imageSize))
         if let backdrop, let blurred = blurredCrop(of: backdrop, area: area) {
@@ -412,7 +476,7 @@ enum CaptureAnnotationRenderer {
             context.draw(blurred, in: CGRect(origin: .zero, size: area.size))
             context.restoreGState()
         }
-        context.setFillColor(CGColor(gray: 1, alpha: 0.62)); context.fill(area)
+        context.setFillColor(frostedWhite); context.fill(area)
     }
 
     /// 縮小してからぼかすので、大きい吹き出しでも追加の画像メモリは元の範囲の1/16程度。
