@@ -122,6 +122,8 @@ struct CaptureAnnotationControllerTests {
         print("PASS ANNOTATION-DOC-14 raw dependency errors do not enter visible status or trace")
         try await testReentryKeepsDocument(root)
         print("PASS ANNOTATION-DOC-15 the latest-image entry returns to a clean open document with its notes and history")
+        try await testAddAnotherComment(root)
+        print("PASS ANNOTATION-DOC-ADD applying with add-another keeps the comment tool for the next bubble")
         try await testColorTargets(root)
         print("PASS ANNOTATION-DOC-16 colors chosen with a creation tool apply only to the next annotation")
         try await testCommentHitShape(root)
@@ -179,6 +181,17 @@ struct CaptureAnnotationControllerTests {
                    "A clean exported document did not close")
         let remaining = try Data(contentsOf: saved)
         try expect(remaining == savedPNG, "Closing the document removed or changed its saved PNG")
+    }
+    static func testAddAnotherComment(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "add-another")
+        try await h.load()
+        h.draft("一つ目", at: CGPoint(x: 0.2, y: 0.2))
+        h.controller.applyComment(addAnother: true)
+        try expect(h.controller.tool == .comment && h.controller.selectedAnnotation == nil
+                   && h.controller.commentDraft.isEmpty, "Add-another did not keep the comment tool ready")
+        h.draft("二つ目", at: CGPoint(x: 0.6, y: 0.6))
+        h.controller.applyComment(addAnother: true)
+        try expect(h.controller.annotations.count == 2 && h.controller.tool == .comment, "Add-another lost a bubble")
     }
     static func testEditingAndHistory(_ root: URL) async throws {
         let h = try Harness(root: root, name: "history")
@@ -376,11 +389,12 @@ struct CaptureAnnotationControllerTests {
         h.controller.selectTool(nil)
         h.controller.setColor(.black)
         try expect(h.controller.annotations[1].color == .black, "Selection mode did not recolor the selected number")
+        let numberID = h.controller.annotations[1].id
         h.controller.selectTool(.rectangle)
-        try expect(h.controller.selectedID == nil, "Switching to a creation tool kept the selection")
+        try expect(h.controller.selectedID != numberID, "Switching to a creation tool kept the selection")
         h.draft("入力途中")
         h.controller.selectTool(.number)
-        try expect(h.controller.pendingCommentPoint != nil && h.controller.commentDraft == "入力途中",
+        try expect(h.controller.annotations.contains { $0.kind == .comment && $0.text == "入力途中" },
                    "Switching tools dropped an unapplied comment")
         h.controller.invalidate()
     }
@@ -448,31 +462,44 @@ struct CaptureAnnotationControllerTests {
     static func testKeyboardPlacement(_ root: URL) async throws {
         let h = try Harness(root: root, name: "keyboard")
         try await h.load()
-        h.controller.selectTool(.number)
-        h.controller.placeAtCenter()
-        h.controller.placeAtCenter()
-        try expect(h.controller.annotations.count == 2
-                   && h.controller.annotations[0].start != h.controller.annotations[1].start,
-                   "Keyboard placement failed or stacked numbers exactly")
-        h.controller.selectTool(.rectangle)
-        h.controller.placeAtCenter()
-        try expect(h.controller.annotations.count == 3 && h.controller.tool == nil, "Keyboard rectangle was not added")
-        h.controller.selectTool(.comment)
-        h.controller.placeAtCenter()
-        h.controller.commentDraft = "中央の指示"
-        h.controller.applyComment()
-        try expect(h.controller.annotations.count == 4, "Keyboard comment was not added")
-        let ids = h.controller.annotations.map(\.id)
-        let focus = h.controller.canvasFocusRequest
-        h.controller.selectAdjacent(1)
-        try expect(h.controller.selectedID == ids[0] && h.controller.canvasFocusRequest > focus,
+        let c = h.controller
+        // モードを選んだ時点で中央に置く。
+        c.selectTool(.number)
+        try expect(c.annotations.count == 1 && c.tool == .number && c.hasUntouchedPlacement, "Choosing Number did not place one at the center")
+        try expect(abs(c.annotations[0].start.x - 0.5) < 0.001 && abs(c.annotations[0].start.y - 0.5) < 0.001, "Number was not centered")
+        // 触らずに別モードへ移ると消え、取り消し履歴も残らない。
+        c.selectTool(.rectangle)
+        try expect(c.annotations.count == 1 && c.annotations[0].kind == .rectangle && c.tool == .rectangle, "Untouched number was not replaced by the rectangle")
+        c.selectTool(nil)
+        try expect(c.annotations.isEmpty && !c.canUndo, "Untouched rectangle survived leaving the mode")
+        // 動かした注釈は残る。
+        c.selectTool(.number)
+        c.beginMove(); c.moveSelected(by: CGPoint(x: 0.1, y: 0.1)); c.endMove()
+        try expect(!c.hasUntouchedPlacement, "A moved number is still treated as untouched")
+        c.selectTool(.comment)
+        try expect(c.annotations.count == 1, "A moved number was discarded")
+        // コメントは位置だけ置かれ、触らずに離れると消える。
+        try expect(c.pendingCommentPoint != nil, "Choosing Comment did not set a position")
+        c.selectTool(nil)
+        try expect(c.pendingCommentPoint == nil, "Untouched comment position survived leaving the mode")
+        c.selectTool(.comment)
+        c.commentDraft = "中央の指示"
+        c.applyComment()
+        try expect(c.annotations.count == 2, "Keyboard comment was not added")
+        // 自分で位置を指定したら、自動で置いたものは置き換える。
+        c.selectTool(.number)
+        c.gesture(from: CGPoint(x: 0.2, y: 0.2), to: CGPoint(x: 0.2, y: 0.2))
+        try expect(c.annotations.count == 3, "Clicking in number mode did not replace the auto-placed number")
+        let ids = c.annotations.map(\.id)
+        let focus = c.canvasFocusRequest
+        c.selectAdjacent(1)
+        try expect(c.selectedID == ids[0] && c.canvasFocusRequest > focus,
                    "Next selection did not wrap or request the canvas")
-        h.controller.selectAdjacent(-1)
-        try expect(h.controller.selectedID == ids[3] && h.controller.commentDraft == "中央の指示",
-                   "Previous selection did not return to the comment")
-        h.controller.selectTool(.freehand)
-        try expect(!h.controller.canPlaceAtCenter, "Freehand offered keyboard placement")
-        h.controller.invalidate()
+        c.selectAdjacent(-1)
+        try expect(c.selectedID == ids[2], "Previous selection did not wrap")
+        c.selectTool(.freehand)
+        try expect(c.annotations.count == 3, "Freehand placed something at the center")
+        c.invalidate()
     }
     static func testToolNumberKeys() throws {
         let all = EditorTool.all

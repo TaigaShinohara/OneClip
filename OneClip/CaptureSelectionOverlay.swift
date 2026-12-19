@@ -246,7 +246,9 @@ private final class RegionSelectionView: NSView {
                                        owner: self))
     }
     override func cursorUpdate(with event: NSEvent) { NSCursor.crosshair.set() }
-    override func mouseMoved(with event: NSEvent) { NSCursor.crosshair.set() }
+    override func mouseMoved(with event: NSEvent) {
+        if NSCursor.current != .crosshair { NSCursor.crosshair.set() }
+    }
 
     override func mouseDown(with event: NSEvent) {
         guard !confirmed else { return }
@@ -337,25 +339,48 @@ private final class RegionSelectionView: NSView {
         }
     }
 
-    @discardableResult
-    private func drawLabel(_ value: String, at point: NSPoint, topAligned: Bool = false,
-                           avoiding selection: NSRect? = nil) -> NSRect {
+    private static let labelAttributes: [NSAttributedString.Key: Any] = {
         let paragraph = NSMutableParagraphStyle()
         paragraph.lineBreakMode = .byWordWrapping
         paragraph.lineSpacing = 3
-        let attributes: [NSAttributedString.Key: Any] = [
+        return [
             .font: NSFont.systemFont(ofSize: 14, weight: .medium),
             .foregroundColor: NSColor.white,
             .paragraphStyle: paragraph
         ]
-        let text = NSAttributedString(string: value, attributes: attributes)
+    }()
+    private static let bubbleFillColor = NSColor(calibratedRed: 0.13, green: 0.15, blue: 0.20, alpha: 0.96)
+    private static let borderStandardColor = NSColor.white.withAlphaComponent(0.16)
+    private static let borderHighContrastColor = NSColor.white.withAlphaComponent(0.6)
+    private var cachedLabelKey: (value: String, textWidth: CGFloat)?
+    private var cachedLabelText: NSAttributedString?
+    private var cachedLabelSize: NSSize = .zero
+
+    @discardableResult
+    private func drawLabel(_ value: String, at point: NSPoint, topAligned: Bool = false,
+                           avoiding selection: NSRect? = nil) -> NSRect {
         var x = min(max(12, point.x), max(12, bounds.width - 40))
         let availableWidth = max(1, bounds.width - x - 12)
         let textWidth = max(1, availableWidth - 28)
-        let measured = text.boundingRect(with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
-                                         options: [.usesLineFragmentOrigin, .usesFontLeading])
-        let width = min(availableWidth, ceil(measured.width) + 28)
-        let height = ceil(measured.height) + 20
+        let text: NSAttributedString
+        let measuredSize: NSSize
+        if let key = cachedLabelKey, key.value == value, key.textWidth == textWidth, let cached = cachedLabelText {
+            text = cached
+            measuredSize = cachedLabelSize
+        } else {
+            let attributed = NSAttributedString(string: value, attributes: Self.labelAttributes)
+            let measured = attributed.boundingRect(with: NSSize(width: textWidth, height: .greatestFiniteMagnitude),
+                                                   options: [.usesLineFragmentOrigin, .usesFontLeading])
+            text = attributed
+            measuredSize = measured.size
+            if selection == nil {
+                cachedLabelKey = (value, textWidth)
+                cachedLabelText = attributed
+                cachedLabelSize = measured.size
+            }
+        }
+        let width = min(availableWidth, ceil(measuredSize.width) + 28)
+        let height = ceil(measuredSize.height) + 20
         var desiredY = topAligned ? point.y - height : point.y
         if let selection, desiredY < 12 {
             // Keep dimensions outside the selection when there is room on another side.
@@ -372,9 +397,9 @@ private final class RegionSelectionView: NSView {
         let y = max(12, min(desiredY, bounds.height - height - 12))
         let rect = NSRect(x: x, y: y, width: width, height: height)
         let bubble = NSBezierPath(roundedRect: rect, xRadius: 14, yRadius: 14)
-        NSColor(calibratedRed: 0.13, green: 0.15, blue: 0.20, alpha: 0.96).setFill()
+        Self.bubbleFillColor.setFill()
         bubble.fill()
-        NSColor.white.withAlphaComponent(NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? 0.6 : 0.16).setStroke()
+        (NSWorkspace.shared.accessibilityDisplayShouldIncreaseContrast ? Self.borderHighContrastColor : Self.borderStandardColor).setStroke()
         bubble.lineWidth = 1
         bubble.stroke()
         text.draw(with: rect.insetBy(dx: 14, dy: 10), options: [.usesLineFragmentOrigin, .usesFontLeading])

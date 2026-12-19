@@ -129,6 +129,15 @@ struct CaptureAnnotationEditorView: View {
             ), supportsOpacity: false)
             .labelsHidden().opacity(0.02).frame(width: 24, height: 24)
             swatch(.custom(controller.customColor), selected: selected).allowsHitTesting(false)
+            // 色を選ぶボタンだと分かるよう、虹色の輪とスポイトのアイコンを重ねる
+            Circle()
+                .strokeBorder(AngularGradient(colors: [.red, .yellow, .green, .cyan, .blue, .purple, .red], center: .center), lineWidth: 2)
+                .frame(width: 18, height: 18)
+                .allowsHitTesting(false)
+            Image(systemName: "eyedropper")
+                .font(.system(size: 9, weight: .bold))
+                .foregroundStyle(Color(cgColor: AnnotationColor.custom(controller.customColor).contrastColor))
+                .allowsHitTesting(false)
         }
         .frame(width: 24, height: 24)
         .help("カスタム（\(controller.customColor.hexString)）")
@@ -235,6 +244,11 @@ struct CaptureAnnotationEditorView: View {
                             .help("コメントを適用（Control＋Return）")
                             .disabled(!canEditComment || controller.isWorking
                                       || controller.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        Button("適用して吹き出しを追加") { controller.applyComment(addAnother: true) }
+                            .controlSize(.large)
+                            .help("コメントを適用し、続けて次の吹き出しを置きます")
+                            .disabled(!canEditComment || controller.isWorking
+                                      || controller.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                         Button("入力を取り消す") {
                             controller.cancelComment()
                             commentFocused = false
@@ -318,10 +332,6 @@ struct CaptureAnnotationEditorView: View {
 
     private var keyboardActions: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button("中央に追加（⌘N）") { controller.placeAtCenter() }
-                .keyboardShortcut("n", modifiers: .command)
-                .disabled(!controller.canPlaceAtCenter)
-                .help("選んでいるコメント・四角囲み・番号（「選択」中は直前に使ったもの）を画像の中央へ置きます")
             Button("前の注釈を選択（⌘[）") { controller.selectAdjacent(-1) }
                 .keyboardShortcut("[", modifiers: .command)
                 .disabled(controller.annotations.isEmpty || controller.isWorking)
@@ -416,7 +426,8 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
         guard let canvas = scroll.documentView as? AnnotationCanvasView else { return }
         canvas.controller = controller
         canvas.onFitPercent = onFitPercent
-        if canvas.zoomPercent != zoomPercent {
+        let zoomChanged = canvas.zoomPercent != zoomPercent
+        if zoomChanged {
             canvas.zoomPercent = zoomPercent
             scroll.contentView.scroll(to: .zero)
         }
@@ -426,15 +437,40 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
             // SwiftUIが本文欄を閉じ終えてから入力先を移す。
             DispatchQueue.main.async { [weak canvas] in canvas?.window?.makeFirstResponder(canvas) }
         }
-        scroll.needsLayout = true
-        scroll.layoutSubtreeIfNeeded()
-        canvas.needsDisplay = true
-        canvas.window?.invalidateCursorRects(for: canvas)
+        let currentImageID = controller.image.map { ObjectIdentifier($0.image) }
+        let layoutChanged = zoomChanged || canvas.lastImageID != currentImageID
+        canvas.syncBlurredBackdrop(for: controller.image?.image)
+        if layoutChanged {
+            canvas.lastImageID = currentImageID
+            scroll.needsLayout = true
+            scroll.layoutSubtreeIfNeeded()
+        }
+        let renderState = AnnotationCanvasView.RenderState(
+            imageID: currentImageID, zoomPercent: zoomPercent, annotations: controller.annotations,
+            selectedID: controller.selectedID, pendingCommentPoint: controller.pendingCommentPoint,
+            isCropping: controller.isCropping, crop: controller.crop, cropDraft: controller.cropDraft,
+            isOpen: controller.isOpen, isWorking: controller.isWorking
+        )
+        if canvas.lastRenderState != renderState {
+            canvas.lastRenderState = renderState
+            canvas.needsDisplay = true
+        }
+        let cursorState = AnnotationCanvasView.CursorState(
+            isOpen: controller.isOpen, isWorking: controller.isWorking,
+            isCropping: controller.isCropping, tool: controller.tool
+        )
+        if canvas.lastCursorState != cursorState {
+            canvas.lastCursorState = cursorState
+            canvas.window?.invalidateCursorRects(for: canvas)
+        }
     }
 
     static func dismantleNSView(_ scroll: AnnotationScrollView, coordinator: ()) {
-        (scroll.documentView as? AnnotationCanvasView)?.finishGesture()
-        (scroll.documentView as? AnnotationCanvasView)?.controller = nil
+        if let canvas = scroll.documentView as? AnnotationCanvasView {
+            canvas.finishGesture()
+            canvas.syncBlurredBackdrop(for: nil)
+            canvas.controller = nil
+        }
         scroll.documentView = nil
     }
 }
@@ -469,13 +505,63 @@ private final class AnnotationScrollView: NSScrollView {
 /// A flipped, top-left canvas that never owns an image outside its controller.
 @MainActor
 private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
+    struct RenderState: Equatable {
+        let imageID: ObjectIdentifier?
+        let zoomPercent: Int?
+        let annotations: [CaptureAnnotation]
+        let selectedID: UUID?
+        let pendingCommentPoint: CGPoint?
+        let isCropping: Bool
+        let crop: CGRect?
+        let cropDraft: CGRect
+        let isOpen: Bool
+        let isWorking: Bool
+    }
+    struct CursorState: Equatable {
+        let isOpen: Bool
+        let isWorking: Bool
+        let isCropping: Bool
+        let tool: CaptureAnnotation.Kind?
+    }
     weak var controller: CaptureAnnotationController?
     var zoomPercent: Int?
     var onFitPercent: ((Int) -> Void)?
+    var lastImageID: ObjectIdentifier?
+    var lastRenderState: RenderState?
+    var lastCursorState: CursorState?
+    private var blurredBackdropID: ObjectIdentifier?
+    private var blurredBackdrop: CGImage?
     private var reportedFitPercent: Int?
     var focusRequest = 0
     var viewportSize = CGSize(width: 480, height: 360)
     private var zoom: CGFloat = 1
+
+    /// 原画像が変わったとき・失効したときに即座にぼかしキャッシュを破棄する。
+    func syncBlurredBackdrop(for image: CGImage?) {
+        guard let image else {
+            blurredBackdropID = nil
+            blurredBackdrop = nil
+            return
+        }
+        let id = ObjectIdentifier(image)
+        if blurredBackdropID != id {
+            blurredBackdropID = id
+            blurredBackdrop = nil
+        }
+    }
+
+    private func cachedBlurredBackdrop(for image: CGImage, annotations: [CaptureAnnotation]) -> CGImage? {
+        guard annotations.contains(where: { $0.kind == .comment }) else { return nil }
+        let id = ObjectIdentifier(image)
+        if blurredBackdropID != id {
+            blurredBackdropID = id
+            blurredBackdrop = nil
+        }
+        if blurredBackdrop == nil {
+            blurredBackdrop = CaptureAnnotationRenderer.makeBlurredBackdrop(for: image)
+        }
+        return blurredBackdrop
+    }
     private var gestureStart: CGPoint?
     private var gestureEnd: CGPoint?
     private var previousPoint: CGPoint?
@@ -547,8 +633,9 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         context.interpolationQuality = zoom * (window?.backingScaleFactor ?? 1) >= 0.999 ? .none : .high
         context.draw(image, in: CGRect(origin: .zero, size: imageSize))
         context.restoreGState()
+        let blurred = cachedBlurredBackdrop(for: image, annotations: controller.annotations)
         try? CaptureAnnotationRenderer.draw(controller.annotations, in: context, imageSize: imageSize,
-                                              backdrop: image)
+                                              backdrop: image, blurredBackdrop: blurred)
         controller.recordImageDraw()
         drawCrop(controller, in: context, imageSize: imageSize)
 
@@ -687,7 +774,11 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
 
     override func resetCursorRects() {
         guard controller?.isWorking == false, controller?.isOpen == true else { return }
-        addCursorRect(imageRect, cursor: controller?.tool == nil ? .arrow : .crosshair)
+        let cursor: NSCursor
+        if controller?.isCropping == true { cursor = ModeCursor.cursor(symbol: "crop") }
+        else if let kind = controller?.tool { cursor = ModeCursor.cursor(for: kind) }
+        else { cursor = .arrow }
+        addCursorRect(imageRect, cursor: cursor)
     }
 
     private func normalizedPoint(_ event: NSEvent, clamped: Bool) -> CGPoint? {
@@ -745,6 +836,8 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
             }
             controller.beginMove()
             moving = true
+        } else if controller.beginMoveOfUntouchedPlacement(at: point) {
+            moving = true
         } else if controller.tool == .freehand {
             freehandPoints = [point]
         }
@@ -764,7 +857,13 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         } else if moving, let previousPoint {
             controller.moveSelected(by: CGPoint(x: point.x - previousPoint.x, y: point.y - previousPoint.y))
         } else if gestureTool == .freehand {
-            freehandPoints.append(point)
+            if let last = freehandPoints.last, let imageSize {
+                let screenDist = hypot((point.x - last.x) * imageSize.width * zoom,
+                                       (point.y - last.y) * imageSize.height * zoom)
+                if screenDist >= 0.75 { freehandPoints.append(point) }
+            } else {
+                freehandPoints.append(point)
+            }
         }
         previousPoint = point
         gestureEnd = point
@@ -863,5 +962,49 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
             return
         }
         super.keyDown(with: event)
+    }
+}
+
+/// ツールごとのマウスカーソル。ツールバーのアイコンと同じSF Symbolを、白縁付きで描く。
+@MainActor
+enum ModeCursor {
+    private static var cache: [String: NSCursor] = [:]
+
+    static func cursor(for kind: CaptureAnnotation.Kind) -> NSCursor {
+        switch kind {
+        case .comment: return cursor(symbol: "text.bubble")
+        case .rectangle: return cursor(symbol: "rectangle")
+        case .freehand: return cursor(symbol: "pencil.tip")
+        case .number: return cursor(symbol: "number.circle")
+        }
+    }
+
+    static func cursor(symbol: String) -> NSCursor {
+        if let cached = cache[symbol] { return cached }
+        let size = NSSize(width: 28, height: 28)
+        let config = NSImage.SymbolConfiguration(pointSize: 18, weight: .semibold)
+        guard let base = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config) else {
+            return .crosshair
+        }
+        func tinted(_ color: NSColor) -> NSImage {
+            NSImage(size: base.size, flipped: false) { rect in
+                base.draw(in: rect)
+                color.set()
+                rect.fill(using: .sourceIn)
+                return true
+            }
+        }
+        let white = tinted(.white), black = tinted(.black)
+        let image = NSImage(size: size, flipped: false) { rect in
+            let origin = NSPoint(x: (rect.width - base.size.width) / 2, y: (rect.height - base.size.height) / 2)
+            for d in [(-1.0, 0.0), (1, 0), (0, -1), (0, 1), (-1, -1), (1, 1), (-1, 1), (1, -1)] {
+                white.draw(at: NSPoint(x: origin.x + d.0, y: origin.y + d.1), from: .zero, operation: .sourceOver, fraction: 1)
+            }
+            black.draw(at: origin, from: .zero, operation: .sourceOver, fraction: 1)
+            return true
+        }
+        let cursor = NSCursor(image: image, hotSpot: NSPoint(x: size.width / 2, y: size.height / 2))
+        cache[symbol] = cursor
+        return cursor
     }
 }

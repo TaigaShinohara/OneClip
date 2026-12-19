@@ -371,9 +371,9 @@ struct CaptureArchive: Sendable {
     }
 
     private static func timestamp() -> String {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd-HHmmss"
-        return formatter.string(from: Date())
+        let components = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: Date())
+        return String(format: "%04d-%02d-%02d-%02d%02d%02d",
+                      components.year ?? 0, components.month ?? 0, components.day ?? 0,
+                      components.hour ?? 0, components.minute ?? 0, components.second ?? 0)
     }
 }
