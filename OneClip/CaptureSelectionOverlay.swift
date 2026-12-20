@@ -43,8 +43,8 @@ extension NativeCaptureInterface {
                        cancelled: @escaping @MainActor () -> Void) {
         let collection = collectionCoordinator?.phase == .selecting
         let target = collectionCoordinator?.replacementIndex
-        let action = collection ? (target == nil ? "追加" : "取り直し") : "コピー"
-        let title = collection ? target.map { "素材\($0 + 1)を取り直す範囲" } ?? "追加する範囲" : "撮影範囲"
+        let action = collection ? (target == nil ? "追加" : "撮り直し") : "コピー"
+        let title = collection ? target.map { "\($0 + 1)枚目の画像を撮り直す範囲" } ?? "追加する範囲" : "範囲をコピー"
         presentSelection(on: display, owner: collection ? .collection : .single, action: action, title: title,
                          selected: selected, cancelled: cancelled)
     }
@@ -229,7 +229,7 @@ private final class RegionSelectionView: NSView {
         self.expandedHelp = expandedHelp
         self.actionLabel = actionLabel
         self.selectionTitle = selectionTitle
-        hint = "ドラッグを離すと\(actionLabel)・矢印でも選択・Escで取消・1つの画面内"
+        hint = "ドラッグで選択（離すと\(actionLabel)） ・ 矢印で微調整 ・ Escで取消"
         super.init(frame: NSRect(origin: .zero, size: display.frame.size))
         setAccessibilityLabel("\(selectionTitle)の選択。確定すると\(actionLabel)します。ドラッグ、または矢印で開始。Shiftと矢印で大きさを変更、Returnで確定、Escapeで取消。")
     }

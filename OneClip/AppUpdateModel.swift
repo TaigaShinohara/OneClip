@@ -62,10 +62,10 @@ struct AppUpdateActivity: Sendable, Equatable {
     var installBlockReason: String? {
         if let reason = activeBlockReason(action: "適用") { return reason }
         if pendingSave { return "まだ保存されていない画像があります。保存を再試行するか、保存せずに続けるかを選んでください。" }
-        if retainedSingleImage { return "未コピーの画像があります。再コピーするか破棄してから、アップデートしてください。" }
+        if retainedSingleImage { return "未コピーの画像があります。もう一度コピーするか消してから、アップデートしてください。" }
         if annotationDirty { return "コメント・記号の変更を保存するか、編集画面を閉じてから、アップデートしてください。" }
-        if replacementPending { return "撮り直しの候補を採用するか、現在の素材を残すかを決めてください。" }
-        if collectionNeedsConfirmation { return "集めた画像をコピーするか、まとめ撮りの編集を終了してから、アップデートしてください。" }
+        if replacementPending { return "撮り直した画像に差し替えるか、今の画像を残すかを決めてください。" }
+        if collectionNeedsConfirmation { return "集めた画像をコピーするか、集めてコピーの編集を終えてから、アップデートしてください。" }
         return nil
     }
 }

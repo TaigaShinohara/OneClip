@@ -86,11 +86,12 @@ struct OneClipOnboardingView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     if needsShortcut {
                         Button("おすすめのキーを設定する") { applyRecommendedKeys() }
-                            .buttonStyle(.link)
+                            .buttonStyle(.bordered)
+                            .controlSize(.small)
                             .accessibilityHint("範囲をコピーに Control・Option・Command と 1、集めてコピーに 2 を組み合わせたキーを設定します")
                     }
                     Text(shortcutMessage.isEmpty
-                         ? "押した時だけ設定します。範囲をコピーは ⌃⌥⌘1、集めてコピーは ⌃⌥⌘2 です。あとから設定で変えられます。"
+                         ? "メニューバーが狭いときもキーからすぐ使えます（範囲をコピー：⌃⌥⌘1、集めてコピー：⌃⌥⌘2）。あとから設定で変えられます。"
                          : shortcutMessage)
                         .font(.caption).foregroundStyle(.secondary).lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)

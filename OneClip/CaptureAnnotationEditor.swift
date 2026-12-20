@@ -32,13 +32,12 @@ struct CaptureAnnotationEditorView: View {
     /// 画像1pxを画面1pxで表示する状態を100%とする。nilは全体表示。
     @State private var zoomPercent: Int?
     @State private var fitPercent: Int?
+    @State private var showPrivacyNotice = false
     private static let zoomChoices = [25, 50, 75, 100, 150, 200, 400]
     @FocusState private var commentFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
-            heading
-            Divider()
             toolbar
             Divider()
             workspace
@@ -56,20 +55,6 @@ struct CaptureAnnotationEditorView: View {
         }
     }
 
-    private var heading: some View {
-        HStack(spacing: 12) {
-            OneClipBadge(systemName: "pencil.tip.crop.circle", tone: .single, size: 38)
-            VStack(alignment: .leading, spacing: 4) {
-                Text("画像に注釈").font(.title3.bold())
-                Text("原本は残ります。コメントや囲みで、写った機密情報を隠すことはできません。")
-                    .font(.caption).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-            Spacer(minLength: 0)
-        }
-        .padding(.horizontal, 20).padding(.vertical, 14)
-    }
-
     private var toolbar: some View {
         HStack(spacing: 8) {
             ForEach(Array(EditorTool.all.enumerated()), id: \.offset) { index, item in
@@ -82,12 +67,21 @@ struct CaptureAnnotationEditorView: View {
             Divider().frame(height: 20).padding(.horizontal, 4)
             colorPalette
             Spacer(minLength: 12)
-            Button { controller.undo() } label: { Image(systemName: "arrow.uturn.backward") }
+            Button { controller.undo(); controller.requestCanvasFocus() } label: { Image(systemName: "arrow.uturn.backward") }
                 .disabled(!controller.canUndo || controller.isWorking)
-                .help("元に戻す").accessibilityLabel("元に戻す")
-            Button { controller.redo() } label: { Image(systemName: "arrow.uturn.forward") }
+                .help("元に戻す（⌘Z）").accessibilityLabel("元に戻す")
+            Button { controller.redo(); controller.requestCanvasFocus() } label: { Image(systemName: "arrow.uturn.forward") }
                 .disabled(!controller.canRedo || controller.isWorking)
-                .help("やり直す").accessibilityLabel("やり直す")
+                .help("やり直す（⇧⌘Z）").accessibilityLabel("やり直す")
+            Button { showPrivacyNotice.toggle() } label: { Image(systemName: "info.circle") }
+                .buttonStyle(.borderless)
+                .help("原本と機密情報についての注意")
+                .accessibilityLabel("原本と機密情報についての注意")
+                .popover(isPresented: $showPrivacyNotice, arrowEdge: .bottom) {
+                    Text("原本は残ります。コメントや囲みで、写った機密情報を隠すことはできません。")
+                        .font(.callout).fixedSize(horizontal: false, vertical: true)
+                        .frame(width: 260).padding(12)
+                }
         }
         .buttonStyle(.bordered)
         .padding(.horizontal, 20).padding(.vertical, 10)
@@ -98,6 +92,7 @@ struct CaptureAnnotationEditorView: View {
             ForEach(AnnotationColor.presets, id: \.displayName) { color in
                 Button {
                     controller.setColor(color)
+                    if !canEditComment { controller.requestCanvasFocus() }
                 } label: { swatch(color, selected: controller.selectedColor == color) }
                 .buttonStyle(.plain)
                 .help(color.displayName)
@@ -170,7 +165,10 @@ struct CaptureAnnotationEditorView: View {
     private func toolButton(_ kind: CaptureAnnotation.Kind?, title: String, symbol: String, number: Int) -> some View {
         Button {
             controller.selectTool(kind)
-            commentFocused = false
+            if kind != .comment {
+                commentFocused = false
+                controller.requestCanvasFocus()
+            }
         } label: {
             Label(title, systemImage: symbol).font(.callout)
         }
@@ -209,6 +207,11 @@ struct CaptureAnnotationEditorView: View {
         controller.pendingCommentPoint != nil || controller.selectedAnnotation?.kind == .comment
     }
 
+    private var commentApplyDisabled: Bool {
+        !canEditComment || controller.isWorking
+            || controller.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+    }
+
     private var inspector: some View {
         ScrollView {
             VStack(alignment: .leading, spacing: 16) {
@@ -225,13 +228,18 @@ struct CaptureAnnotationEditorView: View {
                         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.16)))
                         .disabled(!canEditComment || controller.isWorking)
                         .accessibilityLabel("画像に付けるコメント")
+                        .onExitCommand {
+                            controller.cancelComment()
+                            commentFocused = false
+                            controller.requestCanvasFocus()
+                        }
                     VStack(alignment: .leading, spacing: 8) {
                         Button { controller.applyComment() } label: {
                             HStack(spacing: 8) {
                                 Text("コメントを適用")
                                 Spacer(minLength: 0)
                                 HStack(spacing: 3) {
-                                    keyCap("⌃")
+                                    keyCap("⌘")
                                     keyCap("↩")
                                 }
                                 .accessibilityHidden(true)
@@ -241,17 +249,23 @@ struct CaptureAnnotationEditorView: View {
                             .buttonStyle(.borderedProminent)
                             .controlSize(.large)
                             .keyboardShortcut(.return, modifiers: .control)
-                            .help("コメントを適用（Control＋Return）")
-                            .disabled(!canEditComment || controller.isWorking
-                                      || controller.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .help("コメントを適用（⌘Return または ⌃Return）")
+                            .disabled(commentApplyDisabled)
+                            .background {
+                                Button("") { controller.applyComment() }
+                                    .keyboardShortcut(.return, modifiers: .command)
+                                    .disabled(commentApplyDisabled)
+                                    .opacity(0).frame(width: 0, height: 0)
+                                    .accessibilityHidden(true)
+                            }
                         Button("適用して吹き出しを追加") { controller.applyComment(addAnother: true) }
                             .controlSize(.large)
                             .help("コメントを適用し、続けて次の吹き出しを置きます")
-                            .disabled(!canEditComment || controller.isWorking
-                                      || controller.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                            .disabled(commentApplyDisabled)
                         Button("入力を取り消す") {
                             controller.cancelComment()
                             commentFocused = false
+                            controller.requestCanvasFocus()
                         }
                         .disabled(!canEditComment || controller.isWorking)
                     }
@@ -262,10 +276,15 @@ struct CaptureAnnotationEditorView: View {
                 } else if let selected = controller.selectedAnnotation {
                     Label(kindTitle(selected.kind) + "を選択中", systemImage: "checkmark.circle")
                         .font(.callout.weight(.medium))
-                    Text("「選択」でドラッグすると移動、色の変更ができます。画像を選択中は矢印キーで移動、Deleteで削除、⌘Zで元に戻せます。")
+                    Text(selected.kind == .rectangle
+                         ? "ドラッグで移動、四隅のつまみで大きさ変更、色パレットで色の変更ができます。矢印キーで移動、Deleteで削除、⌘Zで元に戻せます。"
+                         : "ドラッグで移動、色パレットで色の変更ができます。矢印キーで移動、Deleteで削除、⌘Zで元に戻せます。")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
-                    Button("選択した注釈を削除", role: .destructive) { controller.deleteSelected() }
+                    Button("選択した注釈を削除", role: .destructive) {
+                        controller.deleteSelected()
+                        controller.requestCanvasFocus()
+                    }
                         .disabled(controller.isWorking)
                 } else if !canEditComment {
                     if controller.crop != nil { cropAppliedPanel }
@@ -350,11 +369,11 @@ struct CaptureAnnotationEditorView: View {
 
     private var toolHelp: String {
         switch controller.tool {
-        case .comment: return "画像上をクリックして吹き出しコメントを置きます。"
-        case .rectangle: return "囲みたい範囲の対角線をドラッグします。"
+        case .comment: return "中央に吹き出しを置きました。画像上の別の場所をクリックして位置を変えることもできます。"
+        case .rectangle: return "中央に四角囲みを置きました。枠の移動・四隅のドラッグで大きさ変更、または画像上のドラッグで新しく描けます。"
         case .freehand: return "画像の上をドラッグして手書きで囲みます。"
-        case .number: return "画像上をクリックして番号を置きます。"
-        case nil: return "注釈をクリックして選び、ドラッグで移動します。吹き出しの先端も動かせます。"
+        case .number: return "中央に番号を置きました。ドラッグで動かすか、画像上の別の場所をクリックして配置できます。"
+        case nil: return "ツールを選ぶと中央に追加されます。注釈をクリックして移動・削除でき、四角囲みは四隅で大きさ変更、吹き出しは先端も動かせます。"
         }
     }
 
@@ -568,6 +587,7 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
     private var gestureTool: CaptureAnnotation.Kind?
     private var moving = false
     private var movingTail = false
+    private var resizingRectAnchor: CGPoint?
     private var freehandPoints: [CGPoint] = []
     private enum CropDrag { case move, edges(left: Bool, right: Bool, top: Bool, bottom: Bool) }
     private var cropDrag: CropDrag?
@@ -653,6 +673,16 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
                 context.setStrokeColor(NSColor.controlAccentColor.cgColor)
                 context.setLineWidth(2 / zoom)
                 context.strokeEllipse(in: CGRect(x: tail.x - 6 / zoom, y: tail.y - 6 / zoom, width: 12 / zoom, height: 12 / zoom))
+            } else if selected.kind == .rectangle {
+                let r = 4.5 / zoom
+                context.setLineDash(phase: 0, lengths: [])
+                context.setLineWidth(1.5 / zoom)
+                for corner in [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+                               CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)] {
+                    let handle = CGRect(x: corner.x - r, y: corner.y - r, width: 2 * r, height: 2 * r)
+                    context.setFillColor(NSColor.white.cgColor); context.fill(handle)
+                    context.setStrokeColor(NSColor.controlAccentColor.cgColor); context.stroke(handle)
+                }
             }
         }
         if let point = controller.pendingCommentPoint {
@@ -793,6 +823,27 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         CGPoint(x: point.x * size.width, y: point.y * size.height)
     }
 
+    /// 四角囲みの四隅ハンドルに当たった場合、対角の固定点（正規化座標）を返す。
+    private func rectCornerAnchor(for annotation: CaptureAnnotation, at point: CGPoint, imageSize: CGSize) -> CGPoint? {
+        guard annotation.kind == .rectangle else { return nil }
+        let x0 = min(annotation.start.x, annotation.end.x), x1 = max(annotation.start.x, annotation.end.x)
+        let y0 = min(annotation.start.y, annotation.end.y), y1 = max(annotation.start.y, annotation.end.y)
+        let click = pixelPoint(point, size: imageSize)
+        let corners: [(corner: CGPoint, opposite: CGPoint)] = [
+            (CGPoint(x: x0, y: y0), CGPoint(x: x1, y: y1)),
+            (CGPoint(x: x1, y: y0), CGPoint(x: x0, y: y1)),
+            (CGPoint(x: x0, y: y1), CGPoint(x: x1, y: y0)),
+            (CGPoint(x: x1, y: y1), CGPoint(x: x0, y: y0))
+        ]
+        for item in corners {
+            let px = pixelPoint(item.corner, size: imageSize)
+            if hypot((click.x - px.x) * zoom, (click.y - px.y) * zoom) <= 12 {
+                return item.opposite
+            }
+        }
+        return nil
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard let controller, controller.isOpen, !controller.isWorking,
               let point = normalizedPoint(event, clamped: false) else { return }
@@ -807,12 +858,19 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         previousPoint = point
         gestureTool = controller.tool
         if controller.tool == nil {
-            if let selected = controller.selectedAnnotation, selected.kind == .comment, let imageSize {
-                let tailPixel = pixelPoint(selected.start, size: imageSize)
-                let clickPixel = pixelPoint(point, size: imageSize)
-                let dist = hypot((clickPixel.x - tailPixel.x) * zoom, (clickPixel.y - tailPixel.y) * zoom)
-                if dist <= 14 {
-                    movingTail = true
+            if let selected = controller.selectedAnnotation, let imageSize {
+                if selected.kind == .comment {
+                    let tailPixel = pixelPoint(selected.start, size: imageSize)
+                    let clickPixel = pixelPoint(point, size: imageSize)
+                    let dist = hypot((clickPixel.x - tailPixel.x) * zoom, (clickPixel.y - tailPixel.y) * zoom)
+                    if dist <= 14 {
+                        movingTail = true
+                        controller.beginMove()
+                        needsDisplay = true
+                        return
+                    }
+                } else if let anchor = rectCornerAnchor(for: selected, at: point, imageSize: imageSize) {
+                    resizingRectAnchor = anchor
                     controller.beginMove()
                     needsDisplay = true
                     return
@@ -823,12 +881,19 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
                 needsDisplay = true
                 return
             }
-            if let selected = controller.selectedAnnotation, selected.kind == .comment, let imageSize {
-                let tailPixel = pixelPoint(selected.start, size: imageSize)
-                let clickPixel = pixelPoint(point, size: imageSize)
-                let dist = hypot((clickPixel.x - tailPixel.x) * zoom, (clickPixel.y - tailPixel.y) * zoom)
-                if dist <= 14 {
-                    movingTail = true
+            if let selected = controller.selectedAnnotation, let imageSize {
+                if selected.kind == .comment {
+                    let tailPixel = pixelPoint(selected.start, size: imageSize)
+                    let clickPixel = pixelPoint(point, size: imageSize)
+                    let dist = hypot((clickPixel.x - tailPixel.x) * zoom, (clickPixel.y - tailPixel.y) * zoom)
+                    if dist <= 14 {
+                        movingTail = true
+                        controller.beginMove()
+                        needsDisplay = true
+                        return
+                    }
+                } else if let anchor = rectCornerAnchor(for: selected, at: point, imageSize: imageSize) {
+                    resizingRectAnchor = anchor
                     controller.beginMove()
                     needsDisplay = true
                     return
@@ -836,6 +901,10 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
             }
             controller.beginMove()
             moving = true
+        } else if controller.hasUntouchedPlacement, let selected = controller.selectedAnnotation, let imageSize,
+                  let anchor = rectCornerAnchor(for: selected, at: point, imageSize: imageSize) {
+            resizingRectAnchor = anchor
+            controller.beginMove()
         } else if controller.beginMoveOfUntouchedPlacement(at: point) {
             moving = true
         } else if controller.tool == .freehand {
@@ -852,7 +921,9 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         }
         guard let controller, controller.isOpen, !controller.isWorking,
               gestureStart != nil, let point = normalizedPoint(event, clamped: true) else { return }
-        if movingTail, let previousPoint {
+        if let anchor = resizingRectAnchor {
+            controller.resizeSelectedRectangle(start: anchor, end: point)
+        } else if movingTail, let previousPoint {
             controller.moveSelectedTail(by: CGPoint(x: point.x - previousPoint.x, y: point.y - previousPoint.y))
         } else if moving, let previousPoint {
             controller.moveSelected(by: CGPoint(x: point.x - previousPoint.x, y: point.y - previousPoint.y))
@@ -876,7 +947,10 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
             finishGesture()
             return
         }
-        if movingTail {
+        if resizingRectAnchor != nil {
+            controller.endMove()
+            resizingRectAnchor = nil
+        } else if movingTail {
             controller.endMove()
             movingTail = false
         } else if !moving, gestureTool == .freehand {
@@ -892,9 +966,10 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
     }
 
     func finishGesture() {
-        if moving || movingTail { controller?.endMove() }
+        if moving || movingTail || resizingRectAnchor != nil { controller?.endMove() }
         moving = false
         movingTail = false
+        resizingRectAnchor = nil
         gestureStart = nil
         gestureEnd = nil
         previousPoint = nil
