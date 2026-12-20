@@ -623,7 +623,7 @@ final class CaptureResultController: ObservableObject {
         let token = revision
         guard previewsEnabled, !previewDismissed else { return }
         if panel == nil {
-            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 284, height: 248),
+            let window = NSPanel(contentRect: NSRect(x: 0, y: 0, width: 296, height: 248),
                                  styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
             window.backgroundColor = .clear
             window.isOpaque = false
@@ -634,11 +634,12 @@ final class CaptureResultController: ObservableObject {
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel = window
         }
-        panel?.contentView = NSHostingView(rootView: CaptureResultView(
+        let hosting = NSHostingView(rootView: CaptureResultView(
             image: thumbnail, securityTrace: securityTrace, mode: traceMode,
             isCurrent: { [weak self] in self?.revision == token && self?.previewDismissed == false },
             message: message, failed: hasPendingSave, saving: isSaving,
             edit: { [weak self] in guard self?.revision == token else { return }; self?.annotateLatest() },
+            openFolder: { [weak self] in guard self?.revision == token else { return }; self?.openFolder() },
             postTitle: preferences.postDestinations.count == 1
                 ? "\(preferences.postDestinations[0].title)に投稿" : "投稿…",
             post: !UnreleasedFeatures.isVisible || preferences.postDestinations.isEmpty || hasPendingSave ? nil
@@ -649,6 +650,10 @@ final class CaptureResultController: ObservableObject {
             close: { [weak self] in guard self?.revision == token else { return }; self?.dismissPreview() },
             retry: { [weak self] in guard self?.revision == token else { return }; self?.retrySave() },
             discard: { [weak self] in guard self?.revision == token else { return }; self?.discardUnsaved() }))
+        panel?.contentView = hosting
+        hosting.layoutSubtreeIfNeeded()
+        let fittingHeight = max(248, min(ceil(hosting.fittingSize.height), 440))
+        panel?.setContentSize(NSSize(width: 296, height: fittingHeight))
         if let screen = NSScreen.screens.first(where: { $0.frame.contains(NSEvent.mouseLocation) }) ?? NSScreen.main,
            let panel {
             let frame = screen.visibleFrame
@@ -736,6 +741,7 @@ private struct CaptureResultView: View {
     let failed: Bool
     let saving: Bool
     let edit: () -> Void
+    let openFolder: () -> Void
     let postTitle: String
     let post: (() -> Void)?
     let hoverChanged: (Bool) -> Void
@@ -746,7 +752,7 @@ private struct CaptureResultView: View {
 
     var body: some View {
         VStack(spacing: 10) {
-            HStack {
+            HStack(alignment: .top) {
                 Text(message).font(.caption).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Button(action: close) { Image(systemName: "xmark.circle.fill") }
@@ -769,8 +775,11 @@ private struct CaptureResultView: View {
                     Button("保存せずに続ける", action: discard).disabled(saving)
                 }.font(.caption)
             } else {
-                HStack {
+                HStack(spacing: 6) {
                     Button("コメント・記号を追加", systemImage: "text.bubble", action: edit)
+                    Button(action: openFolder) { Image(systemName: "folder") }
+                        .help("保存フォルダを開く")
+                        .accessibilityLabel("保存フォルダを開く")
                     if let post {
                         Button(postTitle, action: post).lineLimit(1)
                             .help("画像をコピーして投稿画面を開きます。⌘Vで貼り付けて投稿してください")
@@ -782,7 +791,8 @@ private struct CaptureResultView: View {
             }
         }
         .onHover(perform: hoverChanged)
-        .padding(12).frame(width: 284, height: 248)
+        .padding(12).frame(width: 296)
+        .fixedSize(horizontal: false, vertical: true)
         .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
         .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.primary.opacity(contrast == .increased ? 0.45 : 0.12)))
     }

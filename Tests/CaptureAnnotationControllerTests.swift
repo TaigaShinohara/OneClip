@@ -499,6 +499,21 @@ struct CaptureAnnotationControllerTests {
         try expect(c.selectedID == ids[2], "Previous selection did not wrap")
         c.selectTool(.freehand)
         try expect(c.annotations.count == 3, "Freehand placed something at the center")
+        // 中央に自動配置した直後の注釈は、色を変えると確定して残る。
+        c.selectTool(.rectangle)
+        try expect(c.annotations.count == 4 && c.hasUntouchedPlacement, "Auto-placed rectangle missing")
+        c.setColor(.white)
+        try expect(!c.hasUntouchedPlacement && c.annotations.last?.color == .white, "Recoloring auto-placed rectangle did not apply or commit it")
+        // 四隅ドラッグによるリサイズとUndoのまとまり。
+        let beforeResize = c.annotations
+        c.beginMove()
+        c.resizeSelectedRectangle(start: CGPoint(x: 0.4, y: 0.4), end: CGPoint(x: 0.75, y: 0.7))
+        c.endMove()
+        try expect(c.annotations != beforeResize && abs((c.annotations.last?.end.x ?? 0) - 0.75) < 0.001, "Resizing rectangle did not update bounds")
+        c.undo()
+        try expect(c.annotations == beforeResize, "Undo did not revert rectangle resize")
+        c.selectTool(nil)
+        try expect(c.annotations.count == 4, "Committed auto-placed rectangle was discarded when leaving the mode")
         c.invalidate()
     }
     static func testToolNumberKeys() throws {

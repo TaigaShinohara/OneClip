@@ -44,16 +44,24 @@ struct OneClipApp: App {
             if M2FailureLab.isEnabled || M3FailureLab.isEnabled { Text("安全な試験モード・一般コピーなし") }
             #endif
             let lossNotices = [capture.lossNotice, annotation.lossNotice, result.lossNotice].compactMap { $0 }
-            if capture.hasStatusNotice, capture.statusText != capture.lossNotice { Text(capture.statusText) }
+            if capture.hasStatusNotice, capture.statusText != capture.lossNotice { Text(Self.menuSummary(capture.statusText)) }
             if !lossNotices.isEmpty {
-                // 同じ失効で複数の持ち主が破棄しても、それぞれ失ったものを示す。
-                ForEach(lossNotices, id: \.self) { Text($0) }
+                // 同じ失効で複数の持ち主が破棄しても、それぞれ失ったものを示す。長文はメニュー幅を崩さないよう要約し、詳細で全文を見せる。
+                ForEach(lossNotices, id: \.self) { Text(Self.menuSummary($0)) }
+                Button("お知らせの詳細を見る…") {
+                    Self.showNoticeAlert(title: "お知らせ", detail: lossNotices.joined(separator: "\n\n"))
+                }
                 Button("このお知らせを閉じる") {
                     capture.acknowledgeLoss(); annotation.acknowledgeLoss(); result.acknowledgeLoss()
                 }
             }
             if result.hasPendingSave {
-                Text(result.message)
+                Text(Self.menuSummary(result.message))
+                if result.message.count > 34 {
+                    Button("保存エラーの詳細を見る…") {
+                        Self.showNoticeAlert(title: "画像を保存できませんでした", detail: result.message)
+                    }
+                }
                 Button(result.isSaving ? "画像を保存しています…" : "もう一度保存する") { result.retrySave() }.disabled(result.isSaving)
                 Button("保存せずに続ける") { result.discardUnsaved() }.disabled(result.isSaving)
             }
@@ -82,8 +90,8 @@ struct OneClipApp: App {
                 }
                     .disabled(!OneClipModeActions.canStartCollection)
                 if collection.isActive {
-                    Text(collection.contentStatusText)
-                    Text(collection.statusText)
+                    Text(Self.menuSummary(collection.contentStatusText))
+                    Text(Self.menuSummary(collection.statusText))
                     Button("集めた画像を確認・編集…") { collection.showPanel() }
                     if collection.isCopiedCurrent {
                         Button("コピーした画像にもう1枚足す…") { collection.beginOrAdd() }.disabled(!collection.canAdd)
@@ -94,11 +102,11 @@ struct OneClipApp: App {
                     }.disabled(!collection.canEndSession)
                 }
                 if let notice = collection.invalidationNotice {
-                    Text(notice)
+                    Text(Self.menuSummary(notice))
                     Button("集めた画像が消えた理由を確認…") { collection.showPanel() }
                 }
                 if collection.externalOperationBlocked(), collection.isActive {
-                    Text(collection.blockedOperationMessage ?? "範囲をコピーの途中のため、集めた画像は見るだけです")
+                    Text(Self.menuSummary(collection.blockedOperationMessage ?? "範囲をコピーの途中のため、集めた画像は見るだけです"))
                     Button("範囲をコピーの画像を確認…") { capture.showCurrentProblem() }
                         .disabled(capture.problem == nil)
                 }
@@ -247,6 +255,24 @@ struct OneClipApp: App {
             }
         }
         #endif
+    }
+
+    /// ネイティブメニューが極端に横長になるのを防ぐため、1文目または指定文字数で簡潔にまとめる。
+    private static func menuSummary(_ text: String, maxLength: Int = 34) -> String {
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        let firstSentence = trimmed.split(separator: "。", maxSplits: 1, omittingEmptySubsequences: true).first.map(String.init) ?? trimmed
+        guard firstSentence.count > maxLength else { return firstSentence }
+        return String(firstSentence.prefix(maxLength)) + "…"
+    }
+
+    @MainActor
+    private static func showNoticeAlert(title: String, detail: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "OK")
+        NSApp.activate(ignoringOtherApps: true)
+        alert.runModal()
     }
 }
 

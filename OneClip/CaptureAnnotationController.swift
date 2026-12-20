@@ -14,7 +14,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     static let shared = CaptureAnnotationController()
     @Published private(set) var image: M0ImageAsset?
     @Published private(set) var annotations: [CaptureAnnotation] = []
-    @Published var tool: CaptureAnnotation.Kind? = .comment
+    @Published var tool: CaptureAnnotation.Kind? = nil
     @Published var selectedColor: AnnotationColor = .main
     @Published private(set) var customColor: AnnotationRGB
     @Published private(set) var selectedID: UUID?
@@ -194,7 +194,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
                     retainingExtraBytes: self.additionalRetainedBytes())
                 self.image = asset
                 trace.record(.annotationResultAdopted, mode: .annotation, phase: .capturing)
-                self.statusText = "画像上で位置を選び、コメントを書いてください。矢印・囲み・番号も追加できます。"
+                self.statusText = "モードを選ぶと中央に追加されます。ドラッグで動かし、コメントや囲みを調整できます。"
             } catch {
                 guard self.operationID == identifier, self.isOpen else { return }
                 self.statusText = "画像を開けませんでした。" + Self.failureText(error)
@@ -383,16 +383,20 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         setColor(.custom(rgb))
     }
 
+    func requestCanvasFocus() { canvasFocusRequest += 1 }
+
     func setColor(_ color: AnnotationColor) {
         selectedColor = color
-        // 作成ツール中の色は次の注釈用。置いた注釈の色は「選択」で変える。
-        guard tool == nil else { deselectUnlessDrafting(); return }
+        // 作成ツール中の色は次の注釈用。ただしモード選択で中央に置いた直後の未編集注釈は色変更で確定させる。
+        let recolorUntouched = hasUntouchedPlacement && autoPlacement?.kind != .comment
+        guard tool == nil || recolorUntouched else { deselectUnlessDrafting(); return }
         guard editable(), let selectedID, let index = annotations.firstIndex(where: { $0.id == selectedID }) else { return }
         guard annotations[index].color != color else { return }
         var next = annotations
         next[index].color = color
         do {
             try commit(next)
+            if recolorUntouched { autoPlacement = nil }
         } catch { statusText = Self.failureText(error) }
     }
 
@@ -508,6 +512,33 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
                     CGPoint(x: min(max($0.x + dx, 0), 1), y: min(max($0.y + dy, 0), 1))
                 }
             }
+            next[index] = try canonicalized(next[index])
+            annotations = next
+        } catch { statusText = Self.failureText(error) }
+    }
+
+    /// 選択中の四角囲みの四隅ドラッグによるリサイズ。最小8pxを保って画像内へ収める。
+    func resizeSelectedRectangle(start: CGPoint, end: CGPoint) {
+        guard editable(), let image, let index = annotations.firstIndex(where: { $0.id == selectedID }),
+              annotations[index].kind == .rectangle,
+              start.x.isFinite, start.y.isFinite, end.x.isFinite, end.y.isFinite else { return }
+        let minW = min(1, max(8 / CGFloat(image.image.width), 0.01))
+        let minH = min(1, max(8 / CGFloat(image.image.height), 0.01))
+        let a = clamped(start), b = clamped(end)
+        var x0 = min(a.x, b.x), x1 = max(a.x, b.x)
+        var y0 = min(a.y, b.y), y1 = max(a.y, b.y)
+        if x1 - x0 < minW {
+            if b.x >= a.x { x1 = min(1, x0 + minW); x0 = max(0, x1 - minW) }
+            else { x0 = max(0, x1 - minW); x1 = min(1, x0 + minW) }
+        }
+        if y1 - y0 < minH {
+            if b.y >= a.y { y1 = min(1, y0 + minH); y0 = max(0, y1 - minH) }
+            else { y0 = max(0, y1 - minH); y1 = min(1, y0 + minH) }
+        }
+        var next = annotations
+        next[index].start = CGPoint(x: x0, y: y0)
+        next[index].end = CGPoint(x: x1, y: y1)
+        do {
             next[index] = try canonicalized(next[index])
             annotations = next
         } catch { statusText = Self.failureText(error) }
@@ -659,7 +690,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
                 let saved = !self.results.hasPendingSave && self.results.savedURL(for: exportID, mode: .annotation) != nil
                 if saved { self.savedAnnotations = notes; self.savedCrop = savedCropValue }
                 switch (copied.writeAccepted, saved) {
-                case (true, true): self.statusText = "注釈入り画像を保存・コピーしました。AIの入力欄に貼り付けられます。"
+                case (true, true): self.statusText = "コメント・記号入りの画像を保存・コピーしました。⌘Vでそのまま貼り付けられます。"
                 case (true, false): self.statusText = "コピーしました。保存に失敗しています。メニューから保存を再試行できます。"
                 case (false, true): self.statusText = "画像は保存しました。コピーできませんでした。「保存してコピー」で再試行できます。"
                 case (false, false): self.statusText = "保存もコピーもできませんでした。コメント・記号は残っています。メニューから、もう一度保存するか、消すか選べます。"
@@ -771,6 +802,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         image = nil; annotations = []; savedAnnotations = []
         crop = nil; savedCrop = nil; isCropping = false; cropDraft = CGRect(x: 0, y: 0, width: 1, height: 1)
         undoStack.removeAll(); redoStack.removeAll(); moveStart = nil
+        autoPlacement = nil; tool = nil
         selectedID = nil; pendingCommentPoint = nil; commentDraft = ""
         isOpen = false
         let wasVisible = window?.isVisible == true
@@ -827,7 +859,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         if window == nil {
             let value = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 720),
                                  styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
-            value.title = "OneClip — 画像にコメント・記号を追加"
+            value.title = "OneClip — コメント・記号を追加"
             value.minSize = NSSize(width: 740, height: 480)
             value.isReleasedWhenClosed = false
             value.isRestorable = false

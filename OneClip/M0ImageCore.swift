@@ -104,17 +104,17 @@ enum M0ImageError: Error, Equatable, LocalizedError, Sendable {
 
     var errorDescription: String? {
         switch self {
-        case .emptyCollection: "素材がありません。"
+        case .emptyCollection: "画像がありません。"
         case .invalidMetrics: "画像の寸法・行バイト数・倍率が不正です。"
-        case .invalidReplacement: "取り直す素材が見つかりません。"
-        case .countLimit: "素材は最大4枚です。既存の素材は保持します。"
-        case .dimensionLimit: "画像の長辺が上限を超えます。既存の素材は保持します。"
-        case .sourcePixelLimit: "元画像の合計画素数が上限を超えます。既存の素材は保持します。"
-        case .outputPixelLimit: "余白を含む完成画像の画素数が上限を超えます。既存の素材は保持します。"
-        case .memoryLimit: "画像バッファの見積りまたは実データが予算を超えます。既存の素材は保持します。"
+        case .invalidReplacement: "撮り直す画像が見つかりません。"
+        case .countLimit: "画像は最大4枚です。これまでの画像は残しています。"
+        case .dimensionLimit: "画像の長辺が上限を超えます。これまでの画像は残しています。"
+        case .sourcePixelLimit: "元画像の合計画素数が上限を超えます。これまでの画像は残しています。"
+        case .outputPixelLimit: "余白を含む完成画像の画素数が上限を超えます。これまでの画像は残しています。"
+        case .memoryLimit: "メモリの上限を超えました。これまでの画像は残しています。"
         case .arithmeticOverflow: "画像サイズを安全に計算できません。"
         case .contextCreationFailed: "メモリが足りず、画像を作れません。ほかの処理が終わってから、もう一度お試しください。"
-        case .encodingFailed: "PNGを作成できません。素材を保持して再試行してください。"
+        case .encodingFailed: "PNGを作成できませんでした。画像は残したまま、もう一度お試しください。"
         }
     }
 }
