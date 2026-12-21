@@ -239,19 +239,17 @@ struct CaptureUsageGuideView: View {
                 .frame(maxWidth: .infinity)
 
                 VStack(alignment: .leading, spacing: 10) {
-                    Text(collection ? "集めて、1枚にする" : "ドラッグして、離すだけ")
-                        .font(.title3.weight(.semibold))
                     Text(collection
-                         ? "範囲を選ぶたびに、画像が1枚ずつ集まります（4枚まで）。"
-                         : "1つの画面の中で範囲を囲み、指を離すとコピーと保存をします。")
+                         ? "範囲を選んで、最大4枚を1枚にまとめます。"
+                         : "1つの画面内でドラッグし、指を離すとコピーして保存します。")
                     CaptureUsageDiagram(collection: collection)
                         .frame(height: 82)
                         .frame(maxWidth: .infinity)
                         .accessibilityHidden(true)
                     if collection {
-                        Text("撮った順に並んだ完成画像を確認して、最後に「コピー」を押します。")
+                        Text("撮った順に並んだ画像を確認し、「コピー」を押します。")
                     }
-                    Label("撮影のあとに右下へ出る小窓から、コメントや記号を足せます。小窓が消えても、メニューの「最新の画像にコメント・記号を追加…」から足せます。", systemImage: "text.bubble")
+                    Label("コメントや記号は右下の小窓から追加できます。閉じた後はメニューの「最新の画像にコメント・記号を追加…」を選びます。", systemImage: "text.bubble")
                         .foregroundStyle(.secondary)
                     if !collection && UnreleasedFeatures.isVisible {
                         Label("「範囲を録画…」は停止後の編集画面でカット・分割して保存できます。", systemImage: "record.circle")
@@ -266,7 +264,7 @@ struct CaptureUsageGuideView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 noticeRow(systemName: "menubar.rectangle",
-                          text: "画面上の「OneClip」マークから撮影します。キーで撮りたい時は、「設定…」の「おすすめのキーを設定する」を押します。")
+                          text: "メニューバーのOneClipから撮影します。キーは「設定…」で登録できます。")
                 noticeRow(systemName: "doc.on.clipboard",
                           text: collection
                           ? "集めている間は、コピーしているものは変わりません。最後の「コピー」を押した時に置き換わります。"

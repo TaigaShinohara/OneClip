@@ -10,7 +10,7 @@ extension NativeCaptureInterface {
     }
 
     /// 初回の案内を1枚だけ表示する。選択は必須にせず、撮影・画面収録の許可要求・コピーは行わない
-    /// （「範囲をコピーを試す」を押した時だけ、通常の範囲をコピーを始める）。
+    /// （「範囲を選んでコピー」を押した時だけ、通常の範囲をコピーを始める）。
     func showOnboarding() {
         if onboardingWindow?.isVisible == true { show(onboardingWindow); return }
         let replacingUsageGuide = usageGuideWindow?.isVisible == true
@@ -65,20 +65,14 @@ struct OneClipOnboardingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
-            VStack(alignment: .leading, spacing: 6) {
-                Text("必要なところを、ひと貼り")
-                    .font(.system(size: 20, weight: .semibold, design: .rounded))
-                Text("画面の一部をコピーして、チャットやメールにそのまま貼れます。")
-                    .font(.body).foregroundStyle(.secondary)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            Text("画面の一部をコピーして貼り付ける").oneClipTitle()
             VStack(alignment: .leading, spacing: 14) {
-                step(1, symbol: "menubar.rectangle", text: "画面の上の「OneClip」マークを押して、「範囲をコピー」を選びます。")
-                step(2, symbol: "viewfinder", text: "コピーしたい所を、ドラッグで囲みます。")
-                step(3, symbol: "doc.on.clipboard", text: "貼りたい所で、⌘ と V を同時に押します。")
+                step(1, symbol: "menubar.rectangle", text: "メニューバーのOneClipで「範囲をコピー」を選びます。")
+                step(2, symbol: "viewfinder", text: "ドラッグで範囲を囲み、指を離します。")
+                step(3, symbol: "doc.on.clipboard", text: "チャットやメールで⌘Vを押して貼り付けます。")
             }
             .oneClipCard()
-            Text("初めて撮るときだけ、macOSの「画面収録」の許可が必要です。撮った画像はこのMacの中にだけ保存されます。")
+            Text("撮影にはmacOSの「画面収録」の許可が必要です。撮った画像はこのMacの中にだけ保存されます。")
                 .font(.callout).foregroundStyle(.secondary).lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
             // 設定に成功するとボタンは要らなくなるが、何を設定したかの文は残す。
@@ -91,7 +85,7 @@ struct OneClipOnboardingView: View {
                             .accessibilityHint("範囲をコピーに Control・Option・Command と 1、集めてコピーに 2 を組み合わせたキーを設定します")
                     }
                     Text(shortcutMessage.isEmpty
-                         ? "メニューバーが狭いときもキーからすぐ使えます（範囲をコピー：⌃⌥⌘1、集めてコピー：⌃⌥⌘2）。あとから設定で変えられます。"
+                         ? "範囲をコピー ⌃⌥⌘1　集めてコピー ⌃⌥⌘2。あとで変更できます。"
                          : shortcutMessage)
                         .font(.caption).foregroundStyle(.secondary).lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
@@ -105,14 +99,14 @@ struct OneClipOnboardingView: View {
                 .accessibilityHint("案内を閉じます。使い方はメニューの「使い方…」からいつでも開けます")
                 Spacer(minLength: 0)
                 Button(action: startCapture) {
-                    Text("範囲をコピーを試す")
+                    Text("範囲を選んでコピー")
                 }
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
             }
             .buttonBorderShape(.capsule).controlSize(.large).tint(tone.color(for: colorScheme))
         }
-        .oneClipWindow(padding: 26)
+        .oneClipWindow()
         .frame(width: 500, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
         .onChange(of: shortcutMessage) { _, _ in contentSizeChanged() }

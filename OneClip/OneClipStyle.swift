@@ -37,11 +37,7 @@ struct OneClipBadge: View {
             .foregroundStyle(tone.color(for: scheme))
             .frame(width: size, height: size)
             .background {
-                Circle().fill(
-                    LinearGradient(colors: [tone.color(for: scheme).opacity(0.16),
-                                            tone.color(for: scheme).opacity(0.07)],
-                                   startPoint: .topLeading, endPoint: .bottomTrailing)
-                )
+                Circle().fill(tone.color(for: scheme).opacity(0.12))
             }
             .accessibilityHidden(true)
     }
@@ -56,8 +52,8 @@ struct OneClipHeading: View {
     var body: some View {
         HStack(alignment: .center, spacing: 16) {
             OneClipBadge(systemName: systemName, tone: tone)
-            VStack(alignment: .leading, spacing: 7) {
-                Text(title).font(.system(size: 20, weight: .semibold, design: .rounded))
+            VStack(alignment: .leading, spacing: 8) {
+                Text(title).oneClipTitle()
                     .fixedSize(horizontal: false, vertical: true)
                 if let subtitle {
                     Text(subtitle).font(.callout).foregroundStyle(.secondary)
@@ -79,13 +75,19 @@ private struct OneClipCard: ViewModifier {
             .background {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .fill(scheme == .dark ? Color.white.opacity(0.045) : Color(nsColor: .controlBackgroundColor))
-                    .shadow(color: .black.opacity(scheme == .dark ? 0.07 : 0.035), radius: 10, y: 3)
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 20, style: .continuous)
                     .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.45 : 0.035))
                     .allowsHitTesting(false)
             }
+    }
+}
+
+extension Text {
+    func oneClipTitle() -> some View {
+        self.font(.system(size: 20, weight: .semibold, design: .rounded))
+            .accessibilityAddTraits(.isHeader)
     }
 }
 

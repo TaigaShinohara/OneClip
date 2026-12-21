@@ -277,8 +277,8 @@ struct CaptureAnnotationEditorView: View {
                     Label(kindTitle(selected.kind) + "を選択中", systemImage: "checkmark.circle")
                         .font(.callout.weight(.medium))
                     Text(selected.kind == .rectangle
-                         ? "ドラッグで移動、四隅のつまみで大きさ変更、色パレットで色の変更ができます。矢印キーで移動、Deleteで削除、⌘Zで元に戻せます。"
-                         : "ドラッグで移動、色パレットで色の変更ができます。矢印キーで移動、Deleteで削除、⌘Zで元に戻せます。")
+                         ? "四隅でサイズ変更。ドラッグか矢印キーで移動。パレットで色を変更。Deleteで削除、⌘Zで元に戻す。"
+                         : "ドラッグか矢印キーで移動。パレットで色を変更。Deleteで削除、⌘Zで元に戻す。")
                         .font(.caption).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     Button("選択した注釈を削除", role: .destructive) {
@@ -313,7 +313,7 @@ struct CaptureAnnotationEditorView: View {
     private var cropPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("トリミング中", systemImage: "crop").font(.headline)
-            Text("枠の角や辺をドラッグして残す範囲を調整します。枠の中をドラッグすると動かせます。")
+            Text("枠の角や辺をドラッグして範囲を調整します。内側をドラッグすると移動します。")
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             if let size = controller.cropDraftPixelSize {
                 Text("\(Int(size.width)) × \(Int(size.height)) px")
@@ -362,8 +362,8 @@ struct CaptureAnnotationEditorView: View {
     }
 
     private var commentHelp: String {
-        if controller.pendingCommentPoint != nil { return "指し示す位置に付ける吹き出しの文を入力してください。" }
-        if controller.selectedAnnotation?.kind == .comment { return "選択した吹き出しのコメントを書き換えられます。" }
+        if controller.pendingCommentPoint != nil { return "吹き出しの文を入力してください。" }
+        if controller.selectedAnnotation?.kind == .comment { return "選んだ吹き出しを編集できます。" }
         return "「コメント」を選び、画像上をクリックして吹き出しを置きます。"
     }
 

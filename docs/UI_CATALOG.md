@@ -8,7 +8,7 @@
 | パーツ名 | 役割 | 正本の場所（コード） | 状態 |
 | --- | --- | --- | --- |
 | `OneClipTone` | 色の役割定義（`single`, `collection`, `neutral`, `warning`） | `OneClip/OneClipStyle.swift` | 使用中 |
-| `OneClipBadge` | トーン色グラデーション円背景のアイコンバッジ | `OneClip/OneClipStyle.swift` | 使用中 |
+| `OneClipBadge` | トーン色の単色円背景のアイコンバッジ | `OneClip/OneClipStyle.swift` | 使用中 |
 | `OneClipHeading` | バッジ＋見出し＋サブタイトルの画面ヘッダー | `OneClip/OneClipStyle.swift` | 使用中 |
 | `OneClipCard` (`.oneClipCard()`) | 連続角丸 20pt の標準カードコンテナ | `OneClip/OneClipStyle.swift` | 使用中 |
 | `OneClipWindow` (`.oneClipWindow()`) | 余白 28pt の標準ウィンドウコンテナ | `OneClip/OneClipStyle.swift` | 使用中 |
@@ -20,13 +20,14 @@
 | `CaptureAnnotationEditorView` | コメント・囲み・番号の注釈エディタ | `OneClip/CaptureAnnotationEditor.swift` | 使用中 |
 | `CapturePermissionContent` | 画面収録の許可案内コンテンツ | `OneClip/CapturePermission.swift` | 使用中 |
 | `CaptureGuideView` / `CaptureUsageGuideView` | 撮影前案内・使い方案内 | `OneClip/CaptureGuides.swift` | 使用中 |
-| `OneClipOnboardingView` / `OnboardingWindowDotsView` | 初回ガイド（全5ページ、進捗ドット、用途選択と架空の範囲選択） | `OneClip/CaptureOnboarding.swift` | 使用中（`OneClipStyle`・`ART_DIRECTION.md` 準拠） |
+| `OneClipOnboardingView` | 初回ガイド（1ページ、3手順、任意のキー設定） | `OneClip/CaptureOnboarding.swift` | 使用中（`OneClipStyle`・`ART_DIRECTION.md` 準拠） |
 | `CaptureProblemView` / `CaptureFeedbackView` | 問題発生時・状態フィードバック表示 | `OneClip/CaptureDialogs.swift` | 使用中 |
 | `CaptureDiscardConfirmationView` / `CollectionConfirmationView` | 画像を消す・撮り直しの確認ダイアログ | `OneClip/CaptureDialogs.swift`, `OneClip/CollectionPanel.swift` | 使用中 |
 
 ## 主要パーツ詳細
 
 ### `OneClipTone` / `OneClipBadge` / `OneClipHeading`
+- `oneClipTitle()` は初回、設定、共通ヘッダーで使う見出し。読み上げの見出し属性を付ける。設定のバッジはキーを主役にするため36pt、画面の見出しは46pt。
 - 役割：アプリ全体の色役割と画面導入の統一。
 - 使う場面：各ウィンドウ・シート・カードの見出しと状態表現。
 - 使わない場面：注釈エディタの描画色パレット（画像上の視認性を優先する描画色は別扱い）。
@@ -51,7 +52,7 @@
 ### 今回の情報整理での流用
 
 - 新しい表示パーツと色・余白・フォントのトークンは追加しない。`OneClipHeading`、`OneClipBadge`、標準カード、`CaptureUsageDiagram`、`DisclosureGroup`、既存のボタンを使う。
-- `OneClipOnboardingView`：1ページに短縮。3ステップの説明と、「あとで」「範囲をコピーを試す」、任意の「おすすめのキーを設定する」だけにする。選択は必須にしない。
+- `OneClipOnboardingView`：1ページに短縮。3ステップの説明と、「あとで」「範囲を選んでコピー」、任意の「おすすめのキーを設定する」だけにする。選択は必須にしない。
 - `CaptureSettingsView`：モード名とキーを主役にし、設定済みの重複ラベルを削る。初回ガイドへの入口は使い方へ集約する。
 - `CaptureAnnotationEditorView`：コメント入力は新規配置・既存コメントの選択時に表示。非コメントのツールでは現在の操作説明を表示する。保存の仕組みは主ボタンのヘルプから確認する。
 - `CollectionPanelView`：画像番号は「N枚目の画像」に集約し、実際の状態文を残す。完成画像の倍率説明はヘルプとアクセシブルヒントに置く。消す・撮り直し・消えた時の確認は維持する。

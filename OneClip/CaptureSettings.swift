@@ -276,9 +276,9 @@ private struct CaptureSettingsView: View {
     }
 
     private var header: some View {
-        VStack(alignment: .leading, spacing: 7) {
-            Text("ショートカットキー").font(.system(size: 20, weight: .semibold, design: .rounded))
-            Text("決めなくても、画面上の「OneClip」マークのメニューから撮れます。")
+        VStack(alignment: .leading, spacing: 8) {
+            Text("ショートカットキー").oneClipTitle()
+            Text("キーを設定せずにメニューバーからも撮れます。")
                 .font(.callout).foregroundStyle(.secondary)
             if needsRecommendedKeys {
                 Button("おすすめのキーを設定する") {
@@ -289,7 +289,7 @@ private struct CaptureSettingsView: View {
                 .disabled(recording || candidate != nil || keys.hasPendingCleanup || keys.settingsInteractionBlocked)
                 .accessibilityHint("範囲をコピーにControl・Option・Commandと1、集めてコピーに2を組み合わせたキーを設定します")
                 .padding(.top, 4)
-                Text("押した時だけ設定します。範囲をコピーは ⌃⌥⌘1、集めてコピーは ⌃⌥⌘2 です。ほかのアプリと重なって登録できない時は、理由を表示して未設定のままにします。")
+                Text("範囲をコピー ⌃⌥⌘1　集めてコピー ⌃⌥⌘2。登録できないキーは未設定のままです。")
                     .font(.caption).foregroundStyle(.secondary).lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -308,22 +308,23 @@ private struct CaptureSettingsView: View {
     private var resultPopupSection: some View {
         VStack(alignment: .leading, spacing: 6) {
             Text("撮影後の小窓").font(.callout.weight(.semibold))
-            Picker("小窓を閉じるまでの時間", selection: Binding(
+            Picker("閉じるまでの時間", selection: Binding(
                 get: { preferences.resultPopupDuration },
                 set: { preferences.resultPopupDuration = $0 })) {
                 ForEach(ResultPopupDuration.allCases) { Text($0.title).tag($0) }
             }
+            .accessibilityLabel("撮影後の小窓を閉じるまでの時間")
             .pickerStyle(.menu).frame(maxWidth: 320, alignment: .leading)
-            Text("撮影のあとに右下へ出る小窓です。マウスを重ねている間は閉じません。閉じても、あとからメニューの「最新の画像にコメント・記号を追加…」で使えます。")
+            Text("右下の小窓にポインタを重ねると、表示が続きます。閉じた後もメニューの「最新の画像にコメント・記号を追加…」から編集できます。")
                 .font(.callout).foregroundStyle(.secondary)
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func shortcutCard(for keyRole: CaptureHotKeyRole) -> some View {
-        VStack(alignment: .leading, spacing: 18) {
-            HStack(spacing: 14) {
-                OneClipBadge(systemName: keyRole.symbolName, tone: keyRole.tone)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(spacing: 12) {
+                OneClipBadge(systemName: keyRole.symbolName, tone: keyRole.tone, size: 36)
                 Text(keyRole.title).font(.system(size: 15, weight: .semibold))
                 Spacer(minLength: 8)
                 Button(keys.desiredChord(for: keyRole) == nil ? "設定…" : "変更…") {
@@ -411,7 +412,7 @@ private struct CaptureSettingsView: View {
                 Text(detail).font(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             }
         }
-        .oneClipCard()
+        .oneClipCard(padding: 16)
         .id(keyRole)
     }
 
