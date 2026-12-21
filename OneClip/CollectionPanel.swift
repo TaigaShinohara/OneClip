@@ -348,12 +348,10 @@ struct CollectionPanelView: View {
     }
 
     private var statusNotice: some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Label(coordinator.latestResultText, systemImage: "info.circle")
-                .font(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-                .accessibilityAddTraits(.updatesFrequently)
-        }
-        .oneClipCard(padding: 12)
+        Label(coordinator.latestResultText, systemImage: "info.circle")
+            .font(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
+            .accessibilityAddTraits(.updatesFrequently)
+            .padding(.horizontal, 4)
     }
 
     @ViewBuilder private var externalOperationNotice: some View {
@@ -364,7 +362,7 @@ struct CollectionPanelView: View {
                     .fixedSize(horizontal: false, vertical: true)
                 Button("範囲をコピーの画像を確認…") { coordinator.recoverExternalOperation() }
             }
-            .oneClipCard(padding: 12)
+            .padding(.horizontal, 4)
         }
     }
 
@@ -377,7 +375,7 @@ struct CollectionPanelView: View {
                         .font(.headline)
                     Text(notice).font(.callout).lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
-                    Text("消えた画像はもう使えません。もう一度、範囲を選んで集めてください。")
+                    Text("もう一度、範囲を選んで集めてください。")
                         .font(.callout).foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                 }
@@ -432,11 +430,8 @@ struct CollectionPanelView: View {
             if coordinator.assets.isEmpty {
                 HStack(spacing: 14) {
                     OneClipBadge(systemName: "plus.viewfinder", tone: .collection, size: 40)
-                    VStack(alignment: .leading, spacing: 5) {
-                        Text("最初の画像を追加").font(.headline)
-                        Text("「追加」を押して、集めたい範囲を選んでください。")
-                            .font(.callout).foregroundStyle(.secondary)
-                    }
+                    Text("「追加」で最初の範囲を選びます。")
+                        .font(.body).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.vertical, 8)
             }
@@ -448,7 +443,7 @@ struct CollectionPanelView: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
-                    Text("完成画像（これがコピーされます）").font(.callout.weight(.semibold))
+                    Text("コピーする画像").font(.callout.weight(.semibold))
                     Text("\(plan.width) × \(plan.height) px").font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer(minLength: 6)
