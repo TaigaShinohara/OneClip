@@ -66,10 +66,10 @@ struct OneClipOnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 20) {
             Text("画面の一部をコピーして貼り付ける").oneClipTitle()
-            VStack(alignment: .leading, spacing: 14) {
-                step(1, symbol: "menubar.rectangle", text: "メニューバーのOneClipで「範囲をコピー」を選びます。")
-                step(2, symbol: "viewfinder", text: "ドラッグで範囲を囲み、指を離します。")
-                step(3, symbol: "doc.on.clipboard", text: "チャットやメールで⌘Vを押して貼り付けます。")
+            VStack(alignment: .leading, spacing: 12) {
+                step(1, symbol: "menubar.rectangle", text: "メニューバーのOneClipで「範囲をコピー」を選ぶ")
+                step(2, symbol: "viewfinder", text: "ドラッグで範囲を囲み、指を離す")
+                step(3, symbol: "doc.on.clipboard", text: "チャットやメールで ⌘V を押して貼り付ける")
             }
             .oneClipCard()
             Text("撮影にはmacOSの「画面収録」の許可が必要です。撮った画像はこのMacの中にだけ保存されます。")
@@ -104,7 +104,7 @@ struct OneClipOnboardingView: View {
                 .keyboardShortcut(.defaultAction)
                 .buttonStyle(.borderedProminent)
             }
-            .buttonBorderShape(.capsule).controlSize(.large).tint(tone.color(for: colorScheme))
+            .oneClipActions(tone)
         }
         .oneClipWindow()
         .frame(width: 500, alignment: .leading)
@@ -115,14 +115,14 @@ struct OneClipOnboardingView: View {
     }
 
     private func step(_ number: Int, symbol: String, text: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
+        HStack(alignment: .center, spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .medium))
                 .foregroundStyle(tone.color(for: colorScheme))
                 .frame(width: 24, height: 24)
                 .accessibilityHidden(true)
             Text(text)
-                .font(.callout).lineSpacing(3)
+                .font(.body).lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)

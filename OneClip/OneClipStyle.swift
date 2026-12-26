@@ -28,17 +28,14 @@ enum OneClipTone {
 struct OneClipBadge: View {
     let systemName: String
     let tone: OneClipTone
-    var size: CGFloat = 46
+    var size: CGFloat = 28
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         Image(systemName: systemName)
-            .font(.system(size: size * 21 / 46, weight: .medium))
+            .font(.system(size: size * 0.72, weight: .medium))
             .foregroundStyle(tone.color(for: scheme))
             .frame(width: size, height: size)
-            .background {
-                Circle().fill(tone.color(for: scheme).opacity(0.12))
-            }
             .accessibilityHidden(true)
     }
 }
@@ -50,9 +47,9 @@ struct OneClipHeading: View {
     let tone: OneClipTone
 
     var body: some View {
-        HStack(alignment: .center, spacing: 16) {
+        HStack(alignment: .center, spacing: 12) {
             OneClipBadge(systemName: systemName, tone: tone)
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
                 Text(title).oneClipTitle()
                     .fixedSize(horizontal: false, vertical: true)
                 if let subtitle {
@@ -73,12 +70,12 @@ private struct OneClipCard: ViewModifier {
     func body(content: Content) -> some View {
         content.padding(padding).frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
                     .fill(scheme == .dark ? Color.white.opacity(0.045) : Color(nsColor: .controlBackgroundColor))
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 20, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.45 : 0.035))
+                RoundedRectangle(cornerRadius: 14, style: .continuous)
+                    .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.45 : 0.06))
                     .allowsHitTesting(false)
             }
     }
@@ -86,17 +83,33 @@ private struct OneClipCard: ViewModifier {
 
 extension Text {
     func oneClipTitle() -> some View {
-        self.font(.system(size: 20, weight: .semibold, design: .rounded))
+        self.font(.system(size: 20, weight: .semibold))
             .accessibilityAddTraits(.isHeader)
     }
 }
 
+private struct OneClipActions: ViewModifier {
+    let tone: OneClipTone
+    @Environment(\.colorScheme) private var scheme
+
+    func body(content: Content) -> some View {
+        content
+            .controlSize(.large)
+            .buttonBorderShape(.roundedRectangle(radius: 8))
+            .tint(tone.color(for: scheme))
+    }
+}
+
 extension View {
-    func oneClipCard(padding: CGFloat = 20) -> some View {
+    func oneClipActions(_ tone: OneClipTone = .single) -> some View {
+        modifier(OneClipActions(tone: tone))
+    }
+
+    func oneClipCard(padding: CGFloat = 16) -> some View {
         modifier(OneClipCard(padding: padding))
     }
 
-    func oneClipWindow(padding: CGFloat = 28) -> some View {
+    func oneClipWindow(padding: CGFloat = 24) -> some View {
         self.padding(padding).background(Color(nsColor: .windowBackgroundColor))
     }
 }

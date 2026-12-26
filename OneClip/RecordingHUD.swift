@@ -140,9 +140,10 @@ private final class OutlineView: NSView {
 
 private struct RecordingHUDView: View {
     @ObservedObject var model: RecordingHUDController.Model
+    @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             switch model.state {
             case .countdown(let value):
                 Text("\(value)")
@@ -159,7 +160,7 @@ private struct RecordingHUDView: View {
                     .foregroundStyle(.red)
                     .accessibilityHidden(true)
                 Text(RecordingCoordinator.clock(elapsed) + " / " + RecordingCoordinator.clock(limit))
-                    .font(.callout.monospacedDigit())
+                    .font(.body.monospacedDigit().weight(.medium))
                     .accessibilityLabel("録画中、\(elapsed)秒経過、最長\(limit / 60)分")
                 Button {
                     model.stop()
@@ -172,10 +173,14 @@ private struct RecordingHUDView: View {
                 Text("録画を保存しています…").font(.callout)
             }
         }
-        .padding(.horizontal, 14)
+        .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.regularMaterial, in: Capsule())
-        .overlay(Capsule().strokeBorder(Color.primary.opacity(0.12)))
+        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay {
+            RoundedRectangle(cornerRadius: 14, style: .continuous)
+                .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.45 : 0.12))
+                .allowsHitTesting(false)
+        }
         .fixedSize()
         .padding(4)
     }

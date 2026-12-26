@@ -63,7 +63,7 @@ struct OneClipApp: App {
                     }
                 }
                 Button(result.isSaving ? "画像を保存しています…" : "もう一度保存する") { result.retrySave() }.disabled(result.isSaving)
-                Button("保存せずに続ける") { result.discardUnsaved() }.disabled(result.isSaving)
+                Button("保存せずに続ける", role: .destructive) { result.discardUnsaved() }.disabled(result.isSaving)
             }
             // 撮影・画像・設定の3つに分ける。状況で増える項目は、先頭に理由を添える。
             Section("撮影") {
@@ -91,13 +91,17 @@ struct OneClipApp: App {
                     .disabled(!OneClipModeActions.canStartCollection)
                 if collection.isActive {
                     Text(Self.menuSummary(collection.contentStatusText))
-                    Text(Self.menuSummary(collection.statusText))
+                    if !collection.statusText.isEmpty && collection.statusText != collection.contentStatusText {
+                        Text(Self.menuSummary(collection.statusText))
+                    }
                     Button("集めた画像を確認・編集…") { collection.showPanel() }
                     if collection.isCopiedCurrent {
                         Button("コピーした画像にもう1枚足す…") { collection.beginOrAdd() }.disabled(!collection.canAdd)
                     }
-                    Button("最初から集め直す…") { OneClipModeActions.newCollection() }.disabled(!collection.canEdit)
-                    Button("集めてコピーを終える…") {
+                    Button(collection.needsEndConfirmation ? "最初から集め直す…" : "最初から集め直す") {
+                        OneClipModeActions.newCollection()
+                    }.disabled(!collection.canEdit)
+                    Button(collection.needsEndConfirmation ? "集めてコピーを終える…" : "集めてコピーを終える") {
                         collection.showPanel(); CollectionPanelController.shared.requestClose()
                     }.disabled(!collection.canEndSession)
                 }
@@ -131,14 +135,14 @@ struct OneClipApp: App {
                 }
             }
             Section("画像") {
-                Button("最新の画像にコメント・記号を追加…") { result.annotateLatest() }
+                Button("最新の画像にコメント・記号を追加…", systemImage: "text.bubble") { result.annotateLatest() }
                     .disabled(result.latestURL == nil || result.isSaving || result.hasPendingSave)
                 if annotation.isOpen {
                     Button("コメント・記号の編集画面を表示…") { annotation.show() }
                 }
-                Button("「プレビュー」アプリで編集…") { result.editLatest() }
+                Button("「プレビュー」アプリで編集…", systemImage: "square.and.pencil") { result.editLatest() }
                     .disabled(result.latestURL == nil || annotation.blocksCapture)
-                Button("保存フォルダを開く") { result.openFolder() }
+                Button("保存フォルダを開く", systemImage: "folder") { result.openFolder() }
                 if UnreleasedFeatures.isVisible {
                     if clipEditor.isOpen {
                         Button("録画の編集画面を表示…") { clipEditor.show() }
@@ -168,11 +172,11 @@ struct OneClipApp: App {
                 }
                     .disabled(capture.isWorking || capture.phase == .selecting || capture.phase == .permission || capture.phase == .onboarding || NativeCaptureInterface.shared.hasDiscardConfirmation || collection.isWorking || collection.phase == .selecting || collection.phase == .onboarding || collection.phase == .permission || NativeCaptureInterface.shared.collectionPresentationBlocksEntry)
                     .keyboardShortcut(",")
-                Button("使い方…") { OneClipModeActions.usageGuide() }
+                Button("使い方…", systemImage: "questionmark.circle") { OneClipModeActions.usageGuide() }
                     .disabled(NativeCaptureInterface.shared.hasDiscardConfirmation || capture.isWorking || collection.isWorking
                               || capture.phase == .selecting || collection.phase == .selecting)
                 #if !APP_STORE
-                Button("アップデートを確認…") { updates.checkForUpdates(channel: .stable) }
+                Button("アップデートを確認…", systemImage: "arrow.triangle.2.circlepath") { updates.checkForUpdates(channel: .stable) }
                     .disabled(!updates.canCheckForUpdates)
                 if updates.hasPostponedInstallation {
                     Text(updates.statusText)

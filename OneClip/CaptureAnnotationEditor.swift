@@ -35,6 +35,7 @@ struct CaptureAnnotationEditorView: View {
     @State private var showPrivacyNotice = false
     private static let zoomChoices = [25, 50, 75, 100, 150, 200, 400]
     @FocusState private var commentFocused: Bool
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
@@ -57,12 +58,9 @@ struct CaptureAnnotationEditorView: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            ForEach(Array(EditorTool.all.enumerated()), id: \.offset) { index, item in
-                if item.isCrop {
-                    cropButton(item, number: index + 1)
-                } else {
-                    toolButton(item.kind, title: item.title, symbol: item.symbol, number: index + 1)
-                }
+            ViewThatFits(in: .horizontal) {
+                toolGroup.labelStyle(.titleAndIcon)
+                toolGroup.labelStyle(.iconOnly)
             }
             Divider().frame(height: 20).padding(.horizontal, 4)
             colorPalette
@@ -83,8 +81,41 @@ struct CaptureAnnotationEditorView: View {
                         .frame(width: 260).padding(12)
                 }
         }
-        .buttonStyle(.bordered)
-        .padding(.horizontal, 20).padding(.vertical, 10)
+        .buttonStyle(.borderless)
+        .padding(.horizontal, 16).padding(.vertical, 8)
+    }
+
+    private var toolGroup: some View {
+        HStack(spacing: 4) {
+            ForEach(Array(EditorTool.all.enumerated()), id: \.offset) { index, item in
+                if item.isCrop {
+                    cropButton(item, number: index + 1)
+                } else {
+                    toolButton(item.kind, title: item.title, symbol: item.symbol, number: index + 1)
+                }
+            }
+        }
+        .fixedSize()
+        .buttonStyle(.plain)
+    }
+
+    private func toolLabel(_ title: String, symbol: String, selected: Bool) -> some View {
+        Label(title, systemImage: symbol)
+            .font(.callout.weight(.medium))
+            .padding(.horizontal, 8)
+            .frame(minWidth: 32, minHeight: 30)
+            .contentShape(Rectangle())
+            .background {
+                RoundedRectangle(cornerRadius: 8, style: .continuous)
+                    .fill(Color.accentColor.opacity(0.12))
+                    .overlay {
+                        RoundedRectangle(cornerRadius: 8, style: .continuous)
+                            .strokeBorder(Color.primary.opacity(0.5))
+                    }
+                    .opacity(selected ? 1 : 0)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
+            }
+            .accessibilityLabel(title)
     }
 
     private var colorPalette: some View {
@@ -149,12 +180,7 @@ struct CaptureAnnotationEditorView: View {
         Button {
             controller.beginCrop(); commentFocused = false
         } label: {
-            Label(item.title, systemImage: item.symbol).font(.callout)
-        }
-        .background {
-            if controller.isCropping {
-                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.accentColor.opacity(0.16))
-            }
+            toolLabel(item.title, symbol: item.symbol, selected: controller.isCropping)
         }
         .disabled(!(controller.canBeginCrop || controller.isCropping))
         .accessibilityValue(controller.isCropping ? "調整中" : (controller.crop != nil ? "適用済み" : ""))
@@ -170,16 +196,11 @@ struct CaptureAnnotationEditorView: View {
                 controller.requestCanvasFocus()
             }
         } label: {
-            Label(title, systemImage: symbol).font(.callout)
-        }
-        .background {
-            if controller.tool == kind {
-                RoundedRectangle(cornerRadius: 6, style: .continuous).fill(Color.accentColor.opacity(0.16))
-            }
+            toolLabel(title, symbol: symbol, selected: !controller.isCropping && controller.tool == kind)
         }
         .disabled(controller.isWorking || controller.image == nil)
         .help(number <= 9 ? "\(title)（\(number)）" : title)
-        .accessibilityValue(controller.tool == kind ? "選択中" : "")
+        .accessibilityValue(!controller.isCropping && controller.tool == kind ? "選択中" : "")
         .accessibilityHint(number <= 9 ? "数字キーの\(number)でも選べます" : "")
     }
 
@@ -199,7 +220,7 @@ struct CaptureAnnotationEditorView: View {
             }
             .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
             Divider()
-            inspector.frame(width: 232).padding(16)
+            inspector.frame(width: 224).padding(12)
         }
     }
 
@@ -411,11 +432,11 @@ struct CaptureAnnotationEditorView: View {
             if controller.isWorking { ProgressView().controlSize(.small) }
             Button("閉じる") { _ = controller.requestClose() }.disabled(controller.isWorking)
             Button("保存してコピー") { controller.saveAndCopy() }
-                .buttonStyle(.borderedProminent).disabled(!controller.canExport || controller.isWorking)
+                .buttonStyle(.borderedProminent).oneClipActions().disabled(!controller.canExport || controller.isWorking)
                 .keyboardShortcut("s", modifiers: .command)
                 .help("注釈を焼き込んだPNGを別に保存してコピーします（⌘S）。原本は残ります。")
         }
-        .padding(.horizontal, 20).padding(.vertical, 14)
+        .padding(.horizontal, 16).padding(.vertical, 12)
     }
 }
 
