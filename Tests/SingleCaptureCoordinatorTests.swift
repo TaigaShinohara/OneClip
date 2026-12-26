@@ -51,6 +51,7 @@ struct SingleCaptureCoordinatorTests {
             ("UX-SINGLE-04 changed external retention rejects encoded PNG and keeps its source", testExternalEncodingBudget),
             ("UX-SINGLE-05 cached retry rechecks external retention before writing", testExternalCachedBudget),
             ("UX-SINGLE-06 actual encoded size cannot bypass the shared budget", testActualEncodedBudget),
+            ("Permission setup follows preflight and the settings visit", testPermissionSteps),
             ("UX-SINGLE-07 activation refreshes permission without starting capture", testPermissionRefresh),
             ("RESULT-SINGLE-01 exact PNG and clipboard result publish independently with retry identity", testCaptureResultPublication),
             ("RESULT-SINGLE-02 cancelled and obsolete results never publish", testCancelledResultPublication),
@@ -595,6 +596,38 @@ struct SingleCaptureCoordinatorTests {
         try expect(!h.coordinator.hasRetainedPNG, "Oversized PNG became a retry cache")
         #endif
         h.coordinator.discard()
+    }
+
+    @MainActor
+    static func testPermissionSteps() async throws {
+        for status in [CapturePermissionStatus.notChecked, .notConfirmed, .requestUnconfirmed, .noLongerAvailable] {
+            let initial: CapturePermissionStep = status == .notChecked || status == .notConfirmed ? .request : .settings
+            try expect(CapturePermissionStep(status: status, openedSettings: false) == initial,
+                       "Incorrect first action for \(status)")
+            try expect(CapturePermissionStep(status: status, openedSettings: true) == .verify,
+                       "Opening settings must never offer capture without a grant")
+        }
+        for opened in [false, true] {
+            try expect(CapturePermissionStep(status: .granted, openedSettings: opened) == .ready,
+                       "A confirmed grant must offer explicit selection")
+        }
+
+        let h = try Harness()
+        h.permissions.allowed = false
+        h.coordinator.begin()
+        h.coordinator.refreshPermissionStatus()
+        try expect(h.coordinator.permissionStatus == .notConfirmed, "Activation skipped the request explanation")
+        h.coordinator.requestPermission()
+        h.coordinator.refreshPermissionStatus()
+        try expect(h.coordinator.permissionStatus == .requestUnconfirmed, "Missing settings guidance")
+        h.permissions.allowed = true
+        h.coordinator.refreshPermissionStatus()
+        h.permissions.allowed = false
+        h.coordinator.retryPermission()
+        try expect(h.coordinator.phase == .permission && h.coordinator.permissionStatus == .noLongerAvailable
+                   && h.interface.selectionCalls == 0 && h.permissions.requestCalls == 1,
+                   "Permission lost before selection must return to setup without requesting again")
+        h.coordinator.cancel()
     }
 
     @MainActor

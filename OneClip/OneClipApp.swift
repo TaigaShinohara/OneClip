@@ -72,7 +72,7 @@ struct OneClipApp: App {
                 }
                     .disabled(!OneClipModeActions.canStartSingle)
                 if capture.phase == .onboarding || capture.phase == .permission {
-                    Button(capture.phase == .onboarding ? "撮影の案内が隠れています。表示する…" : "画面収録の許可画面が隠れています。表示する…") {
+                    Button(capture.phase == .onboarding ? "撮影の案内が隠れています。表示する…" : "許可画面を表示…") {
                         capture.showPendingPrompt()
                     }
                 }
@@ -89,7 +89,10 @@ struct OneClipApp: App {
                     Label(OneClipModeActions.collectionEntryTitle, systemImage: "square.stack")
                 }
                     .disabled(!OneClipModeActions.canStartCollection)
-                if collection.isActive {
+                if collection.phase == .permission {
+                    Button("許可画面を表示…") { NativeCaptureInterface.shared.focusPermission(owner: .collection) }
+                    Button("今の撮影をやめる") { collection.cancelOperation() }
+                } else if collection.isActive {
                     Text(Self.menuSummary(collection.contentStatusText))
                     if !collection.statusText.isEmpty && collection.statusText != collection.contentStatusText {
                         Text(Self.menuSummary(collection.statusText))
@@ -122,7 +125,7 @@ struct OneClipApp: App {
                         }
                             .disabled(!recording.canBegin)
                     case .permission:
-                        Button("録画の許可画面を表示…") { NativeCaptureInterface.shared.focusRecordingPermission() }
+                        Button("許可画面を表示…") { NativeCaptureInterface.shared.focusPermission(owner: .recording) }
                         Button("録画をやめる") { recording.cancel() }
                     case .selecting, .countdown:
                         Button("録画をやめる") { recording.cancel() }
@@ -542,8 +545,9 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
         let interface = NativeCaptureInterface.shared
         if interface.hasDiscardConfirmation || interface.collectionConfirmationPending { return true }
         if capture.problem != nil { capture.showCurrentProblem() }
-        else if RecordingCoordinator.shared.phase == .permission { interface.focusRecordingPermission() }
+        else if RecordingCoordinator.shared.phase == .permission { interface.focusPermission(owner: .recording) }
         else if capture.phase == .onboarding || capture.phase == .permission { capture.showPendingPrompt() }
+        else if collection.phase == .permission { interface.focusPermission(owner: .collection) }
         else if collection.isActive || collection.invalidationNotice != nil { collection.showPanel() }
         else if !capture.isWorking && !collection.isWorking && capture.phase != .selecting { OneClipModeActions.usageGuide() }
         return true
@@ -617,7 +621,7 @@ enum OneClipModeActions {
         guard recording.isActive else { return false }
         if recording.phase == .permission {
             NativeCaptureInterface.shared.showFeedback("録画の許可画面を閉じてから撮影してください")
-            NativeCaptureInterface.shared.focusRecordingPermission()
+            NativeCaptureInterface.shared.focusPermission(owner: .recording)
             return true
         }
         NativeCaptureInterface.shared.showFeedback(recording.phase == .recording
@@ -629,7 +633,7 @@ enum OneClipModeActions {
     /// 許可画面の表示中は取り消さず、許可画面を前面に戻す（単発の許可画面と同じ）。
     static func recordingKey() {
         let recording = RecordingCoordinator.shared
-        if recording.phase == .permission { NativeCaptureInterface.shared.focusRecordingPermission() }
+        if recording.phase == .permission { NativeCaptureInterface.shared.focusPermission(owner: .recording) }
         else if recording.isActive { recording.stop() } else { self.recording() }
     }
     static func recording() {
