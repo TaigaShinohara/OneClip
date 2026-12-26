@@ -753,10 +753,18 @@ private struct CaptureResultView: View {
     var body: some View {
         VStack(spacing: 10) {
             HStack(alignment: .top) {
-                Text(message).font(.caption).fontWeight(.medium).fixedSize(horizontal: false, vertical: true)
+                if saving {
+                    ProgressView().controlSize(.small)
+                } else if failed {
+                    Image(systemName: "exclamationmark.triangle")
+                        .accessibilityHidden(true)
+                }
+                Text(message).font(.callout.weight(.semibold))
+                    .fixedSize(horizontal: false, vertical: true)
                 Spacer(minLength: 4)
                 Button(action: close) { Image(systemName: "xmark.circle.fill") }
-                    .buttonStyle(.plain).help("小窓を閉じます。保存した画像は残ります。あとからメニューでも使えます")
+                    .buttonStyle(.plain)
+                    .help(failed || saving ? "小窓を閉じます。保存状況はメニューで確認できます" : "小窓を閉じます。保存した画像は残ります。あとからメニューでも使えます")
                     .accessibilityLabel("小窓を閉じる")
             }
             Button(action: edit) {
@@ -764,30 +772,35 @@ private struct CaptureResultView: View {
                     if let image { ResultThumbnailView(thumbnail: image, trace: securityTrace, mode: mode, isCurrent: isCurrent) }
                     else { Image(systemName: "photo").font(.largeTitle) }
                 }
-                .frame(maxWidth: .infinity).frame(height: 120)
+                .frame(maxWidth: .infinity).frame(height: 144)
                 .background(.black.opacity(0.06), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
             }
             .buttonStyle(.plain).disabled(failed || saving)
             .accessibilityLabel("撮った画像にコメント・記号を追加")
             if failed {
-                HStack {
-                    Button(saving ? "保存しています…" : "もう一度保存", action: retry).disabled(saving)
-                    Button("保存せずに続ける", action: discard).disabled(saving)
-                }.font(.caption)
+                if !saving {
+                    HStack {
+                        Button("もう一度保存", action: retry)
+                        Button("保存せずに続ける", role: .destructive, action: discard)
+                    }
+                    .font(.callout)
+                }
             } else {
-                HStack(spacing: 6) {
+                HStack(spacing: 8) {
                     Button("コメント・記号を追加", systemImage: "text.bubble", action: edit)
                     Button(action: openFolder) { Image(systemName: "folder") }
                         .help("保存フォルダを開く")
                         .accessibilityLabel("保存フォルダを開く")
-                    if let post {
-                        Button(postTitle, action: post).lineLimit(1)
-                            .help("画像をコピーして投稿画面を開きます。⌘Vで貼り付けて投稿してください")
-                    }
                 }
                 .font(.callout).disabled(saving)
-                Text("消えても、あとでメニューから追加できます")
-                    .font(.caption2).foregroundStyle(.secondary)
+                if let post {
+                    Button(postTitle, action: post)
+                        .controlSize(.small).disabled(saving)
+                        .help("画像をコピーして投稿画面を開きます。⌘Vで貼り付けて投稿してください")
+                } else {
+                    Text("閉じた後もメニューから編集できます")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
             }
         }
         .onHover(perform: hoverChanged)

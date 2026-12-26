@@ -142,6 +142,7 @@ struct CaptureDataNotice: View {
     var isActionDisabled = false
     var title = "保存とデータの扱い"
     var includesPermissionNotice = false
+    var showsFolderButton = true
     var contentSizeChanged: () -> Void = {}
     @ObservedObject private var preferences = CapturePreferences.shared
     @ObservedObject private var result = CaptureResultController.shared
@@ -156,8 +157,10 @@ struct CaptureDataNotice: View {
                 }
                 Text("撮った画像、コメントを付けた画像、「プレビュー」アプリ用の編集コピーは、アプリを終了したりロックしたりしても残ります。自動では消しません。")
                 Text("保存先はOneClip専用のフォルダです。要らない画像は、保存フォルダで自分で消してください。")
-                Button("保存フォルダを開く") { CaptureResultController.shared.openFolder() }
-                    .disabled(isActionDisabled)
+                if showsFolderButton {
+                    Button("保存フォルダを開く") { result.openFolder() }
+                        .disabled(isActionDisabled)
+                }
                 if UnreleasedFeatures.isVisible { PostLatestImageMenu(destinations: preferences.postDestinations,
                     disabled: isActionDisabled || result.latestURL == nil || result.isSaving
                         || result.hasPendingSave || annotation.blocksCapture) }
@@ -178,11 +181,10 @@ struct CaptureGuideView: View {
     let collection: Bool
     let started: () -> Void
     let cancelled: () -> Void
-    @Environment(\.colorScheme) private var colorScheme
     private var tone: OneClipTone { collection ? .collection : .single }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 20) {
             OneClipHeading(title: collection ? "集めてコピー" : "範囲をコピー",
                            systemName: collection ? "square.stack" : "viewfinder", tone: tone)
             CaptureGuideInstructions(collection: collection)
@@ -192,7 +194,7 @@ struct CaptureGuideView: View {
                 Button(collection ? "最初の範囲を選ぶ" : "範囲を選ぶ", action: started)
                     .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
             }
-            .buttonBorderShape(.capsule).controlSize(.large).tint(tone.color(for: colorScheme))
+            .oneClipActions(tone)
         }
         .oneClipWindow().frame(width: 500, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
@@ -206,7 +208,6 @@ struct CaptureUsageGuideView: View {
     @State private var collection: Bool
     @State private var viewedModes: Set<Bool>
     @State private var showsOperationDetails = false
-    @Environment(\.colorScheme) private var colorScheme
 
     init(collection: Bool = false,
          reopenOnboarding: @escaping () -> Void = {},
@@ -259,7 +260,7 @@ struct CaptureUsageGuideView: View {
                 .font(.callout)
                 .lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
-                .oneClipCard(padding: 18)
+                .oneClipCard()
             }
 
             VStack(alignment: .leading, spacing: 10) {
@@ -297,10 +298,8 @@ struct CaptureUsageGuideView: View {
                 Button("わかりました") { closed(viewedModes.union([collection])) }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(.borderedProminent)
-                    .tint(activeTone.color(for: colorScheme))
             }
-            .buttonBorderShape(.capsule)
-            .controlSize(.large)
+            .oneClipActions(activeTone)
         }
         .oneClipWindow().frame(width: 500, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
@@ -334,7 +333,7 @@ struct CaptureUsageGuideView: View {
             if collection {
                 Text("範囲を選ぶたびに、画像が1枚ずつ集まります。ほかのアプリを操作しながら集められます。")
                 Text("撮り直しは、新しい画像を見比べてから差し替えます。途中でやめると、元の画像が残ります。")
-                Text("パネルを閉じても、集めた画像は残ります。コピーしていない画像を消す時や、残したまま終了する時は確認します。")
+                Text("パネルを閉じても、集めた画像は残ります。集め直しや全削除は「その他」から選べます。未コピーの画像やコピー後の変更がある場合は、消す前に確認します。")
                 Text("スリープ・ロック・ユーザーの切り替え・ディスプレイの接続や設定の変更があると、集めた画像は消えます（安全のため、画面の内容を残さない仕組みです）。コピーして保存した画像は残ります。")
             }
         }

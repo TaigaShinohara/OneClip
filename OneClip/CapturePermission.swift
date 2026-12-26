@@ -169,7 +169,6 @@ private struct CapturePermissionContent: View {
     let contentSizeChanged: () -> Void
     let checked: () -> Void
     @State private var showsHelp = false
-    @Environment(\.colorScheme) private var colorScheme
 
     init(status: CapturePermissionStatus, message: String, tone: OneClipTone, simulated: Bool,
          purpose: CapturePermissionPurpose? = nil, requested: @escaping () -> Void, selected: @escaping () -> Void, cancelled: @escaping () -> Void,
@@ -183,7 +182,7 @@ private struct CapturePermissionContent: View {
     private var needsSettings: Bool { status == .requestUnconfirmed || status == .noLongerAvailable }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 22) {
+        VStack(alignment: .leading, spacing: 20) {
             OneClipHeading(title: "画面収録の許可", subtitle: purpose.subtitle,
                            systemName: purpose.systemName, tone: tone)
             VStack(alignment: .leading, spacing: 12) {
@@ -225,7 +224,7 @@ private struct CapturePermissionContent: View {
                     Button("許可の画面を表示", action: requested).buttonStyle(.borderedProminent)
                 }
             }
-            .controlSize(.large).buttonBorderShape(.capsule).tint(tone.color(for: colorScheme))
+            .oneClipActions(tone)
         }
         .oneClipWindow().frame(width: 460, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)

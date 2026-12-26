@@ -12,12 +12,18 @@ struct AppUpdateSettingsSection: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
-            Label("アップデート", systemImage: "arrow.triangle.2.circlepath")
-                .font(.headline)
-            Text("現在のバージョン：\(updates.currentVersion.displayText)")
-                .font(.callout).foregroundStyle(.secondary)
-            Button("アップデートを確認…") { updates.checkForUpdates(channel: .stable) }
-                .disabled(!updates.canCheckForUpdates)
+            HStack(spacing: 12) {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("アップデート").font(.headline)
+                    Text("現在のバージョン：\(updates.currentVersion.displayText)")
+                        .font(.callout).foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+                Button("アップデートを確認…") { updates.checkForUpdates(channel: .stable) }
+                    .fixedSize()
+                    .disabled(!updates.canCheckForUpdates)
+            }
             if let reason = updates.checkBlockReason {
                 Text(reason).font(.callout).foregroundStyle(.secondary)
             } else if updates.statusText != AppUpdateSessionState.initialStatusText {

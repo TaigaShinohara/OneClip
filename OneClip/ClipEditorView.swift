@@ -33,9 +33,9 @@ struct ClipEditorView: View {
     var body: some View {
         VStack(spacing: 12) {
             ClipPlayerView(player: controller.player)
-                .frame(minHeight: 220)
+                .frame(minHeight: 160, maxHeight: .infinity)
                 .background(Color.black)
-                .clipShape(RoundedRectangle(cornerRadius: 8))
+                .clipShape(RoundedRectangle(cornerRadius: 12, style: .continuous))
             if let timeline = controller.timeline {
                 ClipTimelineView(controller: controller, timeline: timeline)
                     .frame(height: 64)
@@ -44,11 +44,11 @@ struct ClipEditorView: View {
             } else {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 64)
             }
-            HStack {
+            Divider()
+            HStack(spacing: 12) {
                 Text(controller.statusText)
                     .font(.callout)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(2)
+                    .fixedSize(horizontal: false, vertical: true)
                     .accessibilityAddTraits(.updatesFrequently)
                 Spacer()
                 if controller.isExporting {
@@ -63,14 +63,15 @@ struct ClipEditorView: View {
                     }
                     Button("保存してコピー") { controller.saveAndCopy() }
                         .keyboardShortcut("s", modifiers: .command)
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(.borderedProminent).oneClipActions()
                         .disabled(!controller.canEdit)
                         .help("編集した動画を別のファイルとして保存し、クリップボードへコピーします（⌘S）")
                 }
             }
         }
-        .padding(16)
+        .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(minWidth: 620, minHeight: 440)
+        .background(Color(nsColor: .windowBackgroundColor))
     }
 
     private func transport(_ timeline: ClipTimeline) -> some View {
@@ -101,6 +102,7 @@ struct ClipEditorView: View {
                 .font(.caption)
                 .foregroundStyle(.secondary)
         }
+        .buttonStyle(.borderless)
         .disabled(!controller.canEdit)
     }
 
@@ -114,7 +116,7 @@ struct ClipEditorView: View {
             Button("分割") { controller.splitAtPlayhead() }
                 .disabled(!controller.canSplit)
                 .help("再生位置で区間を二つに分けます（S）")
-            Button("区間を削除") { controller.deleteSelected() }
+            Button("区間を削除", role: .destructive) { controller.deleteSelected() }
                 .disabled(!controller.canDelete)
                 .help("選んでいる区間を削除します（Delete）。最後の一つは削除できません")
             Spacer()
