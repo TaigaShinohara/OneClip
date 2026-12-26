@@ -140,6 +140,7 @@ private final class OutlineView: NSView {
 
 private struct RecordingHUDView: View {
     @ObservedObject var model: RecordingHUDController.Model
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -175,10 +176,11 @@ private struct RecordingHUDView: View {
         }
         .padding(.horizontal, 16)
         .padding(.vertical, 8)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .tint(scheme.yohaku.accent)
+        .background(scheme.yohaku.surface, in: RoundedRectangle(cornerRadius: YohakuDimens.cardRadius, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.45 : 0.12))
+            RoundedRectangle(cornerRadius: YohakuDimens.cardRadius, style: .continuous)
+                .strokeBorder(contrast == .increased ? scheme.yohaku.controlBorder : scheme.yohaku.hairline)
                 .allowsHitTesting(false)
         }
         .fixedSize()

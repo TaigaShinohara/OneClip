@@ -1,6 +1,17 @@
 import AppKit
 import SwiftUI
 
+extension ColorScheme {
+    var yohaku: YohakuColors { self == .dark ? .dark : .light }
+}
+
+struct OneClipSecondary: ShapeStyle {
+    func resolve(in environment: EnvironmentValues) -> Color {
+        let colors = environment.colorScheme.yohaku
+        return environment.colorSchemeContrast == .increased ? colors.ink : colors.textSecondary
+    }
+}
+
 /// Small presentation primitives shared by the product's windows. No interaction or capture state.
 enum OneClipTone {
     case single, collection, neutral, warning
@@ -34,8 +45,14 @@ struct OneClipBadge: View {
     var body: some View {
         Image(systemName: systemName)
             .font(.system(size: size * 0.72, weight: .medium))
-            .foregroundStyle(tone.color(for: scheme))
+            .foregroundStyle(scheme.yohaku.ink)
             .frame(width: size, height: size)
+            .overlay(alignment: .bottomTrailing) {
+                if tone != .neutral {
+                    Circle().fill(tone.color(for: scheme))
+                        .frame(width: YohakuDimens.dot, height: YohakuDimens.dot)
+                }
+            }
             .accessibilityHidden(true)
     }
 }
@@ -53,7 +70,7 @@ struct OneClipHeading: View {
                 Text(title).oneClipTitle()
                     .fixedSize(horizontal: false, vertical: true)
                 if let subtitle {
-                    Text(subtitle).font(.callout).foregroundStyle(.secondary)
+                    Text(subtitle).font(.callout).foregroundStyle(OneClipSecondary())
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -62,54 +79,87 @@ struct OneClipHeading: View {
     }
 }
 
-private struct OneClipCard: ViewModifier {
-    let padding: CGFloat
+private struct OneClipSurface: ViewModifier {
+    let row: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     func body(content: Content) -> some View {
-        content.padding(padding).frame(maxWidth: .infinity, alignment: .leading)
+        let colors = scheme.yohaku
+        let shape = RoundedRectangle(cornerRadius: row ? YohakuDimens.rowRadius : YohakuDimens.cardRadius,
+                                     style: .continuous)
+        content
+            .frame(maxWidth: .infinity, alignment: .leading)
             .background {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .fill(scheme == .dark ? Color.white.opacity(0.045) : Color(nsColor: .controlBackgroundColor))
+                shape.fill(colors.surface)
+                    .shadow(color: .black.opacity(row ? 0 : colors.shadowAlpha),
+                            radius: YohakuDimens.shadowBlur, y: YohakuDimens.shadowY)
             }
             .overlay {
-                RoundedRectangle(cornerRadius: 14, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.45 : 0.06))
-                    .allowsHitTesting(false)
+                if contrast == .increased || scheme == .dark {
+                    shape.strokeBorder(contrast == .increased ? colors.controlBorder : colors.hairline)
+                        .allowsHitTesting(false)
+                }
             }
     }
 }
 
 extension Text {
     func oneClipTitle() -> some View {
-        self.font(.system(size: 20, weight: .semibold))
+        self.font(.largeTitle.weight(.semibold))
             .accessibilityAddTraits(.isHeader)
     }
 }
 
-private struct OneClipActions: ViewModifier {
-    let tone: OneClipTone
+private struct OneClipGround: ViewModifier {
     @Environment(\.colorScheme) private var scheme
 
     func body(content: Content) -> some View {
-        content
-            .controlSize(.large)
-            .buttonBorderShape(.roundedRectangle(radius: 8))
-            .tint(tone.color(for: scheme))
+        content.tint(scheme.yohaku.accent).background(scheme.yohaku.ground)
+    }
+}
+
+struct OneClipPrimary: ButtonStyle {
+    @Environment(\.colorScheme) private var scheme
+    @Environment(\.isEnabled) private var enabled
+
+    func makeBody(configuration: Configuration) -> some View {
+        let colors = scheme.yohaku
+        configuration.label
+            .font(.body.weight(.semibold))
+            .foregroundStyle(colors.onAccent)
+            .padding(.horizontal, 18)
+            .padding(.vertical, 8)
+            .frame(minHeight: 36)
+            .background(colors.accent, in: Capsule())
+            .contentShape(Capsule())
+            .opacity(enabled ? (configuration.isPressed ? 0.76 : 1) : 0.42)
     }
 }
 
 extension View {
-    func oneClipActions(_ tone: OneClipTone = .single) -> some View {
-        modifier(OneClipActions(tone: tone))
+    func oneClipActions() -> some View {
+        controlSize(.large).buttonBorderShape(.capsule)
     }
 
-    func oneClipCard(padding: CGFloat = 16) -> some View {
-        modifier(OneClipCard(padding: padding))
+    func oneClipCard() -> some View {
+        padding(YohakuDimens.cardPadding).modifier(OneClipSurface(row: false))
     }
 
-    func oneClipWindow(padding: CGFloat = 24) -> some View {
-        self.padding(padding).background(Color(nsColor: .windowBackgroundColor))
+    func oneClipRow() -> some View {
+        padding(.horizontal, YohakuDimens.cardPadding)
+            .padding(.vertical, YohakuDimens.rowPadY)
+            .frame(minHeight: 50)
+            .modifier(OneClipSurface(row: true))
+    }
+
+    func oneClipGround() -> some View {
+        modifier(OneClipGround())
+    }
+
+    func oneClipWindow() -> some View {
+        padding(.horizontal, YohakuDimens.screenX)
+            .padding(.vertical, YohakuDimens.sectionGap)
+            .oneClipGround()
     }
 }

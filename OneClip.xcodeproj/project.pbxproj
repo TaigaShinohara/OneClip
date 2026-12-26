@@ -36,6 +36,7 @@
 		30875AC330AB105700B8BDC7 /* CaptureResultController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000003 /* CaptureResultController.swift */; };
 		30875AC430AB105700B8BDC7 /* CaptureArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000001 /* CaptureArchive.swift */; };
 		30875AC530AB105700B8BDC7 /* OneClipStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600000000000000000000001 /* OneClipStyle.swift */; };
+		C10FA090CAB6000011000000 /* YohakuTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10FA090CAB6000011000001 /* YohakuTokens.swift */; };
 		30875AC630AB105700B8BDC7 /* M3PracticeFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 500000000000000000000007 /* M3PracticeFixture.swift */; };
 		30875AC730AB105700B8BDC7 /* M3FailureLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 500000000000000000000005 /* M3FailureLab.swift */; };
 		30875AC830AB105700B8BDC7 /* CollectionPanel.swift in Sources */ = {isa = PBXBuildFile; fileRef = 500000000000000000000003 /* CollectionPanel.swift */; };
@@ -98,6 +99,7 @@
 		500000000000000000000006 /* M3FailureLab.swift in Sources */ = {isa = PBXBuildFile; fileRef = 500000000000000000000005 /* M3FailureLab.swift */; };
 		500000000000000000000008 /* M3PracticeFixture.swift in Sources */ = {isa = PBXBuildFile; fileRef = 500000000000000000000007 /* M3PracticeFixture.swift */; };
 		600000000000000000000002 /* OneClipStyle.swift in Sources */ = {isa = PBXBuildFile; fileRef = 600000000000000000000001 /* OneClipStyle.swift */; };
+		C10FA090CAB6000011000002 /* YohakuTokens.swift in Sources */ = {isa = PBXBuildFile; fileRef = C10FA090CAB6000011000001 /* YohakuTokens.swift */; };
 		700000000000000000000002 /* CaptureArchive.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000001 /* CaptureArchive.swift */; };
 		700000000000000000000004 /* CaptureResultController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 700000000000000000000003 /* CaptureResultController.swift */; };
 		800000000000000000000002 /* CaptureAnnotations.swift in Sources */ = {isa = PBXBuildFile; fileRef = 800000000000000000000001 /* CaptureAnnotations.swift */; };
@@ -159,6 +161,7 @@
 		500000000000000000000005 /* M3FailureLab.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = M3FailureLab.swift; sourceTree = "<group>"; };
 		500000000000000000000007 /* M3PracticeFixture.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = M3PracticeFixture.swift; sourceTree = "<group>"; };
 		600000000000000000000001 /* OneClipStyle.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = OneClipStyle.swift; sourceTree = "<group>"; };
+		C10FA090CAB6000011000001 /* YohakuTokens.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = YohakuTokens.swift; sourceTree = "<group>"; };
 		700000000000000000000001 /* CaptureArchive.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureArchive.swift; sourceTree = "<group>"; };
 		700000000000000000000003 /* CaptureResultController.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureResultController.swift; sourceTree = "<group>"; };
 		800000000000000000000001 /* CaptureAnnotations.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CaptureAnnotations.swift; sourceTree = "<group>"; };
@@ -223,6 +226,7 @@
 				700000000000000000000003 /* CaptureResultController.swift */,
 				700000000000000000000001 /* CaptureArchive.swift */,
 				600000000000000000000001 /* OneClipStyle.swift */,
+				C10FA090CAB6000011000001 /* YohakuTokens.swift */,
 				500000000000000000000007 /* M3PracticeFixture.swift */,
 				500000000000000000000005 /* M3FailureLab.swift */,
 				500000000000000000000003 /* CollectionPanel.swift */,
@@ -389,6 +393,7 @@
 				700000000000000000000004 /* CaptureResultController.swift in Sources */,
 				700000000000000000000002 /* CaptureArchive.swift in Sources */,
 				600000000000000000000002 /* OneClipStyle.swift in Sources */,
+				C10FA090CAB6000011000002 /* YohakuTokens.swift in Sources */,
 				500000000000000000000008 /* M3PracticeFixture.swift in Sources */,
 				500000000000000000000006 /* M3FailureLab.swift in Sources */,
 				500000000000000000000004 /* CollectionPanel.swift in Sources */,
@@ -446,6 +451,7 @@
 				30875AC330AB105700B8BDC7 /* CaptureResultController.swift in Sources */,
 				30875AC430AB105700B8BDC7 /* CaptureArchive.swift in Sources */,
 				30875AC530AB105700B8BDC7 /* OneClipStyle.swift in Sources */,
+				C10FA090CAB6000011000000 /* YohakuTokens.swift in Sources */,
 				30875AC630AB105700B8BDC7 /* M3PracticeFixture.swift in Sources */,
 				30875AC730AB105700B8BDC7 /* M3FailureLab.swift in Sources */,
 				30875AC830AB105700B8BDC7 /* CollectionPanel.swift in Sources */,

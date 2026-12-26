@@ -125,6 +125,7 @@ extension NativeCaptureInterface {
 
 struct CaptureFeedbackView: View {
     let message: String
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
@@ -136,10 +137,11 @@ struct CaptureFeedbackView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(minHeight: 58).frame(width: 420)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .tint(scheme.yohaku.accent)
+        .background(scheme.yohaku.surface, in: RoundedRectangle(cornerRadius: YohakuDimens.cardRadius, style: .continuous))
         .overlay {
-            RoundedRectangle(cornerRadius: 14, style: .continuous)
-                .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.45 : 0.08))
+            RoundedRectangle(cornerRadius: YohakuDimens.cardRadius, style: .continuous)
+                .strokeBorder(contrast == .increased ? scheme.yohaku.controlBorder : scheme.yohaku.hairline)
         }
     }
 }
@@ -149,7 +151,7 @@ struct CaptureDiscardConfirmationView: View {
     let discarded: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
             OneClipHeading(title: "コピーできていない画像を消しますか？", systemName: "trash", tone: .warning)
             Text("消すと、この画像はもうコピーできません。もう一度撮り直してください。")
                 .font(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
@@ -158,7 +160,7 @@ struct CaptureDiscardConfirmationView: View {
                     .onKeyPress(.return) { kept(); return .handled }
                 Spacer()
                 Button("消さずに残す", action: kept).keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(OneClipPrimary())
             }
             .oneClipActions()
         }
@@ -176,7 +178,7 @@ private struct CaptureEndAllConfirmationView: View {
     let discarded: () -> Void
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
             OneClipHeading(title: "コピーしていない画像が残っています。消して終了しますか？",
                            systemName: "exclamationmark.triangle", tone: .warning)
             VStack(alignment: .leading, spacing: 8) {
@@ -184,7 +186,7 @@ private struct CaptureEndAllConfirmationView: View {
                 if collectionCount > 0 { Text("集めてコピー：集めた画像 \(collectionCount)枚") }
                 if hasCandidate { Text("撮り直し：確認中の新しい画像 1枚") }
                 Text("終了すると、これらの画像は元に戻せません。今コピーしているものは変わりません。")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(OneClipSecondary())
             }
             .font(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             HStack {
@@ -192,7 +194,7 @@ private struct CaptureEndAllConfirmationView: View {
                     .onKeyPress(.return) { kept(); return .handled }
                 Spacer()
                 Button("終了せずに戻る", action: kept).keyboardShortcut(.cancelAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(OneClipPrimary())
             }
             .buttonStyle(.bordered).oneClipActions()
         }
@@ -205,15 +207,15 @@ struct CaptureProblemView: View {
     @ObservedObject var coordinator: SingleCaptureCoordinator
     let interface: NativeCaptureInterface
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
             OneClipHeading(title: coordinator.problem?.title ?? "うまくいきませんでした",
                            systemName: "exclamationmark.triangle", tone: .warning)
             VStack(alignment: .leading, spacing: 14) {
                 Text(coordinator.problem?.message ?? "")
                     .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 if coordinator.hasRetainedImage {
-                    Label("撮った画像は、まだ残っています。「もう一度コピー」は同じ画像をコピーします（撮り直しはしません）。", systemImage: "photo")
-                        .font(.callout).foregroundStyle(.secondary)
+                    Label("画像は残っています。「もう一度コピー」で同じ画像を使います。", systemImage: "photo")
+                        .font(.callout).foregroundStyle(OneClipSecondary())
                         .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
                 }
                 if coordinator.problem?.clipboardMayHaveChanged == true {
@@ -227,12 +229,12 @@ struct CaptureProblemView: View {
                     Button("この画像を消す…", role: .destructive) { interface.closeProblem() }.disabled(coordinator.isWorking)
                     Spacer()
                     Button("もう一度コピー") { coordinator.retryCopy() }
-                        .buttonStyle(.borderedProminent).disabled(coordinator.isWorking)
+                        .buttonStyle(OneClipPrimary()).disabled(coordinator.isWorking)
                 } else {
                     Button("やめる") { coordinator.cancel() }
                     Spacer()
                     Button("範囲を選び直す") { coordinator.retrySelection() }
-                        .buttonStyle(.borderedProminent).disabled(coordinator.isWorking)
+                        .buttonStyle(OneClipPrimary()).disabled(coordinator.isWorking)
                 }
             }
             .oneClipActions()

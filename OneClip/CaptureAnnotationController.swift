@@ -194,7 +194,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
                     retainingExtraBytes: self.additionalRetainedBytes())
                 self.image = asset
                 trace.record(.annotationResultAdopted, mode: .annotation, phase: .capturing)
-                self.statusText = "モードを選ぶと中央に追加されます。ドラッグで動かし、コメントや囲みを調整できます。"
+                self.statusText = "画像を開きました。"
             } catch {
                 guard self.operationID == identifier, self.isOpen else { return }
                 self.statusText = "画像を開けませんでした。" + Self.failureText(error)

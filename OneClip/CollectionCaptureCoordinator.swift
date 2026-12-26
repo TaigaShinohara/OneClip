@@ -463,7 +463,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
                     } else {
                         self.assets.append(candidate); self.assetIDs.append(UUID())
                         self.contentRevision = UUID(); self.phase = .ready
-                        self.statusText = "画像を追加しました。完成画像を確認してからコピーできます"
+                        self.statusText = "画像を追加しました"
                             + self.firstLossWarningSuffix()
                     }
                     self.hasAdoptedSource = true
@@ -498,7 +498,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
             assets[pending.index] = pending.candidate
             pendingReplacement = nil; completed = nil
             contentRevision = UUID(); revision = UUID(); phase = .ready
-            statusText = "画像を差し替えました。完成画像を確認してからコピーできます"
+            statusText = "画像を差し替えました"
         } catch { statusText = errorMessage(error, fallback: "差し替えられませんでした。元の画像は残っています。もう一度試してください") }
     }
 
@@ -547,7 +547,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
         trackRetiringImage(assets[target.index].image)
         completed = nil; assets.remove(at: target.index); assetIDs.remove(at: target.index)
         revision = UUID(); contentRevision = UUID()
-        statusText = assets.isEmpty ? "まだ画像がありません。範囲を選んで追加できます" : "画像を削除しました。完成画像を確認してください"
+        statusText = assets.isEmpty ? "まだ画像がありません。範囲を選んで追加できます" : "画像を削除しました"
         return true
     }
 

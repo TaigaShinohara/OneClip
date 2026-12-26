@@ -44,7 +44,6 @@ struct ClipEditorView: View {
             } else {
                 ProgressView().frame(maxWidth: .infinity, minHeight: 64)
             }
-            Divider()
             HStack(spacing: 12) {
                 Text(controller.statusText)
                     .font(.callout)
@@ -63,7 +62,7 @@ struct ClipEditorView: View {
                     }
                     Button("保存してコピー") { controller.saveAndCopy() }
                         .keyboardShortcut("s", modifiers: .command)
-                        .buttonStyle(.borderedProminent).oneClipActions()
+                        .buttonStyle(OneClipPrimary()).oneClipActions()
                         .disabled(!controller.canEdit)
                         .help("編集した動画を別のファイルとして保存し、クリップボードへコピーします（⌘S）")
                 }
@@ -71,7 +70,7 @@ struct ClipEditorView: View {
         }
         .padding(.horizontal, 16).padding(.vertical, 12)
         .frame(minWidth: 620, minHeight: 440)
-        .background(Color(nsColor: .windowBackgroundColor))
+        .oneClipGround()
     }
 
     private func transport(_ timeline: ClipTimeline) -> some View {
@@ -100,7 +99,7 @@ struct ClipEditorView: View {
             Spacer()
             Text("元の録画 " + Self.time(timeline.sourceDuration))
                 .font(.caption)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(OneClipSecondary())
         }
         .buttonStyle(.borderless)
         .disabled(!controller.canEdit)
@@ -112,7 +111,7 @@ struct ClipEditorView: View {
                 .help("再生位置より前をカットします（I）")
             Button("ここを終点に") { controller.setEndAtPlayhead() }
                 .help("再生位置より後ろをカットします（O）")
-            Divider().frame(height: 18)
+            Spacer().frame(width: 12)
             Button("分割") { controller.splitAtPlayhead() }
                 .disabled(!controller.canSplit)
                 .help("再生位置で区間を二つに分けます（S）")

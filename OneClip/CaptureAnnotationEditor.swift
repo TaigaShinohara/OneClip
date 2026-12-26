@@ -35,19 +35,18 @@ struct CaptureAnnotationEditorView: View {
     @State private var showPrivacyNotice = false
     private static let zoomChoices = [25, 50, 75, 100, 150, 200, 400]
     @FocusState private var commentFocused: Bool
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
         VStack(spacing: 0) {
             toolbar
-            Divider()
             workspace
-            Divider()
             footer
         }
         .frame(minWidth: 740, minHeight: 480)
         .disabled(controller.interactionBlocked())
-        .background(Color(nsColor: .windowBackgroundColor))
+        .oneClipGround()
         .onChange(of: controller.pendingCommentPoint) { _, point in
             if point != nil { commentFocused = true }
         }
@@ -62,7 +61,7 @@ struct CaptureAnnotationEditorView: View {
                 toolGroup.labelStyle(.titleAndIcon)
                 toolGroup.labelStyle(.iconOnly)
             }
-            Divider().frame(height: 20).padding(.horizontal, 4)
+            Spacer().frame(width: 12)
             colorPalette
             Spacer(minLength: 12)
             Button { controller.undo(); controller.requestCanvasFocus() } label: { Image(systemName: "arrow.uturn.backward") }
@@ -102,16 +101,13 @@ struct CaptureAnnotationEditorView: View {
     private func toolLabel(_ title: String, symbol: String, selected: Bool) -> some View {
         Label(title, systemImage: symbol)
             .font(.callout.weight(.medium))
+            .foregroundStyle(selected ? scheme.yohaku.onAccent : scheme.yohaku.ink)
             .padding(.horizontal, 8)
             .frame(minWidth: 32, minHeight: 30)
             .contentShape(Rectangle())
             .background {
-                RoundedRectangle(cornerRadius: 8, style: .continuous)
-                    .fill(Color.accentColor.opacity(0.12))
-                    .overlay {
-                        RoundedRectangle(cornerRadius: 8, style: .continuous)
-                            .strokeBorder(Color.primary.opacity(0.5))
-                    }
+                Capsule()
+                    .fill(scheme.yohaku.accent)
                     .opacity(selected ? 1 : 0)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: selected)
             }
@@ -139,7 +135,7 @@ struct CaptureAnnotationEditorView: View {
             Circle().fill(Color(cgColor: color.cgColor)).frame(width: 18, height: 18)
             Circle().strokeBorder(Color.gray.opacity(0.5), lineWidth: 1).frame(width: 18, height: 18)
             if selected {
-                Circle().strokeBorder(Color.accentColor, lineWidth: 2.5).frame(width: 24, height: 24)
+                Circle().strokeBorder(Color.primary, lineWidth: 2.5).frame(width: 24, height: 24)
             }
         }
         .frame(width: 24, height: 24)
@@ -214,12 +210,11 @@ struct CaptureAnnotationEditorView: View {
                     VStack(spacing: 12) {
                         if controller.isWorking || controller.isOpen { ProgressView() }
                         Text(controller.isOpen ? "画像を準備しています…" : "編集する画像はありません")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(OneClipSecondary())
                     }
                 }
             }
             .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
-            Divider()
             inspector.frame(width: 224).padding(12)
         }
     }
@@ -239,14 +234,14 @@ struct CaptureAnnotationEditorView: View {
                 if canEditComment {
                     VStack(alignment: .leading, spacing: 6) {
                         Text("コメント").font(.headline)
-                        Text(commentHelp).font(.callout).foregroundStyle(.secondary)
+                        Text(commentHelp).font(.callout).foregroundStyle(OneClipSecondary())
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     TextEditor(text: $controller.commentDraft)
                         .font(.body).focused($commentFocused)
                         .frame(minHeight: 136, maxHeight: 180).padding(6)
                         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(.primary.opacity(0.16)))
+                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(scheme.yohaku.controlBorder))
                         .disabled(!canEditComment || controller.isWorking)
                         .accessibilityLabel("画像に付けるコメント")
                         .onExitCommand {
@@ -267,7 +262,7 @@ struct CaptureAnnotationEditorView: View {
                             }
                             .frame(maxWidth: .infinity)
                         }
-                            .buttonStyle(.borderedProminent)
+                            .buttonStyle(OneClipPrimary())
                             .controlSize(.large)
                             .keyboardShortcut(.return, modifiers: .control)
                             .help("コメントを適用（⌘Return または ⌃Return）")
@@ -300,7 +295,7 @@ struct CaptureAnnotationEditorView: View {
                     Text(selected.kind == .rectangle
                          ? "四隅でサイズ変更。ドラッグか矢印キーで移動。パレットで色を変更。Deleteで削除、⌘Zで元に戻す。"
                          : "ドラッグか矢印キーで移動。パレットで色を変更。Deleteで削除、⌘Zで元に戻す。")
-                        .font(.caption).foregroundStyle(.secondary)
+                        .font(.caption).foregroundStyle(OneClipSecondary())
                         .fixedSize(horizontal: false, vertical: true)
                     Button("選択した注釈を削除", role: .destructive) {
                         controller.deleteSelected()
@@ -309,15 +304,13 @@ struct CaptureAnnotationEditorView: View {
                         .disabled(controller.isWorking)
                 } else if !canEditComment {
                     if controller.crop != nil { cropAppliedPanel }
-                    Text(toolHelp).font(.callout).foregroundStyle(.secondary)
+                    Text(toolHelp).font(.callout).foregroundStyle(OneClipSecondary())
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let image = controller.image {
-                    Divider()
                     keyboardActions
-                    Divider()
                     Text(sizeText(image))
-                        .font(.caption.monospacedDigit()).foregroundStyle(.secondary)
+                        .font(.caption.monospacedDigit()).foregroundStyle(OneClipSecondary())
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
@@ -334,8 +327,8 @@ struct CaptureAnnotationEditorView: View {
     private var cropPanel: some View {
         VStack(alignment: .leading, spacing: 10) {
             Label("トリミング中", systemImage: "crop").font(.headline)
-            Text("枠の角や辺をドラッグして範囲を調整します。内側をドラッグすると移動します。")
-                .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+            Text("角や辺をドラッグしてサイズ変更、内側をドラッグして移動。")
+                .font(.callout).foregroundStyle(OneClipSecondary()).fixedSize(horizontal: false, vertical: true)
             if let size = controller.cropDraftPixelSize {
                 Text("\(Int(size.width)) × \(Int(size.height)) px")
                     .font(.callout.monospacedDigit())
@@ -345,7 +338,7 @@ struct CaptureAnnotationEditorView: View {
                     Text("適用"); Spacer(minLength: 0); keyCap("↩").accessibilityHidden(true)
                 }.frame(maxWidth: .infinity)
             }
-            .buttonStyle(.borderedProminent).controlSize(.large)
+            .buttonStyle(OneClipPrimary()).controlSize(.large)
             .help("この範囲に切り抜く（Return）")
             Button("取り消す") { controller.cancelCrop() }
                 .help("トリミングの調整をやめる（Esc）")
@@ -356,7 +349,7 @@ struct CaptureAnnotationEditorView: View {
         VStack(alignment: .leading, spacing: 6) {
             Label("トリミング済み", systemImage: "crop").font(.callout.weight(.medium))
             Text("暗い部分は保存・コピーされません。元に戻す（⌘Z）でも戻せます。")
-                .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                .font(.caption).foregroundStyle(OneClipSecondary()).fixedSize(horizontal: false, vertical: true)
             Button("トリミングを解除") { controller.resetCrop() }
                 .disabled(controller.isWorking)
         }
@@ -366,8 +359,8 @@ struct CaptureAnnotationEditorView: View {
         Text(symbol)
             .font(.callout.weight(.semibold))
             .frame(minWidth: 20, minHeight: 18)
-            .background(.white.opacity(0.22), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
-            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(.white.opacity(0.45)))
+            .background(scheme.yohaku.onAccent.opacity(0.18), in: RoundedRectangle(cornerRadius: 4, style: .continuous))
+            .overlay(RoundedRectangle(cornerRadius: 4, style: .continuous).strokeBorder(scheme.yohaku.onAccent.opacity(0.45)))
     }
 
     private var keyboardActions: some View {
@@ -391,10 +384,10 @@ struct CaptureAnnotationEditorView: View {
     private var toolHelp: String {
         switch controller.tool {
         case .comment: return "中央に吹き出しを置きました。画像上の別の場所をクリックして位置を変えることもできます。"
-        case .rectangle: return "中央に四角囲みを置きました。枠の移動・四隅のドラッグで大きさ変更、または画像上のドラッグで新しく描けます。"
+        case .rectangle: return "中央の枠はドラッグで移動、四隅でサイズ変更。画像上をドラッグすると新しい枠を描けます。"
         case .freehand: return "画像の上をドラッグして手書きで囲みます。"
-        case .number: return "中央に番号を置きました。ドラッグで動かすか、画像上の別の場所をクリックして配置できます。"
-        case nil: return "ツールを選ぶと中央に追加されます。注釈をクリックして移動・削除でき、四角囲みは四隅で大きさ変更、吹き出しは先端も動かせます。"
+        case .number: return "中央の番号はドラッグで移動、クリックで配置できます。"
+        case nil: return "ツールで中央に注釈を追加。選択すると移動・削除できます。四角囲みは四隅でサイズを変え、吹き出しは先端も動かせます。"
         }
     }
 
@@ -432,7 +425,7 @@ struct CaptureAnnotationEditorView: View {
             if controller.isWorking { ProgressView().controlSize(.small) }
             Button("閉じる") { _ = controller.requestClose() }.disabled(controller.isWorking)
             Button("保存してコピー") { controller.saveAndCopy() }
-                .buttonStyle(.borderedProminent).oneClipActions().disabled(!controller.canExport || controller.isWorking)
+                .buttonStyle(OneClipPrimary()).oneClipActions().disabled(!controller.canExport || controller.isWorking)
                 .keyboardShortcut("s", modifiers: .command)
                 .help("注釈を焼き込んだPNGを別に保存してコピーします（⌘S）。原本は残ります。")
         }

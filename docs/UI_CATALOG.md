@@ -1,7 +1,7 @@
 # UIカタログ：OneClip
 
 - 最終更新：2026-12-26
-- アート方針：`docs/ART_DIRECTION.md` の版 1.3 に準拠
+- アート方針：`docs/ART_DIRECTION.md` の版 1.4 に準拠
 
 ## パーツ一覧
 
@@ -10,12 +10,13 @@
 | `OneClipTone` | 色の役割定義（`single`, `collection`, `neutral`, `warning`） | `OneClip/OneClipStyle.swift` | 使用中 |
 | `OneClipBadge` | モードや注意を示す背景なしの記号 | `OneClip/OneClipStyle.swift` | 使用中 |
 | `OneClipHeading` | バッジ＋見出し＋サブタイトルの画面ヘッダー | `OneClip/OneClipStyle.swift` | 使用中 |
-| `OneClipCard` (`.oneClipCard()`) | 連続角丸 14pt の標準カードコンテナ | `OneClip/OneClipStyle.swift` | 使用中 |
-| `OneClipWindow` (`.oneClipWindow()`) | 余白 24pt の標準ウィンドウコンテナ | `OneClip/OneClipStyle.swift` | 使用中 |
-| `.oneClipActions()` | 主操作の大きさ・角丸・色を統一 | `OneClip/OneClipStyle.swift` | 使用中 |
+| `.oneClipCard()` | 角丸20ptの主役の面 | `OneClip/OneClipStyle.swift` | 使用中 |
+| `.oneClipWindow()` | 左右20pt・上下24pt の標準ウィンドウコンテナ | `OneClip/OneClipStyle.swift` | 使用中 |
+| `.oneClipRow()` | 高さ50pt以上、影のない設定行 | `OneClip/OneClipStyle.swift` | 使用中 |
+| `OneClipPrimary` / `.oneClipActions()` | 主操作の大きさ・角丸・色を統一 | `OneClip/OneClipStyle.swift` | 使用中 |
 | `CaptureDataNotice` | 保存先とクリップボード扱いの共通注記 | `OneClip/CaptureGuides.swift` | 使用中 |
 | `ShortcutKeycaps` | ショートカットキーのキートップ表示 | `OneClip/CaptureSettings.swift` | 使用中 |
-| `AppUpdateSettingsSection` | 設定画面内の手動アップデート確認セクション | `OneClip/AppUpdateViews.swift` | 使用中（`.oneClipCard()` へ統一） |
+| `AppUpdateSettingsSection` | 設定画面内の手動アップデート確認セクション | `OneClip/AppUpdateViews.swift` | 使用中（`.oneClipRow()` へ統一） |
 | `CaptureResultView` | 撮影後の右下の小窓（縮小画像） | `OneClip/CaptureResultController.swift` | 使用中（`.continuous` 角丸・高コントラスト対応へ統一） |
 | `CollectionPanelView` | 集めてコピー（1〜4枚）の編集・合成パネル | `OneClip/CollectionPanel.swift` | 使用中 |
 | `CaptureAnnotationEditorView` | コメント・囲み・番号の注釈エディタ | `OneClip/CaptureAnnotationEditor.swift` | 使用中 |
@@ -38,9 +39,9 @@
 - 狙い：単発（`single`）とまとめ（`collection`）を即座に区別し、静かで明晰な印象を与える。
 - アート方針との対応：「3. 色の性格」「4. 形の言語（アイコンのタッチ）」「5. 文字と密度」。
 
-### `OneClipCard` (`.oneClipCard()`) / `OneClipWindow` (`.oneClipWindow()`)
+### `.oneClipCard()` / `.oneClipWindow()`
 - 役割：画面と情報グループの余白・角丸・背景・境界線を統一する。
-- 使う場面：設定画面、使い方案内、権限・確認ダイアログなどの標準ウィンドウとカード。
+- 使う場面：使い方案内、権限・確認ダイアログなどの標準ウィンドウとカード。
 - 使わない場面：小窓（`CaptureResultView`）や注釈エディタなど、作業領域が主役の専用ウィンドウ。
 - 状態：通常 ／ 高コントラスト（`colorSchemeContrast == .increased` で境界線を強調）。
 - 狙い：面と余白で自然に情報を区切り、認知負荷を下げる。
