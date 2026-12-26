@@ -230,9 +230,9 @@ struct CollectionConfirmationView: View {
                     .onKeyPress(.return) { onKeep(); return .handled }
                 Spacer(minLength: 8)
                 Button(keepTitle, action: onKeep)
-                    .buttonStyle(.borderedProminent).keyboardShortcut(.defaultAction)
+                    .buttonStyle(OneClipPrimary()).keyboardShortcut(.defaultAction)
             }
-            .buttonStyle(.bordered).oneClipActions(.collection)
+            .buttonStyle(.bordered).oneClipActions()
         }
         .oneClipWindow().frame(width: 440)
         .fixedSize(horizontal: false, vertical: true)
@@ -260,11 +260,13 @@ struct CollectionPanelView: View {
         }
         .pickerStyle(.menu).labelsHidden().fixedSize()
     }
-    private var hasStatus: Bool { !coordinator.latestResultText.isEmpty }
+    private var hasStatus: Bool {
+        !coordinator.latestResultText.isEmpty && coordinator.latestResultText != coordinator.contentStatusText
+    }
     private var comparisonID: UUID? { coordinator.pendingReplacement?.id }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 16) {
+        VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
             header
             if let notice = coordinator.invalidationNotice {
                 invalidationContent(notice)
@@ -327,7 +329,7 @@ struct CollectionPanelView: View {
                     if hasStatus { statusNotice }
                     details
                 }
-                .padding(2)
+                .padding(.horizontal, 4).padding(.vertical, 8)
                 .frame(maxWidth: .infinity, alignment: .leading)
                 .id("collection-top")
             }
@@ -381,23 +383,23 @@ struct CollectionPanelView: View {
                     Text(notice).font(.callout).lineSpacing(4)
                         .fixedSize(horizontal: false, vertical: true)
                     Text("もう一度、範囲を選んで集めてください。")
-                        .font(.callout).foregroundStyle(.secondary)
+                        .font(.callout).foregroundStyle(OneClipSecondary())
                         .fixedSize(horizontal: false, vertical: true)
                 }
-                .oneClipCard(padding: 16)
+                .oneClipCard()
             }
             HStack {
                 Button("閉じる") { CollectionPanelController.shared.closePanel() }
                 Spacer(minLength: 0)
                 Button("最初から集める") { coordinator.beginNewSession() }
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(OneClipPrimary())
             }
-            .oneClipActions(.collection)
+            .oneClipActions()
         }
     }
 
     private var assetList: some View {
-        VStack(alignment: .leading, spacing: 8) {
+        VStack(alignment: .leading, spacing: 20) {
             ForEach(coordinator.items) { item in
                 HStack(spacing: 12) {
                     CollectionSourceImage(image: item.image, securityTrace: coordinator.securityTrace)
@@ -406,10 +408,10 @@ struct CollectionPanelView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("\(item.index + 1)枚目の画像").font(.body.weight(.semibold))
                         Text("\(item.width) × \(item.height) px")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(OneClipSecondary())
                         DisclosureGroup("詳細") {
                             Text("\(Double(item.width) / item.scale, specifier: "%g") × \(Double(item.height) / item.scale, specifier: "%g") pt・\(item.scale, specifier: "%g")倍")
-                                .font(.caption).foregroundStyle(.secondary)
+                                .font(.caption).foregroundStyle(OneClipSecondary())
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                         .font(.caption)
@@ -431,7 +433,6 @@ struct CollectionPanelView: View {
                     }
                 }
                 .disabled(!coordinator.canEdit)
-                if item.index < coordinator.assets.count - 1 { Divider() }
             }
             if coordinator.assets.isEmpty {
                 HStack(spacing: 14) {
@@ -447,13 +448,13 @@ struct CollectionPanelView: View {
 
     private func previewCard(plan: M0CompositionPlan, availableHeight: CGFloat) -> some View {
         let height = expanded
-            ? max(150, availableHeight - (hasStatus ? 120 : 80))
+            ? max(150, availableHeight - (hasStatus ? 144 : 104))
             : min(320, max(150, availableHeight * 0.44))
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
                     Text("コピーする画像").font(.callout.weight(.semibold))
-                    Text("\(plan.width) × \(plan.height) px").font(.caption).foregroundStyle(.secondary)
+                    Text("\(plan.width) × \(plan.height) px").font(.caption).foregroundStyle(OneClipSecondary())
                 }
                 Spacer(minLength: 6)
                 if expanded {
@@ -491,7 +492,7 @@ struct CollectionPanelView: View {
                     return previewActions.pan(command) ? .handled : .ignored
                 }
         }
-        .oneClipCard(padding: 12)
+        .oneClipCard()
     }
 
     private var replacementContent: some View {
@@ -503,7 +504,7 @@ struct CollectionPanelView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("\(pending.index + 1)枚目の撮り直しを確認").font(.headline)
                         Text("差し替えるまで、今の画像は変わりません。")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(OneClipSecondary())
                         Picker("比較する画像", selection: $coordinator.replacementShowsCandidate) {
                             Text("今の画像").tag(false)
                             Text("撮り直した画像").tag(true)
@@ -535,12 +536,12 @@ struct CollectionPanelView: View {
                                 return replacementActions.pan(command) ? .handled : .ignored
                             }
                         Text(coordinator.replacementZoomPercent.map { "\($0)%：100%は画像1pxを画面1pxで表示。矢印で移動、Homeで先頭" } ?? "全体：表示だけを縮小。採用する画像の画素数は変わりません")
-                            .font(.caption).foregroundStyle(.secondary)
+                            .font(.caption).foregroundStyle(OneClipSecondary())
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    .oneClipCard(padding: 12)
-                    Text("2つを切り替えて見比べて、下のボタンで選んでください。Escで今の画像を残します。")
-                        .font(.caption).foregroundStyle(.secondary)
+                    .oneClipCard()
+                    Text("画像を切り替えて比較できます。Esc で今の画像を残します。")
+                        .font(.caption).foregroundStyle(OneClipSecondary())
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 VStack(alignment: .leading, spacing: 10) {
@@ -552,7 +553,7 @@ struct CollectionPanelView: View {
                         Button("撮り直した画像に差し替える") {
                             coordinator.acceptReplacement(id: pending.id)
                         }
-                        .buttonStyle(.borderedProminent)
+                        .buttonStyle(OneClipPrimary())
                         .focused($focusedAction, equals: "adopt-replacement")
                         .onKeyPress(.return) { .handled }
                         .disabled(coordinator.isWorking || interface.collectionCopyBlocked || coordinator.externalOperationBlocked())
@@ -561,17 +562,16 @@ struct CollectionPanelView: View {
                         .focused($focusedAction, equals: "retry-replacement")
                         .disabled(coordinator.isWorking || interface.collectionCopyBlocked || coordinator.externalOperationBlocked())
                 }
-                .oneClipActions(.collection)
+                .oneClipActions()
             }
         }
     }
 
     private var actionFooter: some View {
         VStack(alignment: .leading, spacing: 8) {
-            Divider()
             if !expanded && coordinator.assets.count == 4 {
-                Text("画像は4枚までです。追加するには、どれかを削除するか撮り直してください。")
-                    .font(.caption).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                Text("上限の4枚です。削除または撮り直しができます。")
+                    .font(.caption).foregroundStyle(OneClipSecondary()).fixedSize(horizontal: false, vertical: true)
             }
             HStack(spacing: 12) {
                 if coordinator.isWorking {
@@ -606,14 +606,14 @@ struct CollectionPanelView: View {
                 Spacer(minLength: 8)
                 Button("コピー") { coordinator.copy() }
                     .disabled(!coordinator.canCopy)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(OneClipPrimary())
                     .focused($focusedAction, equals: "copy")
                     .onKeyPress(.return) {
                         guard !expanded, coordinator.canCopy else { return .handled }
                         coordinator.copy(); return .handled
                     }
             }
-            .oneClipActions(.collection)
+            .oneClipActions()
         }
         .fixedSize(horizontal: false, vertical: true)
     }

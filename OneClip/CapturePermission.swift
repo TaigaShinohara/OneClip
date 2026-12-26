@@ -182,32 +182,32 @@ private struct CapturePermissionContent: View {
     private var needsSettings: Bool { status == .requestUnconfirmed || status == .noLongerAvailable }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
             OneClipHeading(title: "画面収録の許可", subtitle: purpose.subtitle,
                            systemName: purpose.systemName, tone: tone)
             VStack(alignment: .leading, spacing: 12) {
                 Text(message).lineSpacing(4).fixedSize(horizontal: false, vertical: true)
                 Label(purpose.storageNote, systemImage: "lock")
-                    .font(.callout).foregroundStyle(.secondary)
+                    .font(.callout).foregroundStyle(OneClipSecondary())
             }
             .oneClipCard()
             if simulated {
                 Text("試験用の画面です。許可の要求と確認は見せかけで、macOSの設定は変わりません。")
-                    .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                    .font(.callout).foregroundStyle(OneClipSecondary()).fixedSize(horizontal: false, vertical: true)
             }
             DisclosureGroup("許可したのに進めない時は", isExpanded: $showsHelp) {
                 VStack(alignment: .leading, spacing: 12) {
                     Text("「システム設定」→「プライバシーとセキュリティ」→「画面収録」を開き、OneClipがオンになっているか確認してください。")
                         .fixedSize(horizontal: false, vertical: true)
                     Text("下のボタンで開けない時は、上の順に自分で開いてください。macOSから「OneClipを終了して開き直してください」と表示された時だけ、その通りにしてください。")
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(OneClipSecondary()).fixedSize(horizontal: false, vertical: true)
                     if !simulated && !needsSettings {
                         Button("画面収録の設定を開く", action: openSettings)
                     }
                     if needsSettings { Button("もう一度、許可の画面を表示", action: requested) }
                     Button("許可を確認", action: checked)
                     Text(purpose.returnNote)
-                        .foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
+                        .foregroundStyle(OneClipSecondary()).fixedSize(horizontal: false, vertical: true)
                 }
                 .font(.callout).lineSpacing(3).padding(.top, 10)
             }
@@ -216,15 +216,15 @@ private struct CapturePermissionContent: View {
                 Button("やめる", action: cancelled).keyboardShortcut(.cancelAction)
                 Spacer()
                 if status == .granted {
-                    Button("範囲を選ぶ", action: selected).buttonStyle(.borderedProminent)
+                    Button("範囲を選ぶ", action: selected).buttonStyle(OneClipPrimary())
                 } else if needsSettings {
-                    Button("画面収録の設定を開く", action: openSettings).buttonStyle(.borderedProminent)
+                    Button("画面収録の設定を開く", action: openSettings).buttonStyle(OneClipPrimary())
                         .disabled(simulated)
                 } else {
-                    Button("許可の画面を表示", action: requested).buttonStyle(.borderedProminent)
+                    Button("許可の画面を表示", action: requested).buttonStyle(OneClipPrimary())
                 }
             }
-            .oneClipActions(tone)
+            .oneClipActions()
         }
         .oneClipWindow().frame(width: 460, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)

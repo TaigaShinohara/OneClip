@@ -14,9 +14,9 @@ struct AppUpdateSettingsSection: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("アップデート").font(.headline)
-                    Text("現在のバージョン：\(updates.currentVersion.displayText)")
-                        .font(.callout).foregroundStyle(.secondary)
+                    Text("アップデート").font(.title3.bold())
+                    Text("バージョン \(updates.currentVersion.displayText)")
+                        .font(.callout).foregroundStyle(OneClipSecondary())
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 Spacer(minLength: 0)
@@ -25,7 +25,7 @@ struct AppUpdateSettingsSection: View {
                     .disabled(!updates.canCheckForUpdates)
             }
             if let reason = updates.checkBlockReason {
-                Text(reason).font(.callout).foregroundStyle(.secondary)
+                Text(reason).font(.callout).foregroundStyle(OneClipSecondary())
             } else if updates.statusText != AppUpdateSessionState.initialStatusText {
                 Text(updates.statusText)
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
@@ -41,16 +41,15 @@ struct AppUpdateSettingsSection: View {
             DisclosureGroup("更新について", isExpanded: $showsDetails) {
                 VStack(alignment: .leading, spacing: 10) {
                     Text("ボタンを押したときだけ更新を確認します。保存した画像やクリップボードの内容は送信しません。")
-                    Divider()
                     Text("開発版を含めて確認できます。古い公開版へは自動で戻しません。")
                     Button("開発版を確認…") { updates.checkForUpdates(channel: .development) }
                         .disabled(!updates.canCheckForUpdates)
                 }
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(OneClipSecondary())
                 .fixedSize(horizontal: false, vertical: true)
                 .padding(.top, 8)
             }
         }
-        .oneClipCard()
+        .oneClipRow()
     }
 }

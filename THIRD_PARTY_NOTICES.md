@@ -142,3 +142,7 @@ STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING
 IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
 POSSIBILITY OF SUCH DAMAGE.
 ```
+
+## Yohaku UI Design 1.1.0
+
+`OneClip/YohakuTokens.swift` comes from [Yohaku UI Design](https://github.com/TaigaShinohara/yohaku-ui-design-skill). Copyright (c) 2026 TaigaShinohara. Distributed under the [MIT License](LICENSE).

@@ -92,32 +92,30 @@ extension NativeCaptureInterface {
 private struct CaptureGuideInstructions: View {
     let collection: Bool
     @Environment(\.colorScheme) private var colorScheme
-    private var tone: OneClipTone { collection ? .collection : .single }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 18) {
             guideStep(symbol: collection ? "1.circle" : "cursorarrow", title: collection ? "必要な所を、4枚まで集める" : "ドラッグで範囲を囲む",
                       message: collection
-                        ? "範囲を選ぶと、1枚ずつ集まります。ほかのアプリを操作しながら集められます。"
+                        ? "ほかのアプリを操作しながら、1枚ずつ選べます。"
                         : "囲んで指を離すと、コピーして保存します。")
-            Divider()
             guideStep(symbol: collection ? "doc.on.clipboard" : "keyboard", title: collection ? "確認して、コピー" : "矢印のキーでも選べます",
                       message: collection
-                        ? "集めている間はコピーされません。できあがりを確認して、最後に「コピー」を押します。"
-                        : "矢印のキーで動かし、Shiftを押しながら矢印で大きさを変えます。Enterで決定、Escで取り消せます。")
+                        ? "「コピー」を押すまでクリップボードは変わりません。"
+                        : "矢印で移動、Shift＋矢印でサイズ変更。Enter で決定、Esc で取消。")
         }
         .oneClipCard()
         VStack(alignment: .leading, spacing: 8) {
             if collection {
                 Text("集めた画像は、スリープ・ロック・ユーザーの切り替え・画面の接続の変更で消えます。コピー後に保存した画像は残ります。")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(OneClipSecondary())
             } else {
                 Label("決定すると、今コピーしているものが画像に置き換わります。", systemImage: "doc.on.clipboard")
                 Text("必要な場合だけ、画面収録の許可をお願いします。")
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(OneClipSecondary())
             }
             Text("撮った画像はこのMacに自動で保存され、アプリを終了しても残ります。")
-                .foregroundStyle(.secondary)
+                .foregroundStyle(OneClipSecondary())
         }
         .font(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
     }
@@ -125,11 +123,11 @@ private struct CaptureGuideInstructions: View {
     private func guideStep(symbol: String, title: String, message: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: symbol).font(.system(size: 18, weight: .medium))
-                .foregroundStyle(tone.color(for: colorScheme)).frame(width: 24, height: 24)
+                .foregroundStyle(colorScheme.yohaku.ink).frame(width: 24, height: 24)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 6) {
                 Text(title).font(.headline)
-                Text(message).font(.callout).foregroundStyle(.secondary)
+                Text(message).font(.callout).foregroundStyle(OneClipSecondary())
                     .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -169,7 +167,7 @@ struct CaptureDataNotice: View {
                 Link("プライバシーポリシー", destination: URL(string: "https://github.com/TaigaShinohara/OneClip/blob/main/PRIVACY.md")!)
                     .disabled(isActionDisabled)
             }
-            .foregroundStyle(.secondary).lineSpacing(3)
+            .foregroundStyle(OneClipSecondary()).lineSpacing(3)
             .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
         }
         .font(.callout)
@@ -184,7 +182,7 @@ struct CaptureGuideView: View {
     private var tone: OneClipTone { collection ? .collection : .single }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
+        VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
             OneClipHeading(title: collection ? "集めてコピー" : "範囲をコピー",
                            systemName: collection ? "square.stack" : "viewfinder", tone: tone)
             CaptureGuideInstructions(collection: collection)
@@ -192,9 +190,9 @@ struct CaptureGuideView: View {
                 Button("やめる", action: cancelled).keyboardShortcut(.cancelAction)
                 Spacer()
                 Button(collection ? "最初の範囲を選ぶ" : "範囲を選ぶ", action: started)
-                    .keyboardShortcut(.defaultAction).buttonStyle(.borderedProminent)
+                    .keyboardShortcut(.defaultAction).buttonStyle(OneClipPrimary())
             }
-            .oneClipActions(tone)
+            .oneClipActions()
         }
         .oneClipWindow().frame(width: 500, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
@@ -250,11 +248,11 @@ struct CaptureUsageGuideView: View {
                     if collection {
                         Text("撮った順に並んだ画像を確認し、「コピー」を押します。")
                     }
-                    Label("コメントや記号は右下の小窓から追加できます。閉じた後はメニューの「最新の画像にコメント・記号を追加…」を選びます。", systemImage: "text.bubble")
-                        .foregroundStyle(.secondary)
+                    Label("コメントや記号は右下の小窓から追加できます。閉じた後はメニューの「最新の画像にコメント・記号を追加…」から。", systemImage: "text.bubble")
+                        .foregroundStyle(OneClipSecondary())
                     if !collection && UnreleasedFeatures.isVisible {
                         Label("「範囲を録画…」は停止後の編集画面でカット・分割して保存できます。", systemImage: "record.circle")
-                            .foregroundStyle(.secondary)
+                            .foregroundStyle(OneClipSecondary())
                     }
                 }
                 .font(.callout)
@@ -275,18 +273,15 @@ struct CaptureUsageGuideView: View {
             }
 
             VStack(alignment: .leading, spacing: 10) {
-                Divider()
                 DisclosureGroup(collection ? "集めた画像の扱い" : "キーボードでの操作",
                                 isExpanded: $showsOperationDetails) {
                     operationDetails.padding(.top, 8)
                 }
-                Divider()
                 CaptureDataNotice(title: "保存と許可の詳しい説明", includesPermissionNotice: true,
                                   contentSizeChanged: contentSizeChanged)
             }
             .font(.callout)
 
-            Divider()
 
             HStack(alignment: .center, spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
@@ -297,9 +292,9 @@ struct CaptureUsageGuideView: View {
                 Spacer(minLength: 0)
                 Button("わかりました") { closed(viewedModes.union([collection])) }
                     .keyboardShortcut(.defaultAction)
-                    .buttonStyle(.borderedProminent)
+                    .buttonStyle(OneClipPrimary())
             }
-            .oneClipActions(activeTone)
+            .oneClipActions()
         }
         .oneClipWindow().frame(width: 500, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
@@ -313,7 +308,7 @@ struct CaptureUsageGuideView: View {
     private func noticeRow(systemName: String, text: String) -> some View {
         HStack(alignment: .top, spacing: 10) {
             Image(systemName: systemName)
-                .foregroundStyle(.secondary)
+                .foregroundStyle(OneClipSecondary())
                 .frame(width: 18, alignment: .center)
                 .padding(.top, 2)
                 .accessibilityHidden(true)
@@ -337,7 +332,7 @@ struct CaptureUsageGuideView: View {
                 Text("スリープ・ロック・ユーザーの切り替え・ディスプレイの接続や設定の変更があると、集めた画像は消えます（安全のため、画面の内容を残さない仕組みです）。コピーして保存した画像は残ります。")
             }
         }
-        .font(.callout).foregroundStyle(.secondary).lineSpacing(3)
+        .font(.callout).foregroundStyle(OneClipSecondary()).lineSpacing(3)
         .fixedSize(horizontal: false, vertical: true)
     }
 }
@@ -347,7 +342,7 @@ private struct CaptureUsageDiagram: View {
     let collection: Bool
     @Environment(\.colorScheme) private var colorScheme
     @Environment(\.colorSchemeContrast) private var contrast
-    private var accent: Color { (collection ? OneClipTone.collection : .single).color(for: colorScheme) }
+    private var accent: Color { colorScheme.yohaku.ink }
     private var outline: Color { .primary.opacity(contrast == .increased ? 0.65 : 0.25) }
 
     var body: some View {
@@ -388,7 +383,7 @@ private struct CaptureUsageDiagram: View {
             }
 
             Image(systemName: "arrow.right").font(.system(size: 18, weight: .medium))
-                .foregroundStyle(.secondary)
+                .foregroundStyle(OneClipSecondary())
 
             ZStack {
                 Image(systemName: "clipboard").font(.system(size: 66, weight: .ultraLight))

@@ -748,10 +748,11 @@ private struct CaptureResultView: View {
     let close: () -> Void
     let retry: () -> Void
     let discard: () -> Void
+    @Environment(\.colorScheme) private var scheme
     @Environment(\.colorSchemeContrast) private var contrast
 
     var body: some View {
-        VStack(spacing: 10) {
+        VStack(spacing: 12) {
             HStack(alignment: .top) {
                 if saving {
                     ProgressView().controlSize(.small)
@@ -798,16 +799,17 @@ private struct CaptureResultView: View {
                         .controlSize(.small).disabled(saving)
                         .help("画像をコピーして投稿画面を開きます。⌘Vで貼り付けて投稿してください")
                 } else {
-                    Text("閉じた後もメニューから編集できます")
-                        .font(.caption).foregroundStyle(.secondary)
+                    Text("後からメニューでも編集できます")
+                        .font(.caption).foregroundStyle(OneClipSecondary())
                 }
             }
         }
         .onHover(perform: hoverChanged)
-        .padding(12).frame(width: 296)
+        .padding(16).frame(width: 296)
         .fixedSize(horizontal: false, vertical: true)
-        .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 14, style: .continuous))
-        .overlay(RoundedRectangle(cornerRadius: 14, style: .continuous).strokeBorder(.primary.opacity(contrast == .increased ? 0.45 : 0.12)))
+        .tint(scheme.yohaku.accent)
+        .background(scheme.yohaku.surface, in: RoundedRectangle(cornerRadius: YohakuDimens.cardRadius, style: .continuous))
+        .overlay(RoundedRectangle(cornerRadius: YohakuDimens.cardRadius, style: .continuous).strokeBorder(contrast == .increased ? scheme.yohaku.controlBorder : scheme.yohaku.hairline))
     }
 }
 

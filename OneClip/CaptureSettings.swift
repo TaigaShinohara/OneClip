@@ -175,58 +175,54 @@ private struct CaptureSettingsView: View {
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
-                VStack(alignment: .leading, spacing: 16) {
+                VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
                     header
                     if keys.hasPendingCleanup { cleanupNotice }
                     VStack(alignment: .leading, spacing: 12) {
                         ForEach(visibleRoles) { keyRole in
-                            if keyRole != visibleRoles.first { Divider() }
-                            shortcutRow(for: keyRole)
+                            shortcutRow(for: keyRole).oneClipRow()
                         }
                         if keys.settingsInteractionBlocked {
                             Text("キーの設定を決定するか取り消すと、撮影できるようになります。")
-                                .font(.callout).foregroundStyle(.secondary)
+                                .font(.callout).foregroundStyle(OneClipSecondary())
                         }
-                        Divider()
-                        shortcutHelp
+                        shortcutHelp.padding(.horizontal, 4)
                     }
-                    .oneClipCard()
 
                     VStack(alignment: .leading, spacing: 16) {
-                        resultPopupSection.disabled(editingShortcut)
+                        resultPopupSection.oneClipRow().disabled(editingShortcut)
                         if UnreleasedFeatures.isVisible {
-                            Divider()
-                            postDestinations.disabled(editingShortcut)
+                            postDestinations.oneClipRow().disabled(editingShortcut)
                         }
-                        Divider()
                         VStack(alignment: .leading, spacing: 8) {
                             HStack {
-                                Text("保存先").font(.headline)
+                                Text("保存先").font(.title3.bold())
                                 Spacer()
                                 Button("保存フォルダを開く", systemImage: "folder") {
                                     CaptureResultController.shared.openFolder()
                                 }
                                 .disabled(editingShortcut)
                             }
-                            Text("撮った画像はこのMacに自動で保存します。自動では消えません。")
-                                .font(.callout).foregroundStyle(.secondary)
+                            Text("画像はこのMacに自動保存され、自動では消えません。")
+                                .font(.callout).foregroundStyle(OneClipSecondary())
                                 .fixedSize(horizontal: false, vertical: true)
                             CaptureDataNotice(isActionDisabled: editingShortcut, showsFolderButton: false)
                         }
+                        .oneClipRow()
                     }
-                    .oneClipCard()
                     #if !APP_STORE
                     AppUpdateSettingsSection()
                     #endif
                 }
-                .padding(24).frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, YohakuDimens.screenX)
+                .padding(.vertical, YohakuDimens.sectionGap).frame(maxWidth: .infinity, alignment: .leading)
             }
             .onChange(of: recording) { _, isRecording in
                 if isRecording { scroll.scrollTo(role, anchor: .top) }
             }
         }
         .frame(width: 540, height: min(510, (NSScreen.main?.visibleFrame.height ?? 800) - 120))
-        .background(Color(nsColor: .windowBackgroundColor))
+        .oneClipGround()
         .disabled(updates.isInstalling)
         .onChange(of: keys.settingsInteractionBlocked) { _, blocked in
             if !blocked && (recording || candidate != nil) {
@@ -258,7 +254,9 @@ private struct CaptureSettingsView: View {
             }
         }
         .padding(16).frame(maxWidth: .infinity, alignment: .leading)
-        .background(OneClipTone.warning.color(for: scheme).opacity(0.12), in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .overlay(alignment: .leading) {
+            Capsule().fill(OneClipTone.warning.color(for: scheme)).frame(width: YohakuDimens.barWidth)
+        }
     }
 
     private var shortcutHelp: some View {
@@ -268,7 +266,7 @@ private struct CaptureSettingsView: View {
                 Text("ほかのアプリと同じキーだと、反応しないことがあります。その時は別の組み合わせを試してください。重なりをすべて自動で見つけることはできません。")
                 Text("キーは、キーボード上の位置で記録します。")
             }
-            .font(.callout).foregroundStyle(.secondary).lineSpacing(3)
+            .font(.callout).foregroundStyle(OneClipSecondary()).lineSpacing(3)
             .fixedSize(horizontal: false, vertical: true).padding(.top, 10)
         }
         .font(.callout)
@@ -287,7 +285,7 @@ private struct CaptureSettingsView: View {
                 }
             }
             Text("選んだ投稿先を、撮影後の小窓とメニューに表示します。画像をコピーして投稿画面をブラウザで開くので、⌘Vで貼り付けて投稿してください。投稿欄が出ない場合は、開いたページで投稿の作成を選んでください。OneClipは画像を送信しません。")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(OneClipSecondary())
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
@@ -301,8 +299,8 @@ private struct CaptureSettingsView: View {
                     .buttonStyle(.borderless)
                     .disabled(editingShortcut)
             }
-            Text("キーを設定せずにメニューバーからも撮れます。")
-                .font(.callout).foregroundStyle(.secondary)
+            Text("キーなしでもメニューから撮影できます。")
+                .font(.callout).foregroundStyle(OneClipSecondary())
             if needsRecommendedKeys {
                 Button("おすすめのキーを設定する") {
                     resetInput(for: role)
@@ -312,8 +310,8 @@ private struct CaptureSettingsView: View {
                 .disabled(editingShortcut || keys.hasPendingCleanup)
                 .accessibilityHint("範囲をコピーにControl・Option・Commandと1、集めてコピーに2を組み合わせたキーを設定します")
                 .padding(.top, 4)
-                Text("範囲をコピー ⌃⌥⌘1　集めてコピー ⌃⌥⌘2。登録できないキーは未設定のままです。")
-                    .font(.caption).foregroundStyle(.secondary).lineSpacing(2)
+                Text("範囲をコピー ⌃⌥⌘1　集めてコピー ⌃⌥⌘2。登録できないキーは未設定です。")
+                    .font(.caption).foregroundStyle(OneClipSecondary()).lineSpacing(2)
                     .fixedSize(horizontal: false, vertical: true)
             }
         }
@@ -331,7 +329,7 @@ private struct CaptureSettingsView: View {
     private var resultPopupSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("撮影後の小窓").font(.headline)
+                Text("撮影後の小窓").font(.title3.bold())
                 Spacer()
                 Picker("閉じるまでの時間", selection: Binding(
                     get: { preferences.resultPopupDuration },
@@ -341,17 +339,19 @@ private struct CaptureSettingsView: View {
                 .accessibilityLabel("撮影後の小窓を閉じるまでの時間")
                 .pickerStyle(.menu).fixedSize()
             }
-            Text("ポインタを重ねると表示が続きます。閉じた後もメニューから最新の画像を編集できます。")
-                .font(.callout).foregroundStyle(.secondary)
+            Text("ポインタを重ねると表示が続きます。閉じた後もメニューから編集できます。")
+                .font(.callout).foregroundStyle(OneClipSecondary())
                 .fixedSize(horizontal: false, vertical: true)
         }
     }
 
     private func shortcutTitle(for keyRole: CaptureHotKeyRole) -> some View {
         HStack(spacing: 8) {
+            Circle().fill(keyRole.tone.color(for: scheme))
+                .frame(width: YohakuDimens.dot, height: YohakuDimens.dot).accessibilityHidden(true)
             Image(systemName: keyRole.symbolName)
                 .font(.system(size: 16, weight: .medium))
-                .foregroundStyle(keyRole.tone.color(for: scheme))
+                .foregroundStyle(scheme.yohaku.ink)
                 .frame(width: 20).accessibilityHidden(true)
             Text(keyRole.title).font(.headline)
         }
@@ -360,12 +360,12 @@ private struct CaptureSettingsView: View {
     @ViewBuilder
     private func shortcutStatus(for keyRole: CaptureHotKeyRole) -> some View {
         if keys.hasPendingCleanup {
-            Label("停止中", systemImage: "pause.circle").foregroundStyle(.secondary)
+            Label("停止中", systemImage: "pause.circle").foregroundStyle(OneClipSecondary())
         } else if let chord = keys.activeChord(for: keyRole) {
             ShortcutKeycaps(chord: chord)
         } else {
             Text(keys.desiredChord(for: keyRole) == nil ? "未設定" : "使えない状態")
-                .font(.callout).foregroundStyle(.secondary)
+                .font(.callout).foregroundStyle(OneClipSecondary())
         }
     }
 
@@ -377,7 +377,7 @@ private struct CaptureSettingsView: View {
                     let succeeded = keys.setChord(nil, for: keyRole)
                     report(succeeded ? "キーを解除しました。メニューから撮れます。" : keys.statusText(for: keyRole))
                 }
-                .buttonStyle(.borderless).foregroundStyle(.secondary)
+                .buttonStyle(.borderless).foregroundStyle(OneClipSecondary())
                 .opacity(recording ? 0.45 : 1)
                 .accessibilityLabel("\(keyRole.title)のキーを解除")
                 .disabled(recording)
@@ -429,7 +429,7 @@ private struct CaptureSettingsView: View {
                     VStack(alignment: .leading, spacing: 10) {
                         Divider()
                         Text("⌃・⌥・⌘のどれかと、文字や数字を押してください。")
-                            .font(.callout).foregroundStyle(.secondary)
+                            .font(.callout).foregroundStyle(OneClipSecondary())
                         ShortcutRecorder(keys: keys, recording: $recording, candidate: $candidate, message: $inputMessage)
                             .frame(height: 42)
                         Button("入力を取り消す") { resetInput(for: keyRole) }
@@ -437,7 +437,7 @@ private struct CaptureSettingsView: View {
                 } else if let candidate {
                     VStack(alignment: .leading, spacing: 10) {
                         Divider()
-                        Text("新しいキー").font(.callout).foregroundStyle(.secondary)
+                        Text("新しいキー").font(.callout).foregroundStyle(OneClipSecondary())
                         ShortcutKeycaps(chord: candidate)
                         HStack {
                             Button("このキーに決める") {
@@ -448,7 +448,7 @@ private struct CaptureSettingsView: View {
                                 let succeeded = keys.setChord(candidate, for: role)
                                 if succeeded { resetInput(for: role) }
                                 report(succeeded ? "設定しました。このまま撮影できます。" : keys.statusText(for: role))
-                            }.buttonStyle(.borderedProminent)
+                            }.buttonStyle(OneClipPrimary())
                             Button("取り消す") { resetInput(for: keyRole) }
                         }
                     }
@@ -511,12 +511,11 @@ private struct ShortcutKeycaps: View {
             .padding(.horizontal, 8).frame(minWidth: 28, minHeight: 28)
             .background {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .fill(Color.primary.opacity(colorScheme == .dark ? 0.07 : 0.035))
-                    .shadow(color: .black.opacity(0.04), radius: 1, y: 1)
+                    .fill(colorScheme.yohaku.chip)
             }
             .overlay {
                 RoundedRectangle(cornerRadius: 9, style: .continuous)
-                    .strokeBorder(Color.primary.opacity(contrast == .increased ? 0.5 : 0.08))
+                    .strokeBorder(contrast == .increased ? colorScheme.yohaku.controlBorder : Color.clear)
             }
     }
 }

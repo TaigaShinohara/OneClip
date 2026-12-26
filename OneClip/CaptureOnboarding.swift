@@ -58,22 +58,21 @@ struct OneClipOnboardingView: View {
     @State private var shortcutMessage = ""
     @Environment(\.colorScheme) private var colorScheme
 
-    private var tone: OneClipTone { .single }
     private var needsShortcut: Bool {
         [CaptureHotKeyRole.single, .collection].contains { keys.desiredChord(for: $0) == nil }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 20) {
-            Text("画面の一部をコピーして貼り付ける").oneClipTitle()
-            VStack(alignment: .leading, spacing: 12) {
-                step(1, symbol: "menubar.rectangle", text: "メニューバーのOneClipで「範囲をコピー」を選ぶ")
-                step(2, symbol: "viewfinder", text: "ドラッグで範囲を囲み、指を離す")
-                step(3, symbol: "doc.on.clipboard", text: "チャットやメールで ⌘V を押して貼り付ける")
+        VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
+            Text("画面の一部をコピー").oneClipTitle()
+            VStack(alignment: .leading, spacing: 20) {
+                step(1, symbol: "menubar.rectangle", text: "メニューバーの OneClip →「範囲をコピー」")
+                step(2, symbol: "viewfinder", text: "ドラッグで囲んで指を離す")
+                step(3, symbol: "doc.on.clipboard", text: "チャットやメールに ⌘V で貼り付ける")
             }
             .oneClipCard()
-            Text("撮影にはmacOSの「画面収録」の許可が必要です。撮った画像はこのMacの中にだけ保存されます。")
-                .font(.callout).foregroundStyle(.secondary).lineSpacing(3)
+            Text("撮影には「画面収録」の許可が必要です。画像はこのMacにだけ保存されます。")
+                .font(.callout).foregroundStyle(OneClipSecondary()).lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
             // 設定に成功するとボタンは要らなくなるが、何を設定したかの文は残す。
             if needsShortcut || !shortcutMessage.isEmpty {
@@ -87,7 +86,7 @@ struct OneClipOnboardingView: View {
                     Text(shortcutMessage.isEmpty
                          ? "範囲をコピー ⌃⌥⌘1　集めてコピー ⌃⌥⌘2。あとで変更できます。"
                          : shortcutMessage)
-                        .font(.caption).foregroundStyle(.secondary).lineSpacing(2)
+                        .font(.caption).foregroundStyle(OneClipSecondary()).lineSpacing(2)
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
@@ -102,9 +101,9 @@ struct OneClipOnboardingView: View {
                     Text("範囲を選んでコピー")
                 }
                 .keyboardShortcut(.defaultAction)
-                .buttonStyle(.borderedProminent)
+                .buttonStyle(OneClipPrimary())
             }
-            .oneClipActions(tone)
+            .oneClipActions()
         }
         .oneClipWindow()
         .frame(width: 500, alignment: .leading)
@@ -118,11 +117,11 @@ struct OneClipOnboardingView: View {
         HStack(alignment: .center, spacing: 12) {
             Image(systemName: symbol)
                 .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(tone.color(for: colorScheme))
+                .foregroundStyle(colorScheme.yohaku.ink)
                 .frame(width: 24, height: 24)
                 .accessibilityHidden(true)
             Text(text)
-                .font(.body).lineSpacing(3)
+                .font(.title3).lineSpacing(3)
                 .fixedSize(horizontal: false, vertical: true)
         }
         .accessibilityElement(children: .combine)
