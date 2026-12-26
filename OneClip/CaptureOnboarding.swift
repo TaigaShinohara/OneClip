@@ -10,7 +10,7 @@ extension NativeCaptureInterface {
     }
 
     /// 初回の案内を1枚だけ表示する。選択は必須にせず、撮影・画面収録の許可要求・コピーは行わない
-    /// （「範囲を選んでコピー」を押した時だけ、通常の範囲をコピーを始める）。
+    /// （「範囲をコピーしてみる」を押した時だけ、通常の範囲をコピーを始める）。
     func showOnboarding() {
         if onboardingWindow?.isVisible == true { show(onboardingWindow); return }
         let replacingUsageGuide = usageGuideWindow?.isVisible == true
@@ -48,7 +48,7 @@ extension NativeCaptureInterface {
     }
 }
 
-/// 初回の案内。3つの手順と「あとで」だけを見せ、何かを選ばなくても閉じられる。
+/// Start with the capture task. Shortcut registration is optional and explicit.
 struct OneClipOnboardingView: View {
     let startCapture: () -> Void
     let later: () -> Void
@@ -56,80 +56,96 @@ struct OneClipOnboardingView: View {
 
     @ObservedObject private var keys = ProductHotKeyController.shared
     @State private var shortcutMessage = ""
-    @Environment(\.colorScheme) private var colorScheme
+    @State private var showsShortcuts = false
 
-    private var needsShortcut: Bool {
-        [CaptureHotKeyRole.single, .collection].contains { keys.desiredChord(for: $0) == nil }
+    private var missingKeys: [CaptureHotKeyRole] {
+        [CaptureHotKeyRole.single, .collection].filter { keys.desiredChord(for: $0) == nil }
     }
 
     var body: some View {
         VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
-            Text("画面の一部をコピー").oneClipTitle()
+            VStack(alignment: .leading, spacing: 8) {
+                Text("画面の一部をコピー").oneClipTitle()
+                Label("次回はメニューバーの OneClip から「範囲をコピー」を選べます。", systemImage: "menubar.rectangle")
+                    .font(.callout).foregroundStyle(OneClipSecondary())
+            }
             VStack(alignment: .leading, spacing: 20) {
-                step(1, symbol: "menubar.rectangle", text: "メニューバーの OneClip →「範囲をコピー」")
-                step(2, symbol: "viewfinder", text: "ドラッグで囲んで指を離す")
-                step(3, symbol: "doc.on.clipboard", text: "チャットやメールに ⌘V で貼り付ける")
+                step(1, "lock", "画面収録の許可を確認", "必要な場合だけ、次の画面で設定方法をご案内します。")
+                step(2, "viewfinder", "コピーしたい範囲をドラッグ", "指を離すと、今コピーしている内容が画像に置き換わります。選択中は Esc で取り消せます。")
+                step(3, "doc.on.clipboard", "⌘V で貼り付け", "チャットやメールの入力欄で貼り付けます。")
             }
             .oneClipCard()
-            Text("撮影には「画面収録」の許可が必要です。画像はこのMacにだけ保存されます。")
-                .font(.callout).foregroundStyle(OneClipSecondary()).lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
-            // 設定に成功するとボタンは要らなくなるが、何を設定したかの文は残す。
-            if needsShortcut || !shortcutMessage.isEmpty {
-                VStack(alignment: .leading, spacing: 6) {
-                    if needsShortcut {
-                        Button("おすすめのキーを設定する") { applyRecommendedKeys() }
-                            .buttonStyle(.bordered)
-                            .controlSize(.small)
-                            .accessibilityHint("範囲をコピーに Control・Option・Command と 1、集めてコピーに 2 を組み合わせたキーを設定します")
+            VStack(alignment: .leading, spacing: 12) {
+                Label("画像はこのMacにだけ自動保存され、自動では消えません。", systemImage: "internaldrive")
+                    .foregroundStyle(OneClipSecondary())
+                if !missingKeys.isEmpty || !shortcutMessage.isEmpty {
+                    DisclosureGroup("ショートカットを設定する（任意）", isExpanded: $showsShortcuts) {
+                        shortcutOptions.padding(.top, 10)
                     }
-                    Text(shortcutMessage.isEmpty
-                         ? "範囲をコピー ⌃⌥⌘1　集めてコピー ⌃⌥⌘2。あとで変更できます。"
-                         : shortcutMessage)
-                        .font(.caption).foregroundStyle(OneClipSecondary()).lineSpacing(2)
-                        .fixedSize(horizontal: false, vertical: true)
                 }
             }
-            HStack(spacing: 12) {
-                Button(action: later) {
-                    Text("あとで").frame(minWidth: 96)
-                }
-                .keyboardShortcut(.cancelAction)
-                .accessibilityHint("案内を閉じます。使い方はメニューの「使い方…」からいつでも開けます")
-                Spacer(minLength: 0)
-                Button(action: startCapture) {
-                    Text("範囲を選んでコピー")
-                }
-                .keyboardShortcut(.defaultAction)
-                .buttonStyle(OneClipPrimary())
+            .font(.callout)
+            HStack {
+                Button("あとで", action: later)
+                    .keyboardShortcut(.cancelAction)
+                    .accessibilityHint("メニューの「使い方…」からいつでも見直せます")
+                Spacer()
+                Button("範囲をコピーしてみる", action: startCapture)
+                    .keyboardShortcut(.defaultAction)
+                    .buttonStyle(OneClipPrimary())
+                    .accessibilityHint("許可を確認し、許可済みなら範囲選択に進みます")
             }
             .oneClipActions()
         }
+        .fixedSize(horizontal: false, vertical: true)
         .oneClipWindow()
         .frame(width: 500, alignment: .leading)
-        .fixedSize(horizontal: false, vertical: true)
+        .onChange(of: showsShortcuts) { _, _ in contentSizeChanged() }
         .onChange(of: shortcutMessage) { _, _ in contentSizeChanged() }
-        .onChange(of: needsShortcut) { _, _ in contentSizeChanged() }
+        .onChange(of: missingKeys) { _, _ in contentSizeChanged() }
         .onExitCommand(perform: later)
     }
 
-    private func step(_ number: Int, symbol: String, text: String) -> some View {
-        HStack(alignment: .center, spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .medium))
-                .foregroundStyle(colorScheme.yohaku.ink)
-                .frame(width: 24, height: 24)
-                .accessibilityHidden(true)
-            Text(text)
-                .font(.title3).lineSpacing(3)
-                .fixedSize(horizontal: false, vertical: true)
+    private var shortcutOptions: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            if !missingKeys.isEmpty {
+                ForEach(missingKeys) { role in
+                    if let chord = role.recommendedChord {
+                        HStack {
+                            Text(role.title)
+                            Spacer()
+                            Text(chord.keycapLabels.joined(separator: " ")).font(.body.weight(.medium))
+                                .accessibilityLabel(chord.displayName)
+                        }
+                    }
+                }
+                Text("未設定のキーだけを登録します。あとで「設定…」から変更できます。")
+                    .foregroundStyle(OneClipSecondary())
+                Button("おすすめのキーを設定する") {
+                    shortcutMessage = keys.applyRecommendedChords().message
+                    AccessibilityNotification.Announcement(shortcutMessage).post()
+                }
+                .buttonStyle(.bordered)
+            }
+            if !shortcutMessage.isEmpty {
+                Text(shortcutMessage).fixedSize(horizontal: false, vertical: true)
+            }
         }
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("手順\(number)。\(text)")
     }
 
-    private func applyRecommendedKeys() {
-        shortcutMessage = keys.applyRecommendedChords().message
-        AccessibilityNotification.Announcement(shortcutMessage).post()
+    private func step(_ number: Int, _ symbol: String, _ title: String, _ detail: String) -> some View {
+        HStack(alignment: .top, spacing: 12) {
+            Image(systemName: symbol)
+                .font(.system(size: 17, weight: .medium))
+                .frame(width: 24, height: 22)
+                .accessibilityHidden(true)
+            VStack(alignment: .leading, spacing: 4) {
+                Text(title).font(.title3.weight(.semibold))
+                Text(detail).font(.callout).foregroundStyle(OneClipSecondary()).lineSpacing(2)
+            }
+        }
+        .fixedSize(horizontal: false, vertical: true)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("手順\(number)。\(title)。\(detail)")
     }
 }
