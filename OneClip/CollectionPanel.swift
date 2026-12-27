@@ -435,6 +435,7 @@ struct CollectionPanelView: View {
                         .focused($focusedAction, equals: "delete-\(item.id)")
                         .accessibilityLabel("\(item.index + 1)枚目の画像の削除を確認。元に戻せません")
                     }
+                    .fixedSize(horizontal: true, vertical: false) // 操作名を「撮…」と省略させない。
                 }
                 .disabled(!coordinator.canEdit)
             }
