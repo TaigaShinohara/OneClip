@@ -376,7 +376,7 @@ struct CaptureAnnotationEditorView: View {
     }
 
     private var commentHelp: String {
-        if controller.pendingCommentPoint != nil { return "吹き出しの文を入力してください。" }
+        if controller.pendingCommentPoint != nil { return "文を入力し、画像上で伝えたい場所をクリックします。" }
         if controller.selectedAnnotation?.kind == .comment { return "選んだ吹き出しを編集できます。" }
         return "「コメント」を選び、画像上をクリックして吹き出しを置きます。"
     }
@@ -387,7 +387,7 @@ struct CaptureAnnotationEditorView: View {
         case .rectangle: return "中央の枠はドラッグで移動、四隅でサイズ変更。画像上をドラッグすると新しい枠を描けます。"
         case .freehand: return "画像の上をドラッグして手書きで囲みます。"
         case .number: return "中央の番号はドラッグで移動、クリックで配置できます。"
-        case nil: return "ツールで中央に注釈を追加。選択すると移動・削除できます。四角囲みは四隅でサイズを変え、吹き出しは先端も動かせます。"
+        case nil: return "「コメント」や「四角囲み」で、伝えたい場所を示します。置いたものはドラッグで動かせます。"
         }
     }
 

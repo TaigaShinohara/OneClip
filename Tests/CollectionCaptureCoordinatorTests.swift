@@ -56,7 +56,10 @@ struct CollectionCaptureCoordinatorTests {
             ("SECURITY-COLLECTION-04 result handoff counts live worker and retained completed images", testResultHandoffBudget),
             ("SECURITY-COLLECTION-05 acquisition rechecks newly occupied external capacity", testExternalAdoptionBudget),
             ("ANNOTATION-COLLECTION-01 retained annotation budget includes completed PNGs and comparison candidates", testAnnotationRetention),
-            ("STUCK-COLLECTION-01 a rejected confirmation closes the overlay and keeps sources", testRejectedConfirmationClosesOverlay)
+            ("STUCK-COLLECTION-01 a rejected confirmation closes the overlay and keeps sources", testRejectedConfirmationClosesOverlay),
+            ("ORDER-COLLECTION-01 neighbours swap without changing images and mark the copy as changed", testMove),
+            ("START-COLLECTION-01 a saved capture becomes the first image and selection continues", testStartFromSaved),
+            ("ANNOTATE-COLLECTION-01 copy then annotate stays in OneClip only after a successful copy", testCopyThenAnnotate)
         ]
         for (name, body) in groups {
             try await body()
@@ -375,6 +378,73 @@ struct CollectionCaptureCoordinatorTests {
         try expect(h.coordinator.annotationRetainedImageBytes == h.coordinator.retainedImageBytes
                    && h.coordinator.annotationRetainedImageBytes >= sourcesOnly + candidate.image.bytesPerRow * candidate.image.height,
                    "Comparison candidate escaped annotation retention")
+    }
+
+    @MainActor
+    static func testMove() async throws {
+        let h = try Harness(); defer { h.cleanUp() }
+        for index in 1...3 { try await h.add(index: index, width: 10 + index) }
+        h.coordinator.copy()
+        await h.coordinator.waitForWorker()
+        try expect(!h.coordinator.needsEndConfirmation, "A copied collection still needed confirmation")
+        let ids = h.coordinator.items.map(\.id)
+        try expect(!h.coordinator.canMove(assetID: ids[0], by: -1) && !h.coordinator.canMove(assetID: ids[2], by: 1)
+                   && !h.coordinator.canMove(assetID: ids[0], by: 2) && !h.coordinator.move(assetID: UUID(), by: 1),
+                   "Moving outside the neighbours was accepted")
+        try expect(h.coordinator.move(assetID: ids[0], by: 1), "A neighbour swap was rejected")
+        try expect(h.coordinator.items.map(\.id) == [ids[1], ids[0], ids[2]]
+                   && h.coordinator.assets.map(\.image.width) == [12, 11, 13], "The swap separated an image from its identity")
+        try expect(h.coordinator.needsEndConfirmation, "A reordered collection was treated as already copied")
+        h.permissions.allowed = false
+        try expect(!h.coordinator.move(assetID: ids[0], by: -1) && h.coordinator.assets.isEmpty,
+                   "Reordering skipped the permission check")
+    }
+
+    @MainActor
+    static func testStartFromSaved() async throws {
+        let h = try Harness(); defer { h.cleanUp() }
+        let saved = try M0ImageFixture.make(index: 1, width: 40, height: 20)
+        h.coordinator.beginFromSavedImage { _, _ in M0ImageAsset(image: saved.image, scale: 2) }
+        await h.coordinator.waitForWorker()
+        try await waitUntil { h.coordinator.phase == .selecting }
+        try expect(h.coordinator.assets.count == 1 && h.coordinator.assets[0].scale == 2 && !h.slot.isOccupied,
+                   "The saved capture was not adopted with its scale")
+        try expect(!h.coordinator.canStartFromSavedImage, "A second start was offered during selection")
+        h.capturer.nextAsset = try M0ImageFixture.make(index: 2, width: 16, height: 16)
+        try h.select()
+        await h.coordinator.waitForWorker()
+        try expect(h.coordinator.assets.count == 2 && h.coordinator.assets[0].image.width == 40,
+                   "The added region did not follow the saved capture")
+        try expect(!h.coordinator.canStartFromSavedImage, "An uncopied collection could be replaced")
+
+        let failed = try Harness(); defer { failed.cleanUp() }
+        failed.coordinator.beginFromSavedImage { _, _ in throw M0ImageError.memoryLimit }
+        await failed.coordinator.waitForWorker()
+        try expect(!failed.coordinator.isActive && failed.coordinator.phase == .idle && !failed.slot.isOccupied
+                   && failed.interface.selectionCalls == 0 && !failed.interface.feedback.isEmpty,
+                   "An unreadable capture left a session or gave no reason")
+    }
+
+    @MainActor
+    static func testCopyThenAnnotate() async throws {
+        let h = try Harness(); defer { h.cleanUp() }
+        var requested: [UUID] = [], published: [UUID] = []
+        h.coordinator.onAnnotateRequest = { requested.append($0) }
+        h.coordinator.onCaptureResult = { _, _, id in published.append(id) }
+        try await h.add()
+        h.clipboard.mode = .rejectedBeforePrepare
+        h.coordinator.copy(thenAnnotate: true)
+        await h.coordinator.waitForWorker()
+        try expect(requested.isEmpty, "A failed copy continued into editing")
+        h.clipboard.mode = .accepted
+        let returns = h.interface.returnCalls
+        h.coordinator.copy(thenAnnotate: true)
+        await h.coordinator.waitForWorker()
+        try expect(requested.count == 1 && requested.last == published.last && h.interface.returnCalls == returns,
+                   "Editing did not continue with the copied image")
+        h.coordinator.copy()
+        await h.coordinator.waitForWorker()
+        try expect(requested.count == 1 && h.interface.returnCalls == returns + 1, "An ordinary copy did not return to work")
     }
 
     @MainActor

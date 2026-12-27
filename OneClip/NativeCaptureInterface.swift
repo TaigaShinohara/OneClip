@@ -23,7 +23,7 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
 
         static var live: ResultServices {
             ResultServices(blocksCapture: {
-                CaptureResultController.shared.hasPendingSave || CaptureResultController.shared.isSaving
+                CaptureResultController.shared.isSaving
             }, invalidate: { CaptureResultController.shared.environmentDidChange($0) },
                dismissPreview: { CaptureResultController.shared.dismissPreview() })
         }
@@ -37,13 +37,14 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
         let invalidate: @MainActor (CaptureEnvironmentEvent) -> Void
         /// 編集中で受け付けられない操作の理由を示し、編集画面を前面へ戻す。
         var explainBlocked: @MainActor (String) -> Void = { _ in }
+        var releaseFinished: @MainActor () -> Void = {}
         static var live: AnnotationServices {
             AnnotationServices(blocksCapture: { CaptureAnnotationController.shared.blocksCapture },
                 invalidate: { CaptureAnnotationController.shared.environmentDidChange($0) },
                 explainBlocked: {
                     CaptureAnnotationController.shared.show()
                     NativeCaptureInterface.shared.showFeedback($0)
-                })
+                }, releaseFinished: { CaptureAnnotationController.shared.releaseFinishedDocument() })
         }
         static var isolated: AnnotationServices {
             AnnotationServices(blocksCapture: { false }, invalidate: { _ in })
@@ -86,7 +87,7 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
     }
     var captureBlockedExplanation: String {
         if resultServices.blocksCapture() {
-            return "画像を保存しているため、まだ撮影できません。保存できなかった場合は、メニューの「もう一度保存する」か「保存せずに続ける」を選んでください"
+            return "画像を保存しています。終わってから、もう一度お試しください"
         }
         return "今開いている画面や処理が終わってから、もう一度お試しください"
     }
@@ -94,6 +95,7 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
         guard annotationServices.blocksCapture() else { return }
         annotationServices.explainBlocked(message)
     }
+    func releaseFinishedAnnotation() { annotationServices.releaseFinished() }
     func focusCapturePrompt() {
         let window = permissionOwner == .single ? permissionWindow
             : (captureGuideOwner == .single ? captureGuideWindow : nil)
@@ -284,6 +286,13 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
 
     func returnToCollectionOrigin() {
         returnToOrigin(collectionOrigin)
+    }
+
+    /// コメントを付け終えたら、直前まで使っていたアプリへ戻す。OneClipが前面でなければ何もしない。
+    func returnToLatestExternalApplication() {
+        guard usesLiveApplicationServices, NSApp.isActive,
+              let app = lastExternalApplication, !app.isTerminated else { return }
+        _ = app.activate(options: [])
     }
 
     private func returnToOrigin(_ origin: CaptureReturnOrigin) {

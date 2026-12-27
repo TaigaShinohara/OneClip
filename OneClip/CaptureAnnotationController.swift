@@ -36,7 +36,12 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     var canOpen: @MainActor () -> Bool = { true }
     var interactionBlocked: @MainActor () -> Bool = { false }
     var externalRetainedBytes: @MainActor () throws -> Int = { 0 }
-    var blocksCapture: Bool { isOpen || isWorking }
+    var blocksCapture: Bool { (isOpen && !isFinished) || isWorking }
+    /// 保存とコピーを終えて画面を隠した編集内容。次の撮影までは、開き直して続きから直せる。
+    var isFinished: Bool { isOpen && finishedURL != nil && !isDirty }
+    private var finishedURL: URL?
+    /// 保存とコピーを終えた後に、直前まで使っていたアプリへ戻す。
+    var returnToWork: @MainActor () -> Void = {}
     let securityTrace: CaptureSecurityTrace
     private let limits: M0ImageLimits
     private let loader: @Sendable (URL, M0ImageLimits, Int) throws -> M0ImageAsset
@@ -125,7 +130,12 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     func show() {
         guard isOpen, !interactionBlocked() else { return }
         guard environmentCheck() else { environmentDidChange(); return }
+        finishedURL = nil
         showWindow()
+    }
+
+    func releaseFinishedDocument() {
+        if isFinished, !isWorking { invalidate() }
     }
 
     @discardableResult func open(_ url: URL) -> Bool {
@@ -137,8 +147,10 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
             guard environmentCheck() else { environmentDidChange(); return false }
             // Never close a document that is still loading or exporting just to refuse the new one.
             guard !isWorking else { statusText = "処理が終わるまでお待ちください。"; return false }
+            // 終えた文書とは別の画像なら、終えた方を手放して開く。
+            let replacesFinished = isFinished && finishedURL != url
             // 開いている文書へ戻る。焼き込み済みPNGから開き直すと再編集と履歴を失う。
-            if image != nil { showWindow(); return true }
+            if image != nil, !replacesFinished { finishedURL = nil; showWindow(); return true }
             // 読込みに失敗した空の画面だけは作り直す。
             invalidate()
         }
@@ -205,6 +217,14 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
 
     func gesture(from start: CGPoint, to end: CGPoint) {
         guard editable(), let tool else { return }
+        // 中央に置いた吹き出しへ先に文を書いてから画像を押した時は、書いた文のまま、押した場所を指す。
+        if tool == .comment, !isAutoPlacing, autoPlacement?.kind == .comment, pendingCommentPoint != nil,
+           !commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            autoPlacement = nil
+            pendingCommentPoint = clamped(start)
+            statusText = "指した場所へ吹き出しを移しました。「保存してコピー」できます。"
+            return
+        }
         // 自分で位置を指定した時は、中央に自動で置いた未編集のものを置き換える。
         if !isAutoPlacing { discardUntouchedPlacement() }
         guard finishDraft() else { return }
@@ -689,6 +709,11 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
                 guard self.isCurrent(identifier) else { return }
                 let saved = !self.results.hasPendingSave && self.results.savedURL(for: exportID, mode: .annotation) != nil
                 if saved { self.savedAnnotations = notes; self.savedCrop = savedCropValue }
+                if saved, copied.writeAccepted, !self.isDirty {
+                    self.finishedURL = self.results.savedURL(for: exportID, mode: .annotation)
+                    self.window?.orderOut(nil)
+                    self.returnToWork()
+                }
                 switch (copied.writeAccepted, saved) {
                 case (true, true): self.statusText = "コメント・記号入りの画像を保存・コピーしました。⌘Vでそのまま貼り付けられます。"
                 case (true, false): self.statusText = "コピーしました。保存に失敗しています。メニューから保存を再試行できます。"
@@ -782,7 +807,8 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
 
     /// 環境失効だけがここを通る。通常の閉鎖と終了は`invalidate()`を使う。
     func environmentDidChange(_ event: CaptureEnvironmentEvent? = nil) {
-        if isOpen {
+        // 終えた文書は保存もコピーも済んでいるため、失ったとは知らせない。
+        if isOpen, !isFinished {
             let reason = event?.lossReason ?? CaptureEnvironmentEvent.unspecifiedLossReason
             let lost = isDirty ? "保存・コピーしていないコメントと記号が消えました"
                 : "コメントの編集画面を閉じました"
@@ -796,6 +822,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     func invalidate() {
         securityTrace.record(.annotationInvalidated, mode: .annotation, outcome: .cancelled)
         operationID = UUID()
+        finishedURL = nil
         worker?.cancel()
         retiredImages.removeAll { $0.image == nil }
         if let image = image?.image, !retiredImages.contains(where: { $0.image === image }) { retiredImages.append(AnnotationImageBorrow(image)) }

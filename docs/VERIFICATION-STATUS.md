@@ -21,6 +21,10 @@ M4の追加評価と対象Collection VoiceOverは保留です。個別に報告�
 検証の根拠と残件は [M0](M0-VERIFICATION.md)、[M1](M1-VERIFICATION.md)、[M2](M2-VERIFICATION.md)、[M3](M3-VERIFICATION.md)、[M4](M4-VERIFICATION.md) を参照してください。
 公開の検証要約には技術的な結果・限定条件・失敗・未実証を記載します。
 
+### 未リリース：集めて・指して・貼る流れの改善
+
+追加した範囲、並べ替え、コピー後のコメント、編集後の復帰、保存失敗後の継続、番号の拡大について、合成画像の試験を追加しました。macOSでのビルドと試験の実行、実際のウィンドウでの操作は未実施です。`docs/images` の紹介画像は `scripts/readme_images.sh` で作り直す前の旧版で、存在しない「矢印」の説明を含みます。
+
 ## テストの実行
 
 `Tests/` には架空素材や専用pasteboardを使う独立したCLI試験があります。座標計算の最小例は次のとおりです。

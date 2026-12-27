@@ -140,7 +140,11 @@ struct CaptureResultControllerTests {
         CaptureResultController.SocialPostServices.live(guide: { guided.append($0) }).announce("⌘Vで画像を貼り付けて投稿")
         try expect(guided == ["⌘Vで画像を貼り付けて投稿"], "Post guidance did not reach the on-screen presenter")
         print("PASS RESULT-19 live post guidance goes to the visible presenter")
-        print("PASS 19 result groups; synthetic files, disabled previews and injected launch services only")
+        try await testUnsavedBacklog(root: root, png: png)
+        print("PASS RESULT-20 a failed save steps aside, stays counted and saves later without changing the latest image")
+        try await testFollowUpEntries(root: root, png: png)
+        print("PASS RESULT-21 editing opens only for the requested saved image and adding a region keeps its scale")
+        print("PASS 21 result groups; synthetic files, disabled previews and injected launch services only")
     }
 
     static func expect(_ condition: @autoclosure () -> Bool, _ message: String) throws {
@@ -402,6 +406,79 @@ struct CaptureResultControllerTests {
         let savedBytes = try Data(contentsOf: saved)
         try expect(savedBytes == png && !controller.hasPendingSave, "Retry did not preserve pending capture")
         try expect(controller.message == "コピー・保存しました", "Recovered save did not report both outcomes")
+    }
+
+    static func testUnsavedBacklog(root: URL, png: Data) async throws {
+        let blocked = root.appendingPathComponent("backlog")
+        try Data([0]).write(to: blocked)
+        let archive = CaptureArchive(directory: blocked)
+        let controller = CaptureResultController(archive: archive, previewsEnabled: false)
+        let first = UUID()
+        controller.receive(png, copied: true, id: first)
+        try await waitUntil { !controller.isSaving }
+        controller.receive(png, copied: true, id: first)
+        try await waitUntil { !controller.isSaving }
+        try expect(controller.unsavedCount == 1, "Recopying the same unsaved image counted it twice")
+        controller.receive(png, copied: true)
+        try await waitUntil { !controller.isSaving }
+        try expect(controller.unsavedCount == 2 && controller.retainedImageBytes >= 2 * png.count,
+                   "The next capture dropped an unsaved image or left it out of the image budget")
+        try FileManager.default.removeItem(at: blocked)
+        controller.receive(png, copied: true)
+        try await waitUntil { !controller.isSaving }
+        let latest = controller.latestURL
+        try expect(latest != nil && controller.unsavedCount == 2 && controller.message.contains("前の画像2枚"),
+                   "A later success hid the images that are still unsaved")
+        controller.retryUnsaved()
+        try await waitUntil { !controller.isSaving }
+        let files = try outputs(in: archive)
+        try expect(!controller.hasAnyUnsaved && files.count == 3 && controller.latestURL == latest,
+                   "Saving earlier images lost one or changed the latest image")
+
+        let failing = CaptureResultController(archive: archive, previewsEnabled: false,
+            saver: { _ in throw CaptureArchive.ArchiveError.noSpace })
+        for _ in 0..<2 {
+            failing.receive(png, copied: true)
+            try await waitUntil { !failing.isSaving }
+        }
+        failing.retryUnsaved()
+        try await waitUntil { !failing.isSaving }
+        try expect(failing.unsavedCount == 2, "A failed retry dropped an unsaved image")
+        failing.discardUnsavedBacklog()
+        try expect(failing.unsavedCount == 1 && failing.hasPendingSave, "Discarding earlier images touched the latest one")
+        failing.receive(png, copied: true)
+        try await waitUntil { !failing.isSaving }
+        failing.environmentDidChange(.displayChanged)
+        try expect(!failing.hasAnyUnsaved && failing.retainedImageBytes == 0 && failing.lossNotice != nil,
+                   "Environment loss retained unsaved images or hid their loss")
+    }
+
+    static func testFollowUpEntries(root: URL, png: Data) async throws {
+        let controller = CaptureResultController(archive: CaptureArchive(directory: root.appendingPathComponent("follow-up")),
+                                                 previewsEnabled: false)
+        var opened = 0
+        controller.openAnnotation = { opened += 1 }
+        let id = UUID()
+        controller.annotate(afterSaving: id)
+        controller.receive(png, copied: true, id: id, mode: .collection)
+        try await waitUntil { !controller.isSaving }
+        try expect(opened == 1, "A requested image did not continue into editing")
+        controller.annotate(afterSaving: UUID())
+        controller.receive(png, copied: true, id: UUID(), mode: .collection)
+        try await waitUntil { !controller.isSaving }
+        try expect(opened == 1, "An unrelated image opened the editor")
+
+        var started: [(URL, Double)] = []
+        controller.startCollectionFromLatest = { started.append(($0, $1)) }
+        try expect(!controller.canAddRegionToLatest, "An unconnected controller offered another region")
+        controller.canStartCollectionFromLatest = { true }
+        try expect(!controller.canAddRegionToLatest, "A finished collection was offered as a first image")
+        controller.receive(png, copied: true, mode: .single, scale: 2)
+        try expect(!controller.canAddRegionToLatest, "An image still being saved was offered as a first image")
+        try await waitUntil { !controller.isSaving }
+        controller.addRegionToLatest()
+        try expect(started.count == 1 && started[0].0 == controller.latestURL && started[0].1 == 2,
+                   "Adding a region lost the saved image or its display scale")
     }
 
     static func testDiscard(root: URL, png: Data) async throws {

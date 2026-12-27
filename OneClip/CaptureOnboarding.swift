@@ -73,6 +73,7 @@ struct OneClipOnboardingView: View {
                 step(1, "lock", "画面収録の許可を確認", "必要な場合だけ、次の画面で設定方法をご案内します。")
                 step(2, "viewfinder", "コピーしたい範囲をドラッグ", "指を離すと、今コピーしている内容が画像に置き換わります。選択中は Esc で取り消せます。")
                 step(3, "doc.on.clipboard", "⌘V で貼り付け", "チャットやメールの入力欄で貼り付けます。")
+                step(4, "square.stack", "足して、指して、1枚で伝える", "右下の小窓から、もう1か所を足したり、吹き出しや囲みで「ここ」と示したりできます。")
             }
             .oneClipCard()
             VStack(alignment: .leading, spacing: 12) {

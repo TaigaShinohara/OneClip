@@ -170,7 +170,9 @@ final class SingleCaptureCoordinator: ObservableObject {
         }
         #endif
         let value = SingleCaptureCoordinator(capturer: ScreenshotService(), interface: interface)
-        value.onCaptureResult = { CaptureResultController.shared.receive($0, copied: $1, id: $2, mode: .single) }
+        value.onCaptureResult = { [weak value] in
+            CaptureResultController.shared.receive($0, copied: $1, id: $2, mode: .single, scale: value?.capturedScale ?? 1)
+        }
         interface.coordinator = value
         #if DEBUG
         value.practiceScopeProvider = { [weak interface] display in try interface?.practiceScope(for: display) }
@@ -180,6 +182,8 @@ final class SingleCaptureCoordinator: ObservableObject {
 
     /// Installed only in the production coordinator; tests and failure labs stay isolated.
     var onCaptureResult: (@MainActor (Data, Bool, UUID) -> Void)?
+    /// 最後に確定した範囲のディスプレイ倍率。PNGには残らないため、結果と一緒に渡す。
+    private(set) var capturedScale = 1.0
 
     static let initialStatusText = "範囲を選んでコピーできます"
     @Published private(set) var phase = SingleCapturePhase.idle
@@ -572,6 +576,7 @@ final class SingleCaptureCoordinator: ObservableObject {
         let geometry: RegionCapturePlan
         do { geometry = try RegionGeometry.plan(selection: selection, filterScale: selection.display.scale) }
         catch { fail("選んだ範囲を確認できませんでした。もう一度範囲を選んでください。", stage: .selection); return }
+        capturedScale = Double(selection.display.scale)
         let budget: CaptureImageBudgetContext
         let ownedReservation: Int
         do {

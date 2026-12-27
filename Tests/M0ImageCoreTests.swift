@@ -242,15 +242,16 @@ struct M0ImageCoreTests {
                       blue: colors[index].2, scale: index.isMultiple(of: 2) ? 1 : 2)
         }
         let result = try M0ImageComposer.compose(assets: assets)
-        try expect(result.plan.width == 43 && result.plan.height == 194, "Four-image formula changed")
+        try expect(result.plan.width == 43 && result.plan.height == 290, "Four-image formula changed")
         for (index, placement) in result.plan.placements.enumerated() {
             try expect(placement.width == dimensions[index].0 && placement.height == dimensions[index].1,
                        "Scale must not resample source pixels")
             try expectPixel(result.image, x: placement.x, y: placement.y, equals: expected[index])
             guard let bandTop = placement.numberTop else { throw Failure(description: "Missing number band") }
             var hasDarkNumber = false
-            for y in bandTop..<(bandTop + 24) {
-                for x in 16..<28 {
+            try expect(placement.y - bandTop == 48, "A 2x source did not enlarge every number band")
+            for y in bandTop..<(bandTop + 48) {
+                for x in 16..<40 {
                     let value = try pixel(result.image, x: x, y: y)
                     if value[0] < 128 && value[1] < 128 && value[2] < 128 { hasDarkNumber = true }
                 }

@@ -164,10 +164,11 @@ enum M0ImageComposer {
                                            height: height, numberTop: nil)]
         } else {
             width = try add(metrics.map(\.width).max()!, 32)
+            let band = numberBandHeight(for: metrics)
             var cursor = 16
             for (index, value) in metrics.enumerated() {
                 let numberTop = cursor
-                cursor = try add(cursor, 24)
+                cursor = try add(cursor, band)
                 placements.append(M0ImagePlacement(index: index, x: 16, y: cursor,
                                                     width: value.width, height: value.height,
                                                     numberTop: numberTop))
@@ -204,6 +205,18 @@ enum M0ImageComposer {
                                  outputBytes: outputBytes, pngReserveBytes: pngReserve,
                                  previewReserveBytes: previewReserve, retainingExtraBytes: retainingExtraBytes,
                                  estimatedPeakBytes: peak)
+    }
+
+    /// Retinaの画像でも番号を本文と同じ大きさで読めるよう、最も高い倍率に合わせる（1倍は24px）。
+    static func numberBandHeight(for metrics: [M0ImageMetrics]) -> Int {
+        24 * Int(min(max(metrics.map(\.scale).max() ?? 1, 1), 4).rounded(.up))
+    }
+
+    /// 番号欄の高さから、書き出しと画面表示で共通の文字の大きさとベースラインを決める。
+    static func numberLabelMetrics(for placement: M0ImagePlacement) -> (fontSize: CGFloat, baselineFromTop: Int)? {
+        guard let top = placement.numberTop else { return nil }
+        let factor = (placement.y - top) / 24
+        return (CGFloat(14 * factor), top + 18 * factor)
     }
 
     /// The caller adopts a candidate only after this succeeds. Existing assets are never mutated.
@@ -358,9 +371,9 @@ enum M0ImageComposer {
                          in: CGRect(x: CGFloat(placement.x),
                                     y: CGFloat(plan.height - placement.y - placement.height),
                                     width: CGFloat(placement.width), height: CGFloat(placement.height)))
-            if let numberTop = placement.numberTop {
-                drawText(String(placement.index + 1), size: 14, color: CGColor(gray: 0, alpha: 1),
-                         x: 16, baseline: CGFloat(plan.height - numberTop - 18), context: context)
+            if let label = numberLabelMetrics(for: placement) {
+                drawText(String(placement.index + 1), size: label.fontSize, color: CGColor(gray: 0, alpha: 1),
+                         x: 16, baseline: CGFloat(plan.height - label.baselineFromTop), context: context)
             }
         }
         try checkCancellation(.beforeAllocation)
