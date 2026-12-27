@@ -115,7 +115,16 @@ enum ReadmeImages {
                 // 範囲選択中と同じく、選んだ所だけを明るく残す。
                 NSColor(srgbRed: 0.42, green: 0.45, blue: 0.54, alpha: 1).setFill()
                 NSBezierPath(roundedRect: area, xRadius: 14, yRadius: 14).fill()
-                let inner = area.insetBy(dx: 60, dy: 50)
+                NSColor(srgbRed: 0.52, green: 0.55, blue: 0.64, alpha: 1).setFill()
+                for dot in 0..<3 {
+                    NSBezierPath(ovalIn: NSRect(x: area.minX + 20 + CGFloat(dot) * 22, y: area.maxY - 32, width: 12, height: 12)).fill()
+                }
+                for line in 0..<6 {
+                    let y = area.maxY - 80 - CGFloat(line) * 44
+                    NSBezierPath(roundedRect: NSRect(x: area.minX + 20, y: y, width: line % 2 == 0 ? 90 : 64, height: 14), xRadius: 7, yRadius: 7).fill()
+                }
+                NSBezierPath(roundedRect: NSRect(x: area.minX + 150, y: area.minY + 22, width: 330, height: 14), xRadius: 7, yRadius: 7).fill()
+                let inner = NSRect(x: area.minX + 145, y: area.minY + 56, width: area.width - 175, height: area.height - 104)
                 fit(image, in: inner, border: accent, borderWidth: 5)
             }
         }

@@ -455,7 +455,6 @@ struct CollectionPanelView: View {
         return Button { coordinator.move(assetID: item.id, by: offset) } label: {
             Image(systemName: offset < 0 ? "arrow.up" : "arrow.down")
         }
-        .buttonStyle(.borderless)
         .disabled(!coordinator.canMove(assetID: item.id, by: offset))
         .focused($focusedAction, equals: "move\(offset)-\(item.id)")
         .help(title)
@@ -699,6 +698,7 @@ private struct CollectionSourcePreview: NSViewRepresentable {
     func makeNSView(context: Context) -> CollectionScrollView {
         let scroll = CollectionScrollView()
         scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true // 全体表示で、使わないバーの角を残さない。
         scroll.drawsBackground = true; scroll.backgroundColor = .windowBackgroundColor
         scroll.documentView = CollectionSourcePixelCanvas()
         context.coordinator.attach(scroll)
@@ -758,6 +758,7 @@ private struct CollectionPreview: NSViewRepresentable {
     func makeNSView(context: Context) -> CollectionScrollView {
         let scroll = CollectionScrollView()
         scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true // 全体表示で、使わないバーの角を残さない。
         scroll.drawsBackground = true; scroll.backgroundColor = .windowBackgroundColor
         let canvas = CollectionCanvas()
         canvas.setAccessibilityElement(true)

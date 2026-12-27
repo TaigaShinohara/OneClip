@@ -64,19 +64,17 @@ struct OneClipOnboardingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
-            VStack(alignment: .leading, spacing: 8) {
-                Text("必要なところを集めて、ひと貼り").oneClipTitle()
-                Label("次回はメニューバーの OneClip から「範囲をコピー」を選べます。", systemImage: "menubar.rectangle")
-                    .font(.callout).foregroundStyle(OneClipSecondary())
-            }
+            Text("必要なところを集めて、ひと貼り").oneClipTitle()
             VStack(alignment: .leading, spacing: 20) {
                 step(1, "lock", "画面収録の許可を確認", "必要な場合だけ、次の画面で設定方法をご案内します。")
                 step(2, "viewfinder", "コピーしたい範囲をドラッグ", "指を離すと、今コピーしている内容が画像に置き換わります。選択中は Esc で取り消せます。")
                 step(3, "doc.on.clipboard", "⌘V で貼り付け", "チャットやメールの入力欄で貼り付けます。")
-                step(4, "square.stack", "足して、指して、1枚で伝える", "右下の小窓から、もう1か所を足したり、吹き出しや囲みで「ここ」と示したりできます。")
+                step(4, "square.stack", "足して、指して、1枚で伝える", "右下の小窓から、4か所まで足せます。吹き出しや囲みで「ここ」も示せます。")
             }
             .oneClipCard()
             VStack(alignment: .leading, spacing: 12) {
+                Label("次回はメニューバーの OneClip から選べます。", systemImage: "menubar.rectangle")
+                    .foregroundStyle(OneClipSecondary())
                 Label("画像はこのMacにだけ自動保存され、自動では消えません。", systemImage: "internaldrive")
                     .foregroundStyle(OneClipSecondary())
                 if !missingKeys.isEmpty || !shortcutMessage.isEmpty {

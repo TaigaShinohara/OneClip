@@ -16,16 +16,18 @@ macOS 14以降が対象で、Apple Silicon／Intelの両方に対応した版で
 
 | 1. メニューから選ぶ | 2. 撮ると右下に小窓が出る |
 | :---: | :---: |
-| <img src="docs/images/app-menu.png" width="300" alt="OneClipのメニュー。「撮影」に範囲をコピーと集めてコピー、「画像」に保存フォルダを開く、「設定」に設定と使い方が並んでいる"> | <img src="docs/images/app-result.png" width="284" alt="撮影後の小窓。「コピー・保存しました」の下に撮った画像と「コメント・記号を追加」ボタンがある"> |
+| <img src="docs/images/app-menu.png" width="300" alt="OneClipのメニュー。「撮影」に範囲をコピーと集めてコピー、「画像」に保存フォルダを開く、「設定」に設定と使い方が並んでいる"> | <img src="docs/images/app-result.png" width="284" alt="撮影後の小窓。「コピー・保存しました」の下に撮った画像と「コメント・記号を追加」「もう1か所足す」ボタンがある"> |
+
+<img src="docs/images/app-collection.png" width="420" alt="集めてコピーのパネル。2枚をまとめた画像と、並べ替え・撮り直し・削除、「コピーしてコメント…」と「コピー」のボタンがある">
 
 <details>
 <summary>初めて起動したときの画面</summary>
 
-<img src="docs/images/app-onboarding.png" width="500" alt="初回案内。メニューから選ぶ、ドラッグで囲む、⌘Vで貼るの3つの手順と、「あとで」「範囲をコピーを試す」のボタンがある">
+<img src="docs/images/app-onboarding.png" width="500" alt="初回案内。許可の確認、ドラッグで選ぶ、⌘Vで貼る、足して指して1枚で伝えるの4項目と、「あとで」「範囲をコピーしてみる」のボタンがある">
 
 </details>
 
-上の画面写真は、開発中のアプリで撮影した例です（小窓の中身は架空の画像です）。公開中の1.0.1や現在の開発版とは、表示が一部異なります。
+上の画面は開発版の例で、中身は架空の画像です。公開中の1.0.1とは表示が一部異なります。メニューの画面写真は、少し前の開発版のものです。
 
 ![必要な部分を撮り、一枚にまとめ、コメントを添える機能紹介](docs/images/oneclip-demo.gif)
 
