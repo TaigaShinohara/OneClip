@@ -817,7 +817,7 @@ private final class CollectionCanvas: NSView {
             context.draw(asset.image, in: CGRect(x: placement.x, y: plan.height - placement.y - placement.height,
                                                width: placement.width, height: placement.height))
             if let label = M0ImageComposer.numberLabelMetrics(for: placement) {
-                let font = CTFontCreateWithName("Helvetica" as CFString, label.fontSize, nil)
+                let font = CTFontCreateWithName("Helvetica-Bold" as CFString, label.fontSize, nil)
                 let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(placement.index + 1)", attributes: [
                     NSAttributedString.Key(kCTFontAttributeName as String): font,
                     NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0, alpha: 1)

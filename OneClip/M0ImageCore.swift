@@ -216,7 +216,7 @@ enum M0ImageComposer {
     static func numberLabelMetrics(for placement: M0ImagePlacement) -> (fontSize: CGFloat, baselineFromTop: Int)? {
         guard let top = placement.numberTop else { return nil }
         let factor = (placement.y - top) / 24
-        return (CGFloat(14 * factor), top + 18 * factor)
+        return (CGFloat(18 * factor), top + 18 * factor)
     }
 
     /// The caller adopts a candidate only after this succeeds. Existing assets are never mutated.
@@ -393,7 +393,7 @@ enum M0ImageComposer {
 
     fileprivate static func drawText(_ text: String, size: CGFloat, color: CGColor,
                                      x: CGFloat, baseline: CGFloat, context: CGContext) {
-        let font = CTFontCreateWithName("Helvetica" as CFString, size, nil)
+        let font = CTFontCreateWithName("Helvetica-Bold" as CFString, size, nil)
         let attributes: [NSAttributedString.Key: Any] = [
             NSAttributedString.Key(kCTFontAttributeName as String): font,
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): color

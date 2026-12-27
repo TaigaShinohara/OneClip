@@ -65,7 +65,7 @@ struct OneClipOnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
             VStack(alignment: .leading, spacing: 8) {
-                Text("画面の一部をコピー").oneClipTitle()
+                Text("必要なところを集めて、ひと貼り").oneClipTitle()
                 Label("次回はメニューバーの OneClip から「範囲をコピー」を選べます。", systemImage: "menubar.rectangle")
                     .font(.callout).foregroundStyle(OneClipSecondary())
             }
