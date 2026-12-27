@@ -65,6 +65,12 @@ struct OneClipApp: App {
                 Button(result.isSaving ? "画像を保存しています…" : "もう一度保存する") { result.retrySave() }.disabled(result.isSaving)
                 Button("保存せずに続ける", role: .destructive) { result.discardUnsaved() }.disabled(result.isSaving)
             }
+            if result.unsavedCount > (result.hasPendingSave ? 1 : 0), !result.isSaving {
+                let backlog = result.unsavedCount - (result.hasPendingSave ? 1 : 0)
+                Text("保存できていない画像が\(backlog)枚あります")
+                Button("\(backlog)枚をもう一度保存する") { result.retryUnsaved() }
+                Button("\(backlog)枚を保存せずに消す", role: .destructive) { result.discardUnsavedBacklog() }
+            }
             // 撮影・画像・設定の3つに分ける。状況で増える項目は、先頭に理由を添える。
             Section("撮影") {
                 Button { OneClipModeActions.single() } label: {
@@ -138,6 +144,8 @@ struct OneClipApp: App {
                 }
             }
             Section("画像") {
+                Button("最新の画像にもう1か所足す…", systemImage: "plus.square.on.square") { result.addRegionToLatest() }
+                    .disabled(!result.canAddRegionToLatest)
                 Button("最新の画像にコメント・記号を追加…", systemImage: "text.bubble") { result.annotateLatest() }
                     .disabled(result.latestURL == nil || result.isSaving || result.hasPendingSave)
                 if annotation.isOpen {
@@ -358,6 +366,14 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
                 && ![.selecting, .permission, .onboarding].contains(collection.phase)
                 && !interface.hasDiscardConfirmation && !interface.collectionConfirmationPending
         }
+        annotation.returnToWork = { interface.returnToLatestExternalApplication() }
+        result.canStartCollectionFromLatest = { collection.canStartFromSavedImage }
+        result.startCollectionFromLatest = { url, scale in
+            collection.beginFromSavedImage { limits, extra in
+                let asset = try CaptureAnnotationRenderer.load(from: url, limits: limits, retainingExtraBytes: extra)
+                return M0ImageAsset(image: asset.image, scale: scale)
+            }
+        }
         annotation.externalRetainedBytes = {
             try CaptureRetainedImageBudget.sum(capture.retainedImageBytes, collection.retainedImageBytes,
                                                 result.retainedImageBytes)
@@ -413,7 +429,7 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
             activity.retainedSingleImage = capture.hasRetainedImage
             activity.workerOccupied = CaptureWorkerSlot.shared.isOccupied
             activity.resultSaving = CaptureResultController.shared.isSaving
-            activity.pendingSave = CaptureResultController.shared.hasPendingSave
+            activity.pendingSave = CaptureResultController.shared.hasAnyUnsaved
             activity.annotationWorking = annotation.isWorking
             activity.annotationDirty = annotation.isDirty || annotation.hasDraftChanges
             activity.collectionWorking = collection.isWorking

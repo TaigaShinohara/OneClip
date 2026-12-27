@@ -419,6 +419,10 @@ struct CollectionPanelView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
                     HStack(spacing: 8) {
+                        if coordinator.items.count > 1 {
+                            moveButton(item, by: -1)
+                            moveButton(item, by: 1)
+                        }
                         Button("撮り直す") { coordinator.replace(assetID: item.id) }
                             .focused($focusedAction, equals: "replace-\(item.id)")
                             .accessibilityLabel("\(item.index + 1)枚目の画像を撮り直す")
@@ -431,6 +435,7 @@ struct CollectionPanelView: View {
                         .focused($focusedAction, equals: "delete-\(item.id)")
                         .accessibilityLabel("\(item.index + 1)枚目の画像の削除を確認。元に戻せません")
                     }
+                    .fixedSize(horizontal: true, vertical: false) // 操作名を「撮…」と省略させない。
                 }
                 .disabled(!coordinator.canEdit)
             }
@@ -444,6 +449,17 @@ struct CollectionPanelView: View {
             }
         }
         .padding(.horizontal, 4)
+    }
+
+    private func moveButton(_ item: CollectionItemMetadata, by offset: Int) -> some View {
+        let title = offset < 0 ? "ひとつ上へ" : "ひとつ下へ"
+        return Button { coordinator.move(assetID: item.id, by: offset) } label: {
+            Image(systemName: offset < 0 ? "arrow.up" : "arrow.down")
+        }
+        .disabled(!coordinator.canMove(assetID: item.id, by: offset))
+        .focused($focusedAction, equals: "move\(offset)-\(item.id)")
+        .help(title)
+        .accessibilityLabel("\(item.index + 1)枚目の画像を\(title)")
     }
 
     private func previewCard(plan: M0CompositionPlan, availableHeight: CGFloat) -> some View {
@@ -481,7 +497,7 @@ struct CollectionPanelView: View {
                         .stroke(focusedAction == "preview" ? Color.accentColor : .clear, lineWidth: 2)
                         .allowsHitTesting(false)
                 }
-                .accessibilityLabel("撮影順の完成画像。\(plan.width)かける\(plan.height)ピクセル")
+                .accessibilityLabel("上から順に並んだ完成画像。\(plan.width)かける\(plan.height)ピクセル")
                 .help("全体は表示だけを縮小。100%は画像1pxを画面1pxで表示します。矢印で移動、Homeで先頭へ戻ります。コピーする画素数は変わりません。")
                 .accessibilityHint("100%では矢印で移動、Homeで先頭、Tabで画像から移動できます")
                 .onKeyPress(keys: CollectionPreviewNavigation.keys) { press in
@@ -604,6 +620,10 @@ struct CollectionPanelView: View {
                     .accessibilityLabel("集めた画像のその他の操作")
                 }
                 Spacer(minLength: 8)
+                Button("コピーしてコメント…") { coordinator.copy(thenAnnotate: true) }
+                    .disabled(!coordinator.canCopy)
+                    .focused($focusedAction, equals: "copy-annotate")
+                    .help("コピーと保存をして、続けて吹き出しや囲みを書き込みます")
                 Button("コピー") { coordinator.copy() }
                     .disabled(!coordinator.canCopy)
                     .buttonStyle(OneClipPrimary())
@@ -679,6 +699,7 @@ private struct CollectionSourcePreview: NSViewRepresentable {
     func makeNSView(context: Context) -> CollectionScrollView {
         let scroll = CollectionScrollView()
         scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true // 全体表示で、使わないバーの角を残さない。
         scroll.drawsBackground = true; scroll.backgroundColor = .windowBackgroundColor
         scroll.documentView = CollectionSourcePixelCanvas()
         context.coordinator.attach(scroll)
@@ -738,6 +759,7 @@ private struct CollectionPreview: NSViewRepresentable {
     func makeNSView(context: Context) -> CollectionScrollView {
         let scroll = CollectionScrollView()
         scroll.hasVerticalScroller = true; scroll.hasHorizontalScroller = true
+        scroll.autohidesScrollers = true // 全体表示で、使わないバーの角を残さない。
         scroll.drawsBackground = true; scroll.backgroundColor = .windowBackgroundColor
         let canvas = CollectionCanvas()
         canvas.setAccessibilityElement(true)
@@ -749,7 +771,7 @@ private struct CollectionPreview: NSViewRepresentable {
     func updateNSView(_ scroll: CollectionScrollView, context: Context) {
         guard let canvas = scroll.documentView as? CollectionCanvas else { return }
         canvas.coordinator = coordinator; canvas.zoomPercent = zoomPercent
-        canvas.setAccessibilityLabel("完成画像、\(plan.width) × \(plan.height)ピクセル。撮影順の\(coordinator.assets.count)枚")
+        canvas.setAccessibilityLabel("完成画像、\(plan.width) × \(plan.height)ピクセル。上から順に\(coordinator.assets.count)枚")
         scroll.setActualPixels(zoomPercent != nil)
         scroll.needsLayout = true
         scroll.layoutSubtreeIfNeeded()
@@ -796,14 +818,14 @@ private final class CollectionCanvas: NSView {
         for (asset, placement) in zip(coordinator.assets, plan.placements) {
             context.draw(asset.image, in: CGRect(x: placement.x, y: plan.height - placement.y - placement.height,
                                                width: placement.width, height: placement.height))
-            if let top = placement.numberTop {
-                let font = CTFontCreateWithName("Helvetica" as CFString, 14, nil)
+            if let label = M0ImageComposer.numberLabelMetrics(for: placement) {
+                let font = CTFontCreateWithName("Helvetica-Bold" as CFString, label.fontSize, nil)
                 let line = CTLineCreateWithAttributedString(NSAttributedString(string: "\(placement.index + 1)", attributes: [
                     NSAttributedString.Key(kCTFontAttributeName as String): font,
                     NSAttributedString.Key(kCTForegroundColorAttributeName as String): CGColor(gray: 0, alpha: 1)
                 ]) as CFAttributedString)
                 context.saveGState(); context.setShouldAntialias(true); context.textMatrix = .identity
-                context.textPosition = CGPoint(x: placement.x, y: plan.height - top - 18)
+                context.textPosition = CGPoint(x: placement.x, y: plan.height - label.baselineFromTop)
                 CTLineDraw(line, context); context.restoreGState()
             }
         }

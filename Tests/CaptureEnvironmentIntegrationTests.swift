@@ -263,7 +263,7 @@ struct CaptureEnvironmentIntegrationTests {
             let resultServices: NativeCaptureInterface.ResultServices
             if let actualResult {
                 resultServices = .init(blocksCapture: {
-                    actualResult.hasPendingSave || actualResult.isSaving
+                    actualResult.isSaving
                 }, invalidate: { actualResult.environmentDidChange($0) },
                    dismissPreview: { actualResult.dismissPreview() })
             } else { resultServices = result.services }

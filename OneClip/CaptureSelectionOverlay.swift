@@ -14,6 +14,7 @@ extension NativeCaptureInterface {
     private func prepareForSelection(owner: CaptureUIOwner) -> Bool {
         guard !captureEntryBlocked else { return false }
         resultServices.dismissPreview()
+        releaseFinishedAnnotation()
         #if DEBUG
         guard !M0LabController.shared.busy else { return false }
         M0LabController.shared.invalidate(hide: true)

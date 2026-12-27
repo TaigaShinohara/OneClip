@@ -139,6 +139,20 @@ final class CaptureResultController: ObservableObject {
     private(set) var workerThumbnailReserveBytes = 0
     private(set) var editWorkerReserveBytes = 0
     private var pendingPNG: Data?
+    /// 保存に失敗したまま次の撮影へ進んだ画像（D19）。消すか保存できるまでメモリに残し、画像の予算へ含める。
+    private struct UnsavedImage { let id: UUID; let mode: CaptureResultMode; let png: Data }
+    @Published private var unsavedImages: [UnsavedImage] = []
+    private var unsavedBytes: Int { unsavedImages.reduce(0) { Self.saturatingSum($0, $1.png.count) } }
+    var unsavedCount: Int { unsavedImages.count + (hasPendingSave && !isSaving ? 1 : 0) }
+    /// 保存中・保存失敗・後回しにした未保存の画像のどれかが残っている。
+    var hasAnyUnsaved: Bool { hasPendingSave || !unsavedImages.isEmpty }
+    private var captureScale = 1.0
+    /// この完成画像の保存が終わったら、続けて注釈の編集画面を開く。
+    private var annotateAfterSaving: UUID?
+    /// 「もう1か所足す」の接続先。製品の起動時だけ接続する。
+    var canStartCollectionFromLatest: @MainActor () -> Bool = { false }
+    var startCollectionFromLatest: @MainActor (URL, Double) -> Void = { _, _ in }
+    var openAnnotation: (@MainActor () -> Void)?
     private var copied = false
     private var thumbnail: ResultThumbnail?
     private var retiredThumbnails: [ResultThumbnailBorrow] = []
@@ -149,7 +163,7 @@ final class CaptureResultController: ObservableObject {
     /// Conservative owner estimate, including PNG aliases and UI borrows until actual release.
     /// Two worker PNG stores cover the immutable input and an ImageIO/CFData bridge reserve.
     var retainedImageBytes: Int {
-        [pendingPNG?.count ?? 0, saveWorkerPNGBytes, workerThumbnailReserveBytes, editWorkerReserveBytes, postWorkerReserveBytes,
+        [pendingPNG?.count ?? 0, unsavedBytes, saveWorkerPNGBytes, workerThumbnailReserveBytes, editWorkerReserveBytes, postWorkerReserveBytes,
          thumbnailHeldBytes, retiredThumbnailBytes].reduce(0, Self.saturatingSum)
     }
     private var editingURL: URL?
@@ -206,18 +220,24 @@ final class CaptureResultController: ObservableObject {
         thumbnail = nil
     }
 
-    func receive(_ png: Data, copied: Bool, id: UUID = UUID(), mode: CaptureResultMode = .single) {
+    func receive(_ png: Data, copied: Bool, id: UUID = UUID(), mode: CaptureResultMode = .single, scale: Double = 1) {
         let incomingMode: CaptureSecurityTrace.Mode
         switch mode { case .single: incomingMode = .single; case .collection: incomingMode = .collection; case .annotation: incomingMode = .annotation }
-        guard !isSaving, !hasPendingSave else {
+        guard !isSaving else {
             securityTrace.record(.resultReceived, mode: incomingMode, outcome: .rejected)
             return
         }
         securityTrace.record(.resultReceived, mode: incomingMode, outcome: .accepted)
         lossNotice = nil
         interruptedSave = nil
+        // 保存できなかった画像は消さずに後回しにする。同じ内容のコピーし直しなら、新しい方だけを保存する。
+        if let png = pendingPNG, hasPendingSave, captureID != id || self.mode != mode {
+            unsavedImages.append(UnsavedImage(id: captureID, mode: self.mode, png: png))
+        }
+        if annotateAfterSaving != id { annotateAfterSaving = nil }
         recordID = UUID()
         captureID = id
+        captureScale = scale
         self.mode = mode
         dismissPreview()
         previewDismissed = false
@@ -231,6 +251,54 @@ final class CaptureResultController: ObservableObject {
         pendingPNG = png
         hasPendingSave = true
         retrySave()
+    }
+
+    /// 後回しにした画像を古い順に保存する。最新の画像や小窓は変えない。
+    func retryUnsaved() {
+        guard !isSaving, !unsavedImages.isEmpty else { return }
+        let images = unsavedImages
+        let largest = images.map(\.png.count).max() ?? 0
+        let reserve = largest.multipliedReportingOverflow(by: 2)
+        guard !reserve.overflow, let external = try? externalRetainedBytes(),
+              let total = try? CaptureRetainedImageBudget.sum(retainedImageBytes, reserve.partialValue, external),
+              total <= limits.maximumImageBytes else {
+            message = "メモリが足りず保存できませんでした。ほかの処理が終わってから、もう一度保存してください"
+            return
+        }
+        let identifier = recordID
+        let workerSave = save
+        saveWorkerPNGBytes = reserve.partialValue
+        isSaving = true
+        Task { @MainActor [weak self] in
+            let pngs = images.map { ($0.id, $0.png) }
+            let saved = await Task.detached(priority: .userInitiated) {
+                pngs.compactMap { id, png in (autoreleasepool { try? workerSave(png) }) == nil ? nil : id }
+            }.value
+            guard let self else { return }
+            self.saveWorkerPNGBytes = 0
+            self.isSaving = false
+            guard self.recordID == identifier else { return }
+            self.unsavedImages.removeAll { saved.contains($0.id) }
+            self.message = self.unsavedImages.isEmpty ? "保存できていなかった画像を保存しました"
+                : "まだ保存できない画像が\(self.unsavedImages.count)枚あります。Macの空き容量を確認してください"
+        }
+    }
+
+    func discardUnsavedBacklog() {
+        guard !isSaving else { return }
+        unsavedImages.removeAll()
+    }
+
+    /// 次に受け取る完成画像の保存が終わったら、注釈の編集画面を開く。
+    func annotate(afterSaving id: UUID) { annotateAfterSaving = id }
+
+    /// 最新が「範囲をコピー」の画像で、集めた画像の途中でもない時だけ、続きを足せる。
+    var canAddRegionToLatest: Bool {
+        mode == .single && latestURL != nil && !isSaving && !hasPendingSave && canStartCollectionFromLatest()
+    }
+    func addRegionToLatest() {
+        guard canAddRegionToLatest, let url = latestSourceURL else { return }
+        startCollectionFromLatest(url, captureScale)
     }
 
     func retrySave() {
@@ -248,6 +316,7 @@ final class CaptureResultController: ObservableObject {
                 ? "コピーしました。ただし、メモリが足りず保存できませんでした。ほかの処理が終わってから、もう一度保存してください"
                 : "コピーできませんでした。メモリが足りず保存もできませんでした。ほかの処理が終わってから、もう一度お試しください"
             securityTrace.record(.archiveOutcome, mode: traceMode, phase: .writing, outcome: .rejected)
+            annotateAfterSaving = nil
             showPreview()
             return
         }
@@ -263,7 +332,8 @@ final class CaptureResultController: ObservableObject {
         isSaving = true
         message = copied ? "コピーしました。保存しています…" : "コピーできませんでした。保存しています…"
         trace.record(.archiveQueued, mode: workerMode, phase: .writing)
-        showPreview()
+        // 続けて編集画面を開く時は、小窓を一瞬だけ出さない。
+        if annotateAfterSaving == nil { showPreview() }
         Task { @MainActor [weak self] in
             let output = await Task.detached(priority: .userInitiated) {
                 trace.record(.archiveStarted, mode: workerMode, phase: .writing)
@@ -316,7 +386,8 @@ final class CaptureResultController: ObservableObject {
                 self.pendingExistingResult = nil
                 self.pendingPNG = nil
                 self.hasPendingSave = false
-                self.message = self.copied ? "コピー・保存しました" : "保存しました。コピーはできませんでした"
+                self.message = (self.copied ? "コピー・保存しました" : "保存しました。コピーはできませんでした")
+                    + (self.unsavedImages.isEmpty ? "" : "。前の画像\(self.unsavedImages.count)枚はまだ保存できていません")
                 trace.record(.archiveOutcome, mode: workerMode, phase: .writing, outcome: .accepted)
             } else {
                 let base = self.copied ? "コピーしました。保存できませんでした" : "コピー・保存ができませんでした"
@@ -330,12 +401,16 @@ final class CaptureResultController: ObservableObject {
             self.isSaving = false
             // Root view values are immutable snapshots; rebuild only after the saving gate is
             // released so a failed save exposes enabled explicit retry/discard controls.
+            let opensEditor = self.annotateAfterSaving == self.captureID && self.latestURL != nil
+            self.annotateAfterSaving = nil
+            // 編集画面を開けた場合は小窓を閉じた扱いになり、下の表示は行われない。
+            if opensEditor { if let open = self.openAnnotation { open() } else { self.annotateLatest() } }
             self.showPreview()
         }
     }
 
     func prepareToQuit() -> Bool {
-        guard hasPendingSave || isSaving else { return true }
+        guard hasAnyUnsaved || isSaving else { return true }
         let alert = NSAlert()
         alert.messageText = isSaving ? "画像を保存しています" : "まだ保存できていない画像があります"
         alert.informativeText = isSaving ? "保存が終わってから、もう一度終了してください。" : "もう一度保存するか、保存せずに終了できます。保存せずに終了すると、この画像はなくなります。"
@@ -346,8 +421,10 @@ final class CaptureResultController: ObservableObject {
         }
         NSApp.activate(ignoringOtherApps: true)
         let choice = alert.runModal()
-        if !isSaving, choice == .alertThirdButtonReturn { discardUnsaved(); return true }
-        if !isSaving, choice == .alertFirstButtonReturn { retrySave() }
+        if !isSaving, choice == .alertThirdButtonReturn { discardUnsaved(); discardUnsavedBacklog(); return true }
+        if !isSaving, choice == .alertFirstButtonReturn {
+            if hasPendingSave { retrySave() } else { retryUnsaved() }
+        }
         return false
     }
 
@@ -376,12 +453,15 @@ final class CaptureResultController: ObservableObject {
 
     func environmentDidChange(_ event: CaptureEnvironmentEvent? = nil) {
         let reason = event?.lossReason ?? CaptureEnvironmentEvent.unspecifiedLossReason
+        if !unsavedImages.isEmpty || (pendingPNG != nil && !isSaving) {
+            lossNotice = reason + "、保存できていなかった画像が消えました。この画像はもう保存できないので、必要なら撮り直してください"
+        }
+        unsavedImages.removeAll()
+        annotateAfterSaving = nil
         if pendingPNG != nil {
             if isSaving {
                 interruptedSave = (recordID, reason)
                 lossNotice = reason + "、保存中の画像をメモリから消しました。保存できたかどうかを確認しています"
-            } else {
-                lossNotice = reason + "、保存できていなかった画像が消えました。この画像はもう保存できないので、必要なら撮り直してください"
             }
         }
         // Saved files intentionally persist; in-memory screen content does not.
@@ -639,6 +719,9 @@ final class CaptureResultController: ObservableObject {
             isCurrent: { [weak self] in self?.revision == token && self?.previewDismissed == false },
             message: message, failed: hasPendingSave, saving: isSaving,
             edit: { [weak self] in guard self?.revision == token else { return }; self?.annotateLatest() },
+            addRegion: canAddRegionToLatest ? { [weak self] in
+                guard self?.revision == token else { return }; self?.addRegionToLatest()
+            } : nil,
             openFolder: { [weak self] in guard self?.revision == token else { return }; self?.openFolder() },
             postTitle: preferences.postDestinations.count == 1
                 ? "\(preferences.postDestinations[0].title)に投稿" : "投稿…",
@@ -741,6 +824,7 @@ private struct CaptureResultView: View {
     let failed: Bool
     let saving: Bool
     let edit: () -> Void
+    let addRegion: (() -> Void)?
     let openFolder: () -> Void
     let postTitle: String
     let post: (() -> Void)?
@@ -794,6 +878,11 @@ private struct CaptureResultView: View {
                         .accessibilityLabel("保存フォルダを開く")
                 }
                 .font(.callout).disabled(saving)
+                if let addRegion {
+                    Button("もう1か所足す", systemImage: "plus", action: addRegion)
+                        .font(.callout)
+                        .help("この画像を1枚目にして、続きの範囲を選びます。4か所まで1枚にまとめられます")
+                }
                 if let post {
                     Button(postTitle, action: post)
                         .controlSize(.small).disabled(saving)

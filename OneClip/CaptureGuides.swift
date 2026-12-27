@@ -246,9 +246,9 @@ struct CaptureUsageGuideView: View {
                         .frame(maxWidth: .infinity)
                         .accessibilityHidden(true)
                     if collection {
-                        Text("撮った順に並んだ画像を確認し、「コピー」を押します。")
+                        Text("並んだ画像を確認し、「コピー」を押します。")
                     }
-                    Label("コメントや記号は右下の小窓から追加できます。閉じた後はメニューの「最新の画像にコメント・記号を追加…」から。", systemImage: "text.bubble")
+                    Label("右下の小窓から、もう1か所を足したり、コメントや記号を付けたりできます。閉じた後はメニューから。", systemImage: "text.bubble")
                         .foregroundStyle(OneClipSecondary())
                     if !collection && UnreleasedFeatures.isVisible {
                         Label("「範囲を録画…」は停止後の編集画面でカット・分割して保存できます。", systemImage: "record.circle")
@@ -327,7 +327,7 @@ struct CaptureUsageGuideView: View {
             }
             if collection {
                 Text("範囲を選ぶたびに、画像が1枚ずつ集まります。ほかのアプリを操作しながら集められます。")
-                Text("撮り直しは、新しい画像を見比べてから差し替えます。途中でやめると、元の画像が残ります。")
+                Text("↑↓で並び順を入れ替えられます。撮り直しは、新しい画像を見比べてから差し替えます。")
                 Text("パネルを閉じても、集めた画像は残ります。集め直しや全削除は「その他」から選べます。未コピーの画像やコピー後の変更がある場合は、消す前に確認します。")
                 Text("スリープ・ロック・ユーザーの切り替え・ディスプレイの接続や設定の変更があると、集めた画像は消えます（安全のため、画面の内容を残さない仕組みです）。コピーして保存した画像は残ります。")
             }

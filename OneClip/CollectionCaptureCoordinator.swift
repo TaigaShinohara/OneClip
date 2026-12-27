@@ -55,10 +55,13 @@ protocol CollectionCaptureInterface: SingleCaptureInterface {
     func returnToCollectionOrigin()
     func hideCollectionSelection() -> Bool
     func prepareForCollectionSelection() -> Bool
+    /// 保存とコピーが済んで隠れている注釈の画像を手放し、次の処理へメモリを空ける。
+    func releaseFinishedAnnotation()
 }
 
 extension CollectionCaptureInterface {
     var collectionCopyBlocked: Bool { captureEntryBlocked }
+    func releaseFinishedAnnotation() {}
     func hideCollectionGuide() { hideCaptureGuide() }
     func hideCollectionPermission() { hidePermission() }
     func dismissCollectionUI() { dismissAll() }
@@ -83,6 +86,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
         #endif
         let value = CollectionCaptureCoordinator(capturer: ScreenshotService(), interface: interface)
         value.onCaptureResult = { CaptureResultController.shared.receive($0, copied: $1, id: $2, mode: .collection) }
+        value.onAnnotateRequest = { CaptureResultController.shared.annotate(afterSaving: $0) }
         interface.collectionCoordinator = value
         #if DEBUG
         value.practiceScopeProvider = { [weak interface] display in try interface?.practiceScope(for: display) }
@@ -91,6 +95,8 @@ final class CollectionCaptureCoordinator: ObservableObject {
     }()
 
     var onCaptureResult: (@MainActor (Data, Bool, UUID) -> Void)?
+    /// コピーした完成画像の保存が終わったら、続けて注釈の編集画面を開く。
+    var onAnnotateRequest: (@MainActor (UUID) -> Void)?
     var externalRetainedBytes: @MainActor () throws -> Int = { 0 }
 
     @Published private(set) var phase = CollectionCapturePhase.idle
@@ -278,6 +284,89 @@ final class CollectionCaptureCoordinator: ObservableObject {
         if isActive { releaseSession() }
         acknowledgeInvalidation()
         beginOrAdd()
+    }
+
+    /// 範囲をコピーで保存した画像を1枚目にして、続きの範囲を選び始められる状態。
+    /// コピーしていない集めた画像がある間は、混ぜたり消したりしない。
+    var canStartFromSavedImage: Bool {
+        !isStopping && !interface.captureEntryBlocked && !isWorking && !workSlot.isOccupied
+            && !externalOperationBlocked() && !needsEndConfirmation && invalidationNotice == nil
+            && [.idle, .ready].contains(phase)
+    }
+
+    /// `load` は利用できる画像バッファの追加分（bytes）を受け取り、保存済みPNGを別スレッドで読む。
+    func beginFromSavedImage(load: @escaping @Sendable (M0ImageLimits, Int) throws -> M0ImageAsset) {
+        guard canStartFromSavedImage, environmentAvailable(start: true) else { return }
+        guard permissionCheck(), protectedDataCheck() else {
+            interface.showFeedback("画面収録の許可かMacの状態を確認できません。メニューから、もう一度撮影してください"); return
+        }
+        guard interface.prepareForCollectionSelection() else { return }
+        let extra: Int
+        if isActive { releaseSession() }
+        do {
+            extra = try additionalRetainedImageBytes()
+            guard limits.maximumImageBytes > 0, extra < limits.maximumImageBytes else { throw M0ImageError.memoryLimit }
+        } catch {
+            interface.showFeedback("メモリが足りず、画像を足せません。少し待ってから、もう一度お試しください"); return
+        }
+        let identifier = UUID()
+        guard workSlot.acquire(identifier, securityTrace: securityTrace, mode: .collection) else { return }
+        interface.rememberCollectionOrigin()
+        let session = UUID()
+        sessionID = session; revision = UUID(); contentRevision = UUID()
+        let token = revision
+        workerImageBytes = limits.maximumImageBytes - extra
+        phase = .capturing; isWorking = true
+        statusText = "撮った画像を読み込んでいます…"
+        let limits = self.limits
+        worker = Task { [weak self, workSlot, securityTrace] in
+            securityTrace.record(.workerStarted, mode: .collection, phase: .capturing)
+            var adopted = false
+            do {
+                let asset = try await Task.detached(priority: .userInitiated) { try load(limits, extra) }.value
+                if let self, self.isCurrent(session: session, token: token), !Task.isCancelled {
+                    _ = try M0ImageComposer.validateChange(existing: [], candidate: asset, limits: limits,
+                                                                    retainingExtraBytes: self.additionalRetainedImageBytes())
+                    self.assets = [asset]; self.assetIDs = [UUID()]
+                    self.contentRevision = UUID(); self.revision = UUID()
+                    self.hasAdoptedSource = true; self.phase = .ready
+                    self.statusText = "撮った画像を1枚目にしました" + self.firstLossWarningSuffix()
+                    adopted = true
+                }
+            } catch {
+                if let self, self.isCurrent(session: session, token: token), !Task.isCancelled {
+                    self.releaseSession()
+                    self.interface.showFeedback("撮った画像を読み込めませんでした。画像は保存フォルダに残っています")
+                }
+            }
+            securityTrace.record(.workerReturned, mode: .collection, phase: .capturing)
+            workSlot.release(identifier, securityTrace: securityTrace, mode: .collection)
+            guard let self else { return }
+            self.finishWorker(identifier)
+            // 読込みの直後に続きの範囲を選ぶ。Escでやめれば、1枚目が入ったパネルへ戻る。
+            if adopted, self.sessionID == session { self.beginOrAdd(rememberOrigin: false) }
+        }
+    }
+
+    func canMove(assetID: UUID, by offset: Int) -> Bool {
+        guard canEdit, !workSlot.isOccupied, abs(offset) == 1,
+              let index = assetIDs.firstIndex(of: assetID) else { return false }
+        return assets.indices.contains(index + offset)
+    }
+
+    /// 隣り合う画像の順序だけを入れ替える（D18）。画像そのものと識別子は変えない。
+    @discardableResult
+    func move(assetID: UUID, by offset: Int) -> Bool {
+        guard canMove(assetID: assetID, by: offset), let index = assetIDs.firstIndex(of: assetID),
+              environmentAvailable() else { return false }
+        guard permissionCheck(), protectedDataCheck() else {
+            invalidate(message: CaptureEnvironmentEvent.unspecifiedLossReason + "です。"); return false
+        }
+        completed = nil
+        assets.swapAt(index, index + offset); assetIDs.swapAt(index, index + offset)
+        revision = UUID(); contentRevision = UUID()
+        statusText = "\(index + 1)枚目を\(index + offset + 1)枚目へ移しました"
+        return true
     }
 
     func beginOrAdd() {
@@ -552,12 +641,13 @@ final class CollectionCaptureCoordinator: ObservableObject {
     }
 
     func preparePreview() { encodeAndOptionallyCopy(write: false) }
-    func copy() { encodeAndOptionallyCopy(write: true) }
+    func copy(thenAnnotate: Bool = false) { encodeAndOptionallyCopy(write: true, annotate: thenAnnotate) }
 
-    private func encodeAndOptionallyCopy(write: Bool) {
+    private func encodeAndOptionallyCopy(write: Bool, annotate: Bool = false) {
         guard canCopy, environmentAvailable(), let session = sessionID else { return }
         guard permissionCheck(), protectedDataCheck() else { invalidate(message: CaptureEnvironmentEvent.unspecifiedLossReason + "です。"); return }
         interface.rememberCollectionOrigin()
+        interface.releaseFinishedAnnotation()
         let identifier = UUID()
         guard workSlot.acquire(identifier, securityTrace: securityTrace, mode: .collection) else { return }
         let token = revision
@@ -632,7 +722,9 @@ final class CollectionCaptureCoordinator: ObservableObject {
                     if self.onCaptureResult == nil {
                         self.interface.showFeedback("コピーしました。貼りたい所で、⌘と Vを同時に押してください。集めた画像は続けて編集できます")
                     }
-                    if self.interface.isOneClipActive { self.interface.returnToCollectionOrigin() }
+                    // 続けてコメントを書く場合は、元のアプリへ戻さず編集画面へ進む。
+                    if annotate { self.onAnnotateRequest?(content) }
+                    else if self.interface.isOneClipActive { self.interface.returnToCollectionOrigin() }
                 } else {
                     let conflict = outcome.code == .conflictBeforePrepare || outcome.code == .conflictAfterPrepare
                     let reason = conflict ? "ほかのコピーと重なりました。" : "コピーできませんでした。"

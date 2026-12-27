@@ -138,7 +138,11 @@ struct CaptureAnnotationControllerTests {
         print("PASS ANNOTATION-DOC-21 digit keys map to toolbar tools left to right and ignore other characters")
         try await testCrop(root)
         print("PASS ANNOTATION-DOC-22 crop applies, cancels and undoes; exported PNG is the cut-out with annotations in place")
-        print("PASS 22 annotation controller groups; injected clipboard and synthetic files only")
+        try await testFinishedDocument(root)
+        print("PASS ANNOTATION-DOC-23 a saved and copied document steps aside for the next capture and stays re-editable")
+        try await testTextFirstComment(root)
+        print("PASS ANNOTATION-DOC-24 text typed before choosing a place moves to the clicked place as one bubble")
+        print("PASS 24 annotation controller groups; injected clipboard and synthetic files only")
     }
     static func expect(_ value: @autoclosure () -> Bool, _ message: String) throws {
         guard value() else { throw Failure(description: message) }
@@ -374,6 +378,61 @@ struct CaptureAnnotationControllerTests {
         try expect(!h.controller.isDirty && h.controller.open(saved) && !h.controller.isWorking
                    && h.controller.annotations == notes && h.controller.canUndo,
                    "Re-entry reopened the flattened PNG and lost editable notes or history")
+        h.controller.invalidate()
+    }
+    static func testFinishedDocument(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "finished")
+        var returns = 0
+        h.controller.returnToWork = { returns += 1 }
+        try await h.load()
+        try expect(h.controller.blocksCapture, "An open document did not hold the capture gate")
+        h.draft("指示")
+        h.controller.saveAndCopy()
+        await h.controller.waitForWorker()
+        try expect(h.controller.isFinished && !h.controller.blocksCapture && returns == 1,
+                   "A completed export kept blocking capture or did not return to work")
+        h.controller.show()
+        try expect(!h.controller.isFinished && h.controller.blocksCapture && h.controller.canUndo,
+                   "Reopening a finished document lost its gate or history")
+        h.controller.releaseFinishedDocument()
+        try expect(h.controller.isOpen, "Releasing finished documents closed one being edited")
+        h.clipboard.mode = .rejected
+        h.controller.saveAndCopy()
+        await h.controller.waitForWorker()
+        try expect(!h.controller.isFinished && returns == 1, "A failed copy hid the editor")
+        h.clipboard.mode = .accepted
+        h.controller.saveAndCopy()
+        await h.controller.waitForWorker()
+        try expect(h.controller.isFinished && returns == 2, "A repeated copy did not finish the document")
+        let other = root.appendingPathComponent("finished-next.png")
+        try M0ImageComposer.compose(assets: [M0ImageFixture.make(index: 2, width: 800, height: 400)]).pngData.write(to: other)
+        try expect(h.controller.open(other), "A finished document refused the next image")
+        await h.controller.waitForWorker()
+        try expect(h.controller.image?.image.width == 800 && h.controller.annotations.isEmpty,
+                   "The next image did not replace the finished document")
+        h.draft("次の指示")
+        h.controller.saveAndCopy()
+        await h.controller.waitForWorker()
+        h.controller.environmentDidChange(.displayChanged)
+        try expect(!h.controller.isOpen && h.controller.lossNotice == nil, "A finished document was reported as lost")
+        try await h.load()
+        h.draft("もう一度")
+        h.controller.saveAndCopy()
+        await h.controller.waitForWorker()
+        h.controller.releaseFinishedDocument()
+        try expect(!h.controller.isOpen && h.controller.image == nil, "A finished image was retained during the next capture")
+    }
+    static func testTextFirstComment(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "text-first")
+        try await h.load()
+        h.controller.selectTool(.comment)
+        h.controller.commentDraft = "ここです"
+        h.controller.gesture(from: CGPoint(x: 0.2, y: 0.3), to: CGPoint(x: 0.2, y: 0.3))
+        try expect(h.controller.annotations.isEmpty && h.controller.commentDraft == "ここです"
+                   && h.controller.pendingCommentPoint == CGPoint(x: 0.2, y: 0.3), "The typed comment did not move to the click")
+        h.controller.applyComment()
+        try expect(h.controller.annotations.count == 1 && abs(h.controller.annotations[0].start.x - 0.2) < 0.001,
+                   "The moved comment was duplicated or misplaced")
         h.controller.invalidate()
     }
     static func testColorTargets(_ root: URL) async throws {
