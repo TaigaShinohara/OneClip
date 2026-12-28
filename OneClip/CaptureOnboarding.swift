@@ -66,7 +66,7 @@ struct OneClipOnboardingView: View {
         VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
             Text("必要なところを集めて、ひと貼り").oneClipTitle()
             VStack(alignment: .leading, spacing: 20) {
-                step(1, "lock", "画面収録の許可を確認", "必要な場合だけ、次の画面で設定方法をご案内します。")
+                step(1, "lock", "最初に1回だけ、Macの設定", "次の画面の案内どおりに、OneClip をオンにします。設定済みなら出ません。")
                 step(2, "viewfinder", "コピーしたい範囲をドラッグ", "指を離すと、今コピーしている内容が画像に置き換わります。選択中は Esc で取り消せます。")
                 step(3, "doc.on.clipboard", "⌘V で貼り付け", "チャットやメールの入力欄で貼り付けます。")
                 step(4, "square.stack", "足して、指して、1枚で伝える", "右下の小窓から、合わせて4か所まで集められます。吹き出しや囲みで「ここ」も示せます。")

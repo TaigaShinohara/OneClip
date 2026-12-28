@@ -628,6 +628,27 @@ struct SingleCaptureCoordinatorTests {
                    && h.interface.selectionCalls == 0 && h.permissions.requestCalls == 1,
                    "Permission lost before selection must return to setup without requesting again")
         h.coordinator.cancel()
+
+        // Reopened mid-setup: continue the guide, but never request or select without a click.
+        for allowed in [false, true] {
+            let resumed = try Harness()
+            resumed.permissions.allowed = allowed
+            resumed.coordinator.resumePermissionSetup()
+            try expect(resumed.coordinator.phase == .permission && resumed.interface.permissionCalls == 1
+                       && resumed.coordinator.permissionStatus == (allowed ? .granted : .requestUnconfirmed)
+                       && resumed.permissions.requestCalls == 0 && resumed.interface.selectionCalls == 0,
+                       "Resumed setup lost its step, requested permission or started a selection")
+            resumed.coordinator.cancel()
+        }
+        let suite = "OneClip.PermissionResume.\(UUID().uuidString)"
+        let defaults = UserDefaults(suiteName: suite)!
+        defer { defaults.removePersistentDomain(forName: suite) }
+        CapturePreferences(defaults: defaults).pendingPermissionSetup = .collection
+        try expect(CapturePreferences(defaults: defaults).pendingPermissionSetup == .collection,
+                   "Setup progress did not survive a relaunch")
+        CapturePreferences(defaults: defaults).pendingPermissionSetup = nil
+        try expect(CapturePreferences(defaults: defaults).pendingPermissionSetup == nil,
+                   "Finished setup would reappear at launch")
     }
 
     @MainActor

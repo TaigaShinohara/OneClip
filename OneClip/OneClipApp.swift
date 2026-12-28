@@ -83,7 +83,10 @@ struct OneClipApp: App {
                     }
                 }
                 if capture.isWorking || [.selecting, .onboarding, .permission].contains(capture.phase) {
-                    Button(capture.isRetryingCopy ? "再コピーをやめる" : "今の撮影をやめる") { capture.cancel() }
+                    Button(capture.isRetryingCopy ? "再コピーをやめる" : "今の撮影をやめる") {
+                        CapturePreferences.shared.pendingPermissionSetup = nil
+                        capture.cancel()
+                    }
                         .disabled(capture.phase == .writing)
                 }
                 if capture.problem != nil {
@@ -97,7 +100,10 @@ struct OneClipApp: App {
                     .disabled(!OneClipModeActions.canStartCollection)
                 if collection.phase == .permission {
                     Button("許可画面を表示…") { NativeCaptureInterface.shared.focusPermission(owner: .collection) }
-                    Button("今の撮影をやめる") { collection.cancelOperation() }
+                    Button("今の撮影をやめる") {
+                        CapturePreferences.shared.pendingPermissionSetup = nil
+                        collection.cancelOperation()
+                    }
                 } else if collection.isActive {
                     Text(Self.menuSummary(collection.contentStatusText))
                     if !collection.statusText.isEmpty && collection.statusText != collection.contentStatusText {
@@ -132,7 +138,10 @@ struct OneClipApp: App {
                             .disabled(!recording.canBegin)
                     case .permission:
                         Button("許可画面を表示…") { NativeCaptureInterface.shared.focusPermission(owner: .recording) }
-                        Button("録画をやめる") { recording.cancel() }
+                        Button("録画をやめる") {
+                            CapturePreferences.shared.pendingPermissionSetup = nil
+                            recording.cancel()
+                        }
                     case .selecting, .countdown:
                         Button("録画をやめる") { recording.cancel() }
                     case .recording:
@@ -474,7 +483,7 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
         if M3FailureLab.isEnabled { M3FailureLab.shared.show(); return }
         #endif
         keys.start()
-        interface.showWelcomeIfNeeded()
+        if !interface.resumePermissionSetupIfNeeded() { interface.showWelcomeIfNeeded() }
         #if DEBUG && ONECLIP_M3_SETTINGS_TRIAL
         // Explicit, separately identified Debug artifact; keep the normal settings path.
         CaptureSettingsController.shared.show()

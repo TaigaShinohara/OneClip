@@ -357,6 +357,7 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
         } else if window === permissionWindow {
             let owner = permissionOwner
             permissionOwner = nil
+            CapturePreferences.shared.pendingPermissionSetup = nil
             if owner == .collection { collectionCoordinator?.cancelOperation() }
             else if owner == .single { coordinator?.cancel() }
             else if owner == .recording { recordingCoordinator?.cancel() }
