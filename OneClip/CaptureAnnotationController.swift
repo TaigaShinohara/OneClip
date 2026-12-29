@@ -337,6 +337,16 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         } catch { statusText = Self.failureText(error) }
     }
 
+    // AXPress の応答中に本文欄やウインドウを切り替えると、操作済みでも AXError.failure が返る。
+    func performAfterAXPress(_ action: @escaping @MainActor () -> Void) {
+        let id = operationID
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.operationID == id, self.isOpen, self.window?.isVisible == true,
+                  !self.isWorking, !self.interactionBlocked() else { return }
+            action()
+        }
+    }
+
     /// 作成ツールへ切り替える時は選択を解き、続く色の指定が直前の注釈へ及ばないようにする。
     /// コメント・四角囲み・番号は、選んだ時点で画像の中央へ置く。置いたまま触らずに別のモードへ移ると、その注釈は消す。
     func selectTool(_ kind: CaptureAnnotation.Kind?) {

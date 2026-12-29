@@ -3,6 +3,7 @@ import SwiftUI
 
 /// 注釈編集画面のショートカットを、実際のキーイベント（NSApplication.sendEvent）で確認する。
 /// SwiftUIのApp（MenuBarExtra＋メインメニュー）の中で起動し、架空PNG・偽クリップボード・一時フォルダだけを使う。
+/// `--ax-press` は許可済みの環境でのみ、別プロセスから実際の AXPress を試す。
 /// `--focus-canvas` を付けると、キャンバスを最初の入力先にして試す。
 @MainActor
 final class ShortcutClipboard: CaptureClipboardWriting {
@@ -73,6 +74,22 @@ final class ShortcutProbeDelegate: NSObject, NSApplicationDelegate {
         if CommandLine.arguments.contains("--focus-canvas"),
            let canvas = window.contentView.flatMap({ find($0) { String(describing: type(of: $0)).contains("AnnotationCanvasView") } }) {
             print("canvas focus: \(window.makeFirstResponder(canvas))")
+        }
+        if CommandLine.arguments.contains("--ax-press") {
+            defer { c.invalidate() }
+            let client = Process()
+            client.executableURL = Bundle.main.executableURL
+            client.arguments = ["--press-parent"]
+            try client.run()
+            for _ in 0..<400 where client.isRunning { await pump(0.05) }
+            guard !client.isRunning else { client.terminate(); print("ERROR AX client timeout"); return true }
+            for _ in 0..<100 where client.terminationStatus == 0 && window.isVisible { await pump(0.05) }
+            guard client.terminationStatus == 0, c.isFinished, !window.isVisible,
+                  c.annotations.map(\.text) == ["確認用"], clipboard.calls == 1 else {
+                print("ERROR AXPress or editor state"); return true
+            }
+            print("OK   AXPressでコメントを5回選択し、本文フォーカス・適用・再編集・1回の保存とコピーを確認")
+            return false
         }
         var failed = false
         // 直近の結果が分かるよう、各行は実際の状態（注釈数・選択・クリップボード呼出し）で判定する。
@@ -265,7 +282,75 @@ final class ShortcutProbeDelegate: NSObject, NSApplicationDelegate {
     }
 }
 
+// AXPress が失敗を返しても画面だけは切り替わる場合があるため、外部から両方を検査する。
 @main
+enum ShortcutProbe {
+    @MainActor static func main() {
+        if CommandLine.arguments.contains("--press-parent") {
+            exit(pressParent() ? 0 : 1)
+        }
+        ShortcutProbeApp.main()
+    }
+
+    private static func pressParent() -> Bool {
+        let pid = getppid()
+        guard AXIsProcessTrusted(), let parent = NSRunningApplication(processIdentifier: pid),
+              parent.executableURL?.resolvingSymlinksInPath() == Bundle.main.executableURL?.resolvingSymlinksInPath()
+        else { print("ERROR Expected a trusted AX client and the synthetic parent"); return false }
+        let app = AXUIElementCreateApplication(pid)
+        func read(_ element: AXUIElement, _ key: String) -> AnyObject? {
+            var result: CFTypeRef?
+            guard AXUIElementCopyAttributeValue(element, key as CFString, &result) == .success else { return nil }
+            return result
+        }
+        func button(_ element: AXUIElement, _ name: String) -> AXUIElement? {
+            if read(element, kAXRoleAttribute) as? String == kAXButtonRole,
+               read(element, kAXDescriptionAttribute) as? String == name ||
+               read(element, kAXTitleAttribute) as? String == name { return element }
+            for child in read(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
+                if let match = button(child, name) { return match }
+            }
+            return nil
+        }
+        guard let window = (read(app, kAXWindowsAttribute) as? [AXUIElement])?.first(where: {
+            (read($0, kAXTitleAttribute) as? String)?.contains("コメント・記号") == true
+        }) else { return false }
+        func focusedText() -> AXUIElement? {
+            guard let focused = read(app, kAXFocusedUIElementAttribute),
+                  CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+            let element = focused as! AXUIElement
+            return read(element, kAXRoleAttribute) as? String == kAXTextAreaRole ? element : nil
+        }
+        func press(_ name: String, until ready: () -> Bool) -> Bool {
+            guard let tool = button(window, name) else { print("ERROR missing", name); return false }
+            let status = AXUIElementPerformAction(tool, kAXPressAction as CFString)
+            guard status == .success else { print("ERROR AXPress", name, status.rawValue); return false }
+            for _ in 0..<50 {
+                Thread.sleep(forTimeInterval: 0.04)
+                if ready() { return true }
+            }
+            print("ERROR AX state", name)
+            return false
+        }
+        for index in 0..<9 {
+            let name = index.isMultiple(of: 2) ? "コメント" : "選択"
+            guard press(name, until: {
+                guard let current = button(window, name) else { return false }
+                return read(current, kAXValueAttribute) as? String == "選択中" &&
+                    (focusedText() != nil) == (name == "コメント")
+            }) else { return false }
+        }
+        guard let field = focusedText(),
+              AXUIElementSetAttributeValue(field, kAXValueAttribute as CFString, "確認用" as CFString) == .success,
+              let apply = button(window, "コメントを適用"),
+              read(apply, kAXEnabledAttribute) as? Bool == true else { return false }
+        return press("コメントを適用") { button(window, "画像上で編集") != nil }
+            && press("画像上で編集") { button(window, "右欄で編集") != nil && focusedText() != nil }
+            && press("右欄で編集") { button(window, "画像上で編集") != nil && focusedText() != nil }
+            && press("保存してコピー") { true }
+    }
+}
+
 struct ShortcutProbeApp: App {
     @NSApplicationDelegateAdaptor(ShortcutProbeDelegate.self) var delegate
     var body: some Scene {

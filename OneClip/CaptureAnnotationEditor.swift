@@ -76,10 +76,10 @@ struct CaptureAnnotationEditorView: View {
             toolGroup.labelStyle(.titleAndIcon)
                 .disabled(controller.isCropping)
             Spacer(minLength: 12)
-            Button { controller.undo(); controller.requestCanvasFocus() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 28, height: 30).contentShape(Rectangle()) }
+            editorButton { controller.undo(); controller.requestCanvasFocus() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 28, height: 30).contentShape(Rectangle()) }
                 .disabled(!controller.canUndo || controller.isWorking)
                 .help("元に戻す（⌘Z）").accessibilityLabel("元に戻す")
-            Button { controller.redo(); controller.requestCanvasFocus() } label: { Image(systemName: "arrow.uturn.forward").frame(width: 28, height: 30).contentShape(Rectangle()) }
+            editorButton { controller.redo(); controller.requestCanvasFocus() } label: { Image(systemName: "arrow.uturn.forward").frame(width: 28, height: 30).contentShape(Rectangle()) }
                 .disabled(!controller.canRedo || controller.isWorking)
                 .help("やり直す（⇧⌘Z）").accessibilityLabel("やり直す")
             Button { showPrivacyNotice.toggle() } label: { Image(systemName: "info.circle").frame(width: 28, height: 30).contentShape(Rectangle()) }
@@ -185,7 +185,7 @@ struct CaptureAnnotationEditorView: View {
     }
 
     private func cropButton(_ item: EditorTool.Item, number: Int) -> some View {
-        Button {
+        editorButton {
             controller.beginCrop()
             if controller.isCropping { commentFocused = false }
         } label: {
@@ -197,8 +197,15 @@ struct CaptureAnnotationEditorView: View {
         .help("残す範囲を選んで切り抜きます。注釈の位置は変わりません。（\(number)）")
     }
 
+    // クリックとショートカットは同期のまま、アクセシビリティの実行だけを次の周回へ送る。
+    private func editorButton<Content: View>(role: ButtonRole? = nil, action: @escaping @MainActor () -> Void,
+                                             @ViewBuilder label: () -> Content) -> some View {
+        Button(role: role, action: action, label: label)
+            .accessibilityAction(.default) { controller.performAfterAXPress(action) }
+    }
+
     private func toolButton(_ kind: CaptureAnnotation.Kind?, title: String, symbol: String, number: Int) -> some View {
-        Button {
+        editorButton {
             controller.selectTool(kind)
             if kind != .comment, controller.tool == kind, !controller.hasDraftChanges, !controller.hasMarkedComposition {
                 commentFocused = false
@@ -287,9 +294,11 @@ struct CaptureAnnotationEditorView: View {
                             }
                     }
                     if controller.selectedAnnotation?.kind == .comment {
-                        Button(controller.editingOnCanvas ? "右欄で編集" : "画像上で編集",
-                               systemImage: controller.editingOnCanvas ? "sidebar.right" : "pencil") {
+                        editorButton {
                             controller.focusSelectedComment(onCanvas: !controller.editingOnCanvas)
+                        } label: {
+                            Label(controller.editingOnCanvas ? "右欄で編集" : "画像上で編集",
+                                  systemImage: controller.editingOnCanvas ? "sidebar.right" : "pencil")
                         }
                         .disabled(controller.isWorking)
                     }
@@ -318,10 +327,10 @@ struct CaptureAnnotationEditorView: View {
                             .fixedSize(horizontal: false, vertical: true)
                     }
                     if !controller.hasDraftChanges && !controller.editingOnCanvas {
-                        Button("選択した注釈を削除", role: .destructive) {
+                        editorButton(role: .destructive) {
                             controller.deleteSelected()
                             controller.requestCanvasFocus()
-                        }
+                        } label: { Text("選択した注釈を削除") }
                         .disabled(controller.isWorking)
                     }
                 } else if !canEditComment, controller.image != nil {
@@ -374,7 +383,7 @@ struct CaptureAnnotationEditorView: View {
 
     private func commentActions(disabled: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
-            Button { controller.applyComment() } label: {
+            editorButton { controller.applyComment() } label: {
                 HStack(spacing: 8) {
                     Label("コメントを適用", systemImage: "checkmark")
                     Spacer(minLength: 0)
@@ -399,7 +408,7 @@ struct CaptureAnnotationEditorView: View {
                         .accessibilityHidden(true)
                 }
             if !disabled {
-                Button { controller.applyComment(addAnother: true) } label: {
+                editorButton { controller.applyComment(addAnother: true) } label: {
                     HStack {
                         Label("適用して次を追加", systemImage: "plus.bubble")
                         Text("⇧⌘↩").foregroundStyle(.secondary).accessibilityHidden(true)
@@ -408,10 +417,10 @@ struct CaptureAnnotationEditorView: View {
                     .accessibilityHint("Shift、Command、Returnで続けて追加")
                     .help("適用して次の吹き出しへ（⇧⌘Return）")
             }
-            Button("入力を取り消す") {
+            editorButton {
                 controller.cancelEditing()
                 commentFocused = false
-            }
+            } label: { Text("入力を取り消す") }
             .disabled(!canEditComment || controller.isWorking)
         }
     }
@@ -463,14 +472,14 @@ struct CaptureAnnotationEditorView: View {
 
     private var keyboardActions: some View {
         HStack {
-            Button("前へ", systemImage: "chevron.left") { controller.selectAdjacent(-1) }
+            editorButton { controller.selectAdjacent(-1) } label: { Label("前へ", systemImage: "chevron.left") }
                 .keyboardShortcut("[", modifiers: .command)
                 .accessibilityLabel("前の注釈を選択").help("前の注釈を選択（⌘[）")
                 .disabled(controller.annotations.isEmpty || controller.isWorking)
             Text(controller.selectedPosition)
                 .font(.caption.monospacedDigit())
                 .accessibilityLabel("注釈 \(controller.selectedPosition)")
-            Button("次へ", systemImage: "chevron.right") { controller.selectAdjacent(1) }
+            editorButton { controller.selectAdjacent(1) } label: { Label("次へ", systemImage: "chevron.right") }
                 .keyboardShortcut("]", modifiers: .command)
                 .accessibilityLabel("次の注釈を選択").help("次の注釈を選択（⌘]）")
                 .disabled(controller.annotations.isEmpty || controller.isWorking)
@@ -543,8 +552,9 @@ struct CaptureAnnotationEditorView: View {
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if controller.isWorking { ProgressView().controlSize(.small) }
-            Button("閉じる") { _ = controller.requestClose() }.disabled(controller.isWorking || controller.isCropping)
-            Button("保存してコピー", systemImage: "doc.on.doc") { controller.saveAndCopy() }
+            editorButton { _ = controller.requestClose() } label: { Text("閉じる") }
+                .disabled(controller.isWorking || controller.isCropping)
+            editorButton { controller.saveAndCopy() } label: { Label("保存してコピー", systemImage: "doc.on.doc") }
                 .buttonStyle(OneClipPrimary()).oneClipActions().disabled(!controller.canExport || controller.isWorking || preview.error != nil)
                 .keyboardShortcut("s", modifiers: .command)
                 .help("注釈を焼き込んだPNGを別に保存してコピーします（⌘S）。原本は残ります。")
