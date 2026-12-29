@@ -50,6 +50,10 @@ struct CaptureAnnotationEditorView: View {
         .frame(minWidth: 740, minHeight: 480)
         .disabled(controller.interactionBlocked())
         .oneClipGround()
+        // 超過文字数が打鍵ごとに変わっても読み上げを繰り返さない。
+        .onChange(of: preview.error != nil) { _, invalid in
+            if invalid, let error = preview.error { Self.announce(error) }
+        }
         .onChange(of: controller.commentFocusRequest) { _, _ in
             commentFocused = canEditComment && !controller.editingOnCanvas
         }
@@ -255,6 +259,7 @@ struct CaptureAnnotationEditorView: View {
                             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(scheme.yohaku.controlBorder))
                             .disabled(!canEditComment || controller.isWorking)
                             .accessibilityLabel("画像に付けるコメント")
+                            .accessibilityHint(Text(preview.error ?? "CommandとReturnで適用、CommandとSで入力中の文も保存してコピーします。"))
                             .onExitCommand {
                                 controller.cancelEditing()
                                 commentFocused = false
@@ -274,7 +279,7 @@ struct CaptureAnnotationEditorView: View {
                 if controller.isCropping {
                     cropPanel
                 } else if controller.hasUntouchedPlacement, let selected = controller.selectedAnnotation {
-                    Label(kindTitle(selected.kind) + "を仮置き中", systemImage: "pin").font(.headline)
+                    Label(selected.kind.editorTitle + "を仮置き中", systemImage: "pin").font(.headline)
                     Text(selected.kind == .rectangle
                          ? "枠線をドラッグして移動、四隅でサイズ変更。枠の外からドラッグして描き直せます。"
                          : "置きたい場所をクリック。ドラッグでも移動できます。")
@@ -287,7 +292,7 @@ struct CaptureAnnotationEditorView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 } else if let selected = controller.selectedAnnotation {
                     if selected.kind != .comment {
-                        Label(kindTitle(selected.kind) + "を選択中", systemImage: "checkmark.circle").font(.headline)
+                        Label(selected.kind.editorTitle + "を選択中", systemImage: "checkmark.circle").font(.headline)
                         Text(selectionHelp(selected.kind))
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -303,7 +308,10 @@ struct CaptureAnnotationEditorView: View {
                     Text(toolHelp).fixedSize(horizontal: false, vertical: true)
                 }
                 if let image = controller.image, !controller.isCropping {
-                    if !controller.annotations.isEmpty && !controller.hasUntouchedPlacement { keyboardActions }
+                    if !controller.annotations.isEmpty && !controller.hasUntouchedPlacement &&
+                        (controller.annotations.count > 1 || controller.selectedID == nil) {
+                        keyboardActions.disabled(preview.error != nil)
+                    }
                     if !canEditComment {
                         if controller.crop != nil { cropAppliedPanel }
                         Text(sizeText(image))
@@ -433,14 +441,14 @@ struct CaptureAnnotationEditorView: View {
     private var commentHelp: String {
         if controller.editingOnCanvas { return "Return で改行、Esc で取消。右欄に移ると仕上がりを確認できます。" }
         if controller.pendingCommentPoint != nil {
-            return controller.hasDraftChanges ? "プレビュー中。画像をクリックして指す位置を変えられます。" : "ここに入力すると画像に吹き出しが表示されます。"
+            return controller.hasDraftChanges ? "プレビュー中。画像をクリックして指す位置を変えられます。" : "本文を入力すると吹き出しが表示されます。画像をクリックして位置を変えられます。"
         }
-        if controller.hasDraftChanges { return "変更をプレビュー中です。適用すると確定します。" }
+        if controller.hasDraftChanges { return "変更をプレビュー中です。保存すると変更も反映されます。" }
         return "ダブルクリックか Return で画像上で編集。丸印をドラッグで移動。"
     }
 
     private var toolTitle: String {
-        if let tool = controller.tool { return kindTitle(tool) }
+        if let tool = controller.tool { return tool.editorTitle }
         return controller.annotations.isEmpty ? "画像に書き込む" : "注釈を選択"
     }
 
@@ -451,7 +459,7 @@ struct CaptureAnnotationEditorView: View {
         case .freehand: return "画像をドラッグして線を描きます。"
         case .number: return "クリックするたびに番号を追加します。"
         case nil: return controller.annotations.isEmpty
-            ? "上の「コメント」で説明を添えたり、「四角囲み」で場所を示したりできます。"
+            ? "「コメント」を選び、画像をクリックして指す位置を決めます。"
             : "画像の文字や線をクリックすると、位置や色を変えられます。"
         }
     }
@@ -459,15 +467,6 @@ struct CaptureAnnotationEditorView: View {
     private func selectionHelp(_ kind: CaptureAnnotation.Kind) -> String {
         if controller.tool == .number { return "クリックで次の番号を追加。「選択」に戻ると位置や色を変えられます。" }
         return kind == .rectangle ? "枠線をドラッグして移動、四隅でサイズ変更。" : "ドラッグか矢印キーで移動できます。"
-    }
-
-    private func kindTitle(_ kind: CaptureAnnotation.Kind) -> String {
-        switch kind {
-        case .comment: return "吹き出しコメント"
-        case .rectangle: return "四角囲み"
-        case .freehand: return "手書き囲み"
-        case .number: return "番号"
-        }
     }
 
     /// 保存・コピーの結果を VoiceOver に読み上げさせる（画面の文言だけでは通知されないため）。
@@ -483,9 +482,12 @@ struct CaptureAnnotationEditorView: View {
             : preview.notes.first { $0.id == controller.selectedID }
         let clipped = active.map(controller.extendsBeyondCrop) ?? false
         let warning = "注釈のうち暗い部分は保存されません。"
-        let message = clipped && controller.canExport
+        let status = clipped && controller.canExport
             ? (controller.statusText.isEmpty ? warning : controller.editorMessage + " " + warning)
             : controller.editorMessage
+        let includesDraft = controller.hasDraftChanges && preview.error == nil && controller.canExport
+            && controller.statusText.isEmpty && !clipped
+        let message = includesDraft ? "入力中の文も含めて別のPNGに保存します。原本は残ります。" : status
         return HStack(spacing: 16) {
             Picker("表示倍率", selection: $zoomPercent) {
                 Text(fitPercent.map { "全体（\($0)%）" } ?? "全体").tag(Int?.none)
@@ -529,7 +531,6 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
         canvas.controller = controller
         canvas.setAccessibilityElement(true)
         canvas.setAccessibilityRole(.image)
-        canvas.setAccessibilityLabel("注釈を付ける画像")
         scroll.documentView = canvas
         return scroll
     }
@@ -544,7 +545,7 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
             scroll.contentView.scroll(to: .zero)
         }
         canvas.cancelGestureIfUnavailable()
-        canvas.setAccessibilityValue(controller.isCropping ? "トリミング中" : "注釈 " + controller.selectedPosition)
+        canvas.setAccessibilityLabel("注釈を付ける画像。" + controller.canvasDescription)
         if canvas.focusRequest != controller.canvasFocusRequest {
             canvas.focusRequest = controller.canvasFocusRequest
             // SwiftUIが本文欄を閉じ終えてから入力先を移す。
@@ -795,7 +796,7 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation, NSTextVi
         input.delegate = self
         input.allowsUndo = true
         input.setAccessibilityLabel("画像上のコメント本文")
-        input.setAccessibilityHelp("Returnで改行、CommandとReturnで適用、Escapeで取り消します。")
+        input.setAccessibilityHelp("Returnで改行、CommandとReturnで適用、CommandとSで入力中の文も保存してコピー、Escapeで取り消します。")
         scroll.documentView = input
         editorScroll = scroll
         addSubview(scroll)
