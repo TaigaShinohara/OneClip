@@ -586,7 +586,7 @@ enum CaptureAnnotationRenderer {
         throw CaptureAnnotationError.commentDoesNotFit
     }
 
-    private static func createBubblePath(rect: CGRect, tailTip: CGPoint, radius: CGFloat = 8) -> CGPath {
+    static func createBubblePath(rect: CGRect, tailTip: CGPoint, radius: CGFloat = 8) -> CGPath {
         let path = CGMutablePath()
         if rect.insetBy(dx: -4, dy: -4).contains(tailTip) {
             path.addRoundedRect(in: rect, cornerWidth: radius, cornerHeight: radius)

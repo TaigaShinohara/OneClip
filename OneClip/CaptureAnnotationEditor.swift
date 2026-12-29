@@ -51,7 +51,7 @@ struct CaptureAnnotationEditorView: View {
         .disabled(controller.interactionBlocked())
         .oneClipGround()
         .onChange(of: controller.commentFocusRequest) { _, _ in
-            commentFocused = canEditComment
+            commentFocused = canEditComment && !controller.editingOnCanvas
         }
         .onChange(of: controller.isOpen) { _, open in
             if !open { commentFocused = false }
@@ -187,7 +187,7 @@ struct CaptureAnnotationEditorView: View {
     private func toolButton(_ kind: CaptureAnnotation.Kind?, title: String, symbol: String, number: Int) -> some View {
         Button {
             controller.selectTool(kind)
-            if kind != .comment, controller.tool == kind, !controller.hasDraftChanges {
+            if kind != .comment, controller.tool == kind, !controller.hasDraftChanges, !controller.hasMarkedComposition {
                 commentFocused = false
                 controller.requestCanvasFocus()
             }
@@ -247,19 +247,28 @@ struct CaptureAnnotationEditorView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
-                    TextEditor(text: $controller.commentDraft)
-                        .font(.body).focused($commentFocused)
-                        .frame(height: 76).padding(6)
-                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(scheme.yohaku.controlBorder))
-                        .disabled(!canEditComment || controller.isWorking)
-                        .accessibilityLabel("画像に付けるコメント")
-                        .onExitCommand {
-                            controller.cancelEditing()
-                            commentFocused = false
+                    if !controller.editingOnCanvas {
+                        TextEditor(text: $controller.commentDraft)
+                            .font(.body).focused($commentFocused)
+                            .frame(height: 76).padding(6)
+                            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(scheme.yohaku.controlBorder))
+                            .disabled(!canEditComment || controller.isWorking)
+                            .accessibilityLabel("画像に付けるコメント")
+                            .onExitCommand {
+                                controller.cancelEditing()
+                                commentFocused = false
+                            }
+                    }
+                    if controller.selectedAnnotation?.kind == .comment {
+                        Button(controller.editingOnCanvas ? "右欄で編集" : "画像上で編集",
+                               systemImage: controller.editingOnCanvas ? "sidebar.right" : "pencil") {
+                            controller.focusSelectedComment(onCanvas: !controller.editingOnCanvas)
                         }
-                    if controller.pendingCommentPoint != nil || controller.hasDraftChanges {
-                        commentActions(disabled: controller.isWorking || preview.error != nil || !controller.hasDraftChanges)
+                        .disabled(controller.isWorking)
+                    }
+                    if controller.editingOnCanvas || controller.pendingCommentPoint != nil || controller.hasDraftChanges {
+                        commentActions(disabled: controller.isWorking || preview.error != nil || (!controller.editingOnCanvas && !controller.hasDraftChanges))
                     }
                 }
                 if controller.isCropping {
@@ -282,7 +291,7 @@ struct CaptureAnnotationEditorView: View {
                         Text(selectionHelp(selected.kind))
                             .fixedSize(horizontal: false, vertical: true)
                     }
-                    if !controller.hasDraftChanges {
+                    if !controller.hasDraftChanges && !controller.editingOnCanvas {
                         Button("選択した注釈を削除", role: .destructive) {
                             controller.deleteSelected()
                             controller.requestCanvasFocus()
@@ -342,8 +351,14 @@ struct CaptureAnnotationEditorView: View {
                         .accessibilityHidden(true)
                 }
             if !disabled {
-                Button("適用して次を追加", systemImage: "plus.bubble") { controller.applyComment(addAnother: true) }
-                    .help("コメントを適用し、続けて次の吹き出しを置きます")
+                Button { controller.applyComment(addAnother: true) } label: {
+                    HStack {
+                        Label("適用して次を追加", systemImage: "plus.bubble")
+                        Text("⇧⌘↩").foregroundStyle(.secondary).accessibilityHidden(true)
+                    }
+                }
+                    .accessibilityHint("Shift、Command、Returnで続けて追加")
+                    .help("適用して次の吹き出しへ（⇧⌘Return）")
             }
             Button("入力を取り消す") {
                 controller.cancelEditing()
@@ -404,6 +419,9 @@ struct CaptureAnnotationEditorView: View {
                 .keyboardShortcut("[", modifiers: .command)
                 .accessibilityLabel("前の注釈を選択").help("前の注釈を選択（⌘[）")
                 .disabled(controller.annotations.isEmpty || controller.isWorking)
+            Text(controller.selectedPosition)
+                .font(.caption.monospacedDigit())
+                .accessibilityLabel("注釈 \(controller.selectedPosition)")
             Button("次へ", systemImage: "chevron.right") { controller.selectAdjacent(1) }
                 .keyboardShortcut("]", modifiers: .command)
                 .accessibilityLabel("次の注釈を選択").help("次の注釈を選択（⌘]）")
@@ -413,11 +431,12 @@ struct CaptureAnnotationEditorView: View {
     }
 
     private var commentHelp: String {
+        if controller.editingOnCanvas { return "Return で改行、Esc で取消。右欄に移ると仕上がりを確認できます。" }
         if controller.pendingCommentPoint != nil {
             return controller.hasDraftChanges ? "プレビュー中。画像をクリックして指す位置を変えられます。" : "ここに入力すると画像に吹き出しが表示されます。"
         }
         if controller.hasDraftChanges { return "変更をプレビュー中です。適用すると確定します。" }
-        return "吹き出しをダブルクリックで本文を編集。丸印をドラッグで移動。"
+        return "ダブルクリックか Return で画像上で編集。丸印をドラッグで移動。"
     }
 
     private var toolTitle: String {
@@ -525,10 +544,17 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
             scroll.contentView.scroll(to: .zero)
         }
         canvas.cancelGestureIfUnavailable()
+        canvas.setAccessibilityValue(controller.isCropping ? "トリミング中" : "注釈 " + controller.selectedPosition)
         if canvas.focusRequest != controller.canvasFocusRequest {
             canvas.focusRequest = controller.canvasFocusRequest
             // SwiftUIが本文欄を閉じ終えてから入力先を移す。
-            DispatchQueue.main.async { [weak canvas] in canvas?.window?.makeFirstResponder(canvas) }
+            let revision = controller.commentFocusRequest
+            DispatchQueue.main.async { [weak canvas] in
+                guard let canvas, let document = canvas.controller, document.isOpen,
+                      document.commentFocusRequest == revision, !document.editingOnCanvas,
+                      !document.hasMarkedComposition else { return }
+                canvas.window?.makeFirstResponder(canvas)
+            }
         }
         let currentImageID = controller.image.map { ObjectIdentifier($0.image) }
         let layoutChanged = zoomChanged || canvas.lastImageID != currentImageID
@@ -548,6 +574,8 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
             canvas.lastRenderState = renderState
             canvas.needsDisplay = true
         }
+        canvas.syncCommentEditor()
+        canvas.revealNewSelection()
         let cursorState = AnnotationCanvasView.CursorState(
             isOpen: controller.isOpen, isWorking: controller.isWorking,
             isCropping: controller.isCropping, tool: controller.tool
@@ -561,6 +589,7 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
     static func dismantleNSView(_ scroll: AnnotationScrollView, coordinator: ()) {
         if let canvas = scroll.documentView as? AnnotationCanvasView {
             canvas.finishGesture()
+            canvas.removeCommentEditor()
             canvas.syncBlurredBackdrop(for: nil)
             canvas.controller = nil
         }
@@ -597,7 +626,7 @@ private final class AnnotationScrollView: NSScrollView {
 
 /// A flipped, top-left canvas that never owns an image outside its controller.
 @MainActor
-private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
+private final class AnnotationCanvasView: NSView, NSMenuItemValidation, NSTextViewDelegate {
     struct RenderState: Equatable {
         let imageID: ObjectIdentifier?
         let zoomPercent: Int?
@@ -710,7 +739,123 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         let size = CGSize(width: max(viewportSize.width, imageSize.width * zoom + 48),
                           height: max(viewportSize.height, imageSize.height * zoom + 48))
         if frame.size != size { setFrameSize(size) }
+        positionCommentEditor()
         needsDisplay = true
+    }
+
+    private var revealedID: UUID?
+
+    /// 拡大中も、前後の注釈へ移った時だけ対象を表示領域に戻す。
+    func revealNewSelection() {
+        guard let controller else { return }
+        guard let note = controller.selectedAnnotation else { revealedID = nil; return }
+        guard revealedID != note.id, let imageSize,
+              let pixels = try? CaptureAnnotationRenderer.bounds(for: note, imageSize: imageSize) else { return }
+        revealedID = note.id
+        let target = CGRect(x: imageRect.minX + pixels.minX * zoom, y: imageRect.minY + pixels.minY * zoom,
+                            width: pixels.width * zoom, height: pixels.height * zoom).insetBy(dx: -12, dy: -12)
+        if !visibleRect.contains(target) { scrollToVisible(target) }
+    }
+
+    private var editorScroll: NSScrollView?
+    private var editingID: UUID?
+    private let textUndo = UndoManager()
+
+    func undoManager(for view: NSTextView) -> UndoManager? { textUndo }
+
+    func syncCommentEditor() {
+        guard let controller, controller.editingOnCanvas, let selected = controller.selectedAnnotation,
+              selected.kind == .comment, !controller.isWorking else {
+            removeCommentEditor()
+            return
+        }
+        guard editingID != selected.id else { return }
+        removeCommentEditor()
+        editingID = selected.id
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 220, height: 68))
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = 8
+        let input = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
+        input.isRichText = false
+        input.importsGraphics = false
+        input.isAutomaticQuoteSubstitutionEnabled = false
+        input.isAutomaticDashSubstitutionEnabled = false
+        input.isAutomaticTextReplacementEnabled = false
+        input.isAutomaticSpellingCorrectionEnabled = false
+        input.isContinuousSpellCheckingEnabled = false
+        input.font = .systemFont(ofSize: 15)
+        input.textContainerInset = NSSize(width: 6, height: 7)
+        input.autoresizingMask = [.width]
+        input.isVerticallyResizable = true
+        input.isHorizontallyResizable = false
+        input.textContainer?.widthTracksTextView = true
+        input.string = controller.commentDraft
+        input.delegate = self
+        input.allowsUndo = true
+        input.setAccessibilityLabel("画像上のコメント本文")
+        input.setAccessibilityHelp("Returnで改行、CommandとReturnで適用、Escapeで取り消します。")
+        scroll.documentView = input
+        editorScroll = scroll
+        addSubview(scroll)
+        setAccessibilityElement(false)
+        positionCommentEditor()
+        needsDisplay = true
+        DispatchQueue.main.async { [weak self, weak input] in
+            guard let self, let input, self.editorScroll?.documentView === input,
+                  self.controller?.editingOnCanvas == true else { return }
+            self.scrollToVisible(self.editorScroll?.frame ?? .zero)
+            self.window?.makeFirstResponder(input)
+            input.setSelectedRange(NSRange(location: input.string.utf16.count, length: 0))
+            input.scrollRangeToVisible(input.selectedRange())
+        }
+    }
+
+    private func positionCommentEditor() {
+        guard let scroll = editorScroll, let selected = controller?.selectedAnnotation, let imageSize,
+              let origin = try? CaptureAnnotationRenderer.commentBodyOrigin(selected, imageSize: imageSize) else { return }
+        let width = min(260, max(120, viewportSize.width - 32))
+        let tipY = imageRect.minY + selected.start.y * imageSize.height * zoom
+        let height = min(62, max(44, viewportSize.height - 32))
+        let x = min(max(8, imageRect.minX + origin.x * zoom), bounds.width - width - 8)
+        var y = imageRect.minY + origin.y * zoom
+        if y < tipY && y + height > tipY - 12 {
+            y = tipY - height - 14 >= 8 ? tipY - height - 14 : tipY + 14
+        }
+        y = min(max(8, y), bounds.height - height - 8)
+        scroll.frame = NSRect(x: x, y: y, width: width, height: height).integral
+    }
+
+    func removeCommentEditor() {
+        guard let scroll = editorScroll else { return }
+        if let input = scroll.documentView as? NSTextView {
+            input.delegate = nil
+            input.string = ""
+        }
+        scroll.removeFromSuperview()
+        textUndo.removeAllActions()
+        editorScroll = nil
+        editingID = nil
+        setAccessibilityElement(true)
+        needsDisplay = true
+    }
+
+    func textDidChange(_ notification: Notification) {
+        guard let input = notification.object as? NSTextView, input === editorScroll?.documentView,
+              let controller, controller.editingOnCanvas, controller.selectedID == editingID else { return }
+        controller.commentDraft = input.string
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard !textView.hasMarkedText(), let controller else { return false }
+        switch selector {
+        case #selector(NSResponder.cancelOperation(_:)): controller.cancelEditing()
+        case #selector(NSResponder.insertTab(_:)): window?.selectNextKeyView(textView)
+        case #selector(NSResponder.insertBacktab(_:)): window?.selectPreviousKeyView(textView)
+        default: return false
+        }
+        return true
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -729,16 +874,32 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         context.restoreGState()
         let notes = lastRenderState?.imageID == ObjectIdentifier(image)
             ? (lastRenderState?.annotations ?? controller.annotations) : controller.annotations
-        let blurred = cachedBlurredBackdrop(for: image, annotations: notes)
-        try? CaptureAnnotationRenderer.draw(notes, in: context, imageSize: imageSize,
+        let visibleNotes = editorScroll == nil ? notes : notes.filter { $0.id != controller.selectedID }
+        let blurred = cachedBlurredBackdrop(for: image, annotations: visibleNotes)
+        try? CaptureAnnotationRenderer.draw(visibleNotes, in: context, imageSize: imageSize,
                                               backdrop: image, blurredBackdrop: blurred)
         controller.recordImageDraw()
         drawCrop(controller, in: context, imageSize: imageSize)
 
+        if let scroll = editorScroll, let selected = controller.selectedAnnotation {
+            // 編集中の枠と先端を表示倍率に依存しない画面座標で描く。出力には含めない。
+            context.saveGState()
+            context.scaleBy(x: 1 / zoom, y: 1 / zoom)
+            context.translateBy(x: -imageRect.minX, y: -imageRect.minY)
+            let tip = CGPoint(x: imageRect.minX + selected.start.x * imageRect.width,
+                              y: imageRect.minY + selected.start.y * imageRect.height)
+            context.addPath(CaptureAnnotationRenderer.createBubblePath(rect: scroll.frame.insetBy(dx: -2, dy: -2), tailTip: tip))
+            context.setFillColor(NSColor.textBackgroundColor.cgColor)
+            context.setStrokeColor(selected.color.cgColor)
+            context.setLineJoin(.round)
+            context.setLineWidth(2)
+            context.drawPath(using: .fillStroke)
+            context.restoreGState()
+        }
         context.setStrokeColor(NSColor.controlAccentColor.cgColor)
         context.setLineWidth(1.5 / zoom)
         context.setLineDash(phase: 0, lengths: [5 / zoom, 3 / zoom])
-        if let selected = notes.first(where: { $0.id == controller.selectedID }),
+        if editorScroll == nil, let selected = notes.first(where: { $0.id == controller.selectedID }),
            let rect = try? CaptureAnnotationRenderer.bounds(for: selected, imageSize: imageSize) {
             context.stroke(rect.insetBy(dx: -3 / zoom, dy: -3 / zoom))
             if selected.kind == .comment {
@@ -924,6 +1085,14 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         guard let controller, controller.isOpen, !controller.isWorking,
               let point = normalizedPoint(event, clamped: false) else { return }
         if let input = window?.firstResponder as? NSTextView, input.hasMarkedText() { return }
+        if controller.editingOnCanvas {
+            guard controller.select(at: point) else {
+                window?.makeFirstResponder(editorScroll?.documentView)
+                return
+            }
+            window?.makeFirstResponder(self)
+            return
+        }
         window?.makeFirstResponder(self)
         if controller.isCropping, let imageSize {
             cropMouseDown(controller, point, imageSize)
@@ -1094,6 +1263,11 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         if modifiers.subtracting(.numericPad).isEmpty, !event.isARepeat,
            let item = EditorTool.item(forKey: event.charactersIgnoringModifiers) {
             if item.isCrop { controller.beginCrop() } else { controller.selectTool(item.kind) }
+            return
+        }
+        if (event.keyCode == 36 || event.keyCode == 76), modifiers.subtracting(.numericPad).isEmpty,
+           controller.selectedAnnotation?.kind == .comment {
+            controller.focusSelectedComment()
             return
         }
         if (event.keyCode == 36 || event.keyCode == 76), modifiers.subtracting(.numericPad).isEmpty,

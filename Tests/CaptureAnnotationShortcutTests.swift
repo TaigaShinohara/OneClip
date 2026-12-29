@@ -123,7 +123,75 @@ final class ShortcutProbeDelegate: NSObject, NSApplicationDelegate {
         report("⌃↩ コメントを適用", c.annotations.count == 1)
         let applied = c.annotations
         await clickCenter(count: 2)
-        report("吹き出しのダブルクリックで本文に戻る", window.firstResponder is NSTextView && c.annotations == applied)
+        guard let input = window.firstResponder as? NSTextView, input.isDescendant(of: canvas) else {
+            print("ERROR inline editor missing"); return true
+        }
+        report("画像上の本文欄と読み上げ名", c.editingOnCanvas && input.accessibilityLabel() == "画像上のコメント本文")
+        let whole = NSRange(location: 0, length: input.string.utf16.count)
+        input.setMarkedText("へんかん", selectedRange: NSRange(location: 4, length: 0), replacementRange: whole)
+        c.selectTool(.number)
+        c.saveAndCopy()
+        c.beginCrop()
+        c.cancelEditing()
+        report("未確定の変換を保存・破棄・ツール切替から保護",
+               input.hasMarkedText() && c.editingOnCanvas && !c.isCropping && c.annotations == applied
+               && !c.isWorking && clipboard.calls == 0 && window.firstResponder === input)
+        input.insertText("変換", replacementRange: input.markedRange())
+        await pump(0.2)
+        report("変換確定後の本文を保持", !input.hasMarkedText() && c.commentDraft == "変換")
+        await key(window, "5", 23, [])
+        await key(window, "\r", 36, [])
+        report("数字と改行は本文へ入力", c.commentDraft == "変換5\n" && c.annotations == applied)
+        await key(window, "\t", 48, [])
+        report("Tabで移動しても確定しない", c.editingOnCanvas && c.annotations == applied && c.commentDraft == "変換5\n"
+               && window.firstResponder !== input)
+        await key(window, "\u{19}", 48, .shift)
+        report("逆順Tabで画像上へ戻る", window.firstResponder === input)
+        await key(window, "\u{1b}", 53, [])
+        report("Escで本文を復元", !c.editingOnCanvas && c.annotations == applied && c.commentDraft == applied.first?.text)
+        await key(window, "\r", 36, [])
+        guard let editing = window.firstResponder as? NSTextView, editing.isDescendant(of: canvas) else {
+            print("ERROR Return did not start editing"); return true
+        }
+        editing.insertText(String(repeating: "長", count: 501), replacementRange: whole)
+        await clickCenter(count: 1)
+        report("無効入力のまま外側を押しても本文と選択を保持",
+               window.firstResponder === editing && c.editingOnCanvas && c.commentPreview.error != nil && c.annotations == applied)
+        editing.insertText("書き直し", replacementRange: NSRange(location: 0, length: editing.string.utf16.count))
+        await pump(0.2)
+        await key(window, "\r", 36, cmd)
+        report("⌘Returnで確定し画像へ戻る", c.annotations.first?.text == "書き直し" && !c.editingOnCanvas
+               && window.firstResponder === canvas)
+        await key(window, "z", 6, cmd)
+        report("一度の取り消しで編集前に戻る", c.annotations == applied)
+        window.setContentSize(NSSize(width: 740, height: 480))
+        for i in 1...3 {
+            c.selectAdjacent(1)
+            await pump(0.2)
+            await key(window, "\r", 36, [])
+            guard let field = window.firstResponder as? NSTextView, field.isDescendant(of: canvas) else {
+                print("ERROR lost inline focus"); return true
+            }
+            field.insertText("連続編集\(i)", replacementRange: NSRange(location: 0, length: field.string.utf16.count))
+            await pump(0.2)
+            if i == 1 {
+                c.focusSelectedComment(onCanvas: false)
+                await pump(0.3)
+                report("右欄に切り替えても下書きを維持", !c.editingOnCanvas && c.commentDraft == "連続編集1"
+                       && window.firstResponder is NSTextView && !field.isDescendant(of: canvas))
+                c.focusSelectedComment()
+                await pump(0.3)
+            }
+            await key(window, "\r", 36, [.command, .shift])
+            report("連続編集\(i)で1件だけ確定", c.annotations.count == 1 && c.annotations.first?.text == "連続編集\(i)"
+                   && c.tool == .comment && c.pendingCommentPoint == nil && window.firstResponder === canvas)
+        }
+        await clickCenter(count: 1)
+        report("続けて指す場所を選ぶと新規入力へ", c.pendingCommentPoint != nil && c.annotations.count == 1
+               && window.firstResponder is NSTextView && c.commentDraft.isEmpty)
+        c.cancelEditing()
+        await pump(0.2)
+        report("取消後に以前の本文を残さない", input.string.isEmpty && editing.string.isEmpty && !c.editingOnCanvas)
         c.requestCanvasFocus()
 
         c.selectTool(nil)
