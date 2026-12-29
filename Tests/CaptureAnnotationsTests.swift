@@ -100,6 +100,19 @@ struct CaptureAnnotationsTests {
     static func testCommentLayout(_ source: CGImage) throws {
         let size = CGSize(width: source.width, height: source.height)
         let canvas = CGRect(origin: .zero, size: size)
+        let center = CGPoint(x: 0.5, y: 0.5)
+        let targetNote = CaptureAnnotation(kind: .comment, start: center, end: center, text: "要確認")
+        let selection = try CaptureAnnotationRenderer.commentSelection(targetNote, imageSize: size)
+        let hit = try CaptureAnnotationRenderer.commentContains(targetNote, pixel: selection.handle, imageSize: size, tolerance: 6)
+        try expect(hit && selection.handle.x == canvas.midX && selection.handle.y > selection.body.maxY &&
+                   selection.handle.y <= canvas.midY - 18, "Visible tip lost its hit area or overlapped the label")
+        let original = try bytes(source)
+        let output = try bytes(decoded(CaptureAnnotationRenderer.render(image: source, annotations: [targetNote]).pngData))
+        for y in (source.height / 2 - 16)..<(source.height / 2 + 16) {
+            let index = (y * source.width + source.width / 2 - 32) * 4
+            let row = index..<(index + 64 * 4)
+            try expect(original[row] == output[row], "PNG obscured the target label")
+        }
         let text = "①このボタンの色を変更してください\n②ラベルを『保存する』に変更\n③余白を少し広げてください"
         for point in [CGPoint.zero, CGPoint(x: 1, y: 1), CGPoint(x: 1, y: 0), CGPoint(x: 0, y: 1)] {
             let note = CaptureAnnotation(kind: .comment, start: point, end: point, text: text)

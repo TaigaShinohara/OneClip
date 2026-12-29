@@ -287,7 +287,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     }
 
     func placeComment(at position: CommentPosition) {
-        guard pendingCommentPoint != nil, tool == .comment else { return }
+        guard tool == .comment else { return }
         let point = position.point(in: commentArea)
         gesture(from: point, to: point)
     }
@@ -556,7 +556,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
                 tool = .comment
                 selectID(nil)
                 commentDraft = ""
-                statusText = "次の吹き出しを置く位置を画像上でクリックしてください。"
+                statusText = "コメントを適用しました。次の位置を選べます。"
             } else {
                 tool = nil
             }
@@ -675,7 +675,12 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         // 新しい順に、線の上・小さい注釈を優先して当てる（囲みの内側の注釈を選べるようにする）。
         let hits = annotations.reversed().filter { hitsAnnotation($0, at: pixel, size: size) }
         let note = hits.first { $0.kind == .comment || $0.kind == .number } ?? hits.first
-        selectID(note?.id)
+        // 線を短くしても元の指示点をダブルクリックできる。重なった他の注釈を優先。
+        let target = note ?? annotations.last { item in
+            item.kind == .comment && hypot(item.start.x * size.width - pixel.x,
+                                           item.start.y * size.height - pixel.y) <= 6
+        }
+        selectID(target?.id)
         return true
     }
 
