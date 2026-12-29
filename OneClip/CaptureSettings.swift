@@ -193,12 +193,12 @@ private struct CaptureSettingsView: View {
                         .buttonStyle(.borderless).disabled(editingShortcut)
                     }
                     if shortcuts {
-                        if needsRecommendedKeys { recommendedKeys }
                         if keys.hasPendingCleanup { cleanupNotice }
                         VStack(alignment: .leading, spacing: 12) {
                             ForEach(visibleRoles) { keyRole in
                                 shortcutRow(for: keyRole).oneClipRow()
                             }
+                            if !missingRecommendations.isEmpty && !editingShortcut { recommendedKeys }
                             if keys.settingsInteractionBlocked {
                                 Text("キーの設定を決定するか取り消すと、撮影できるようになります。")
                                     .font(.callout).foregroundStyle(OneClipSecondary())
@@ -316,9 +316,10 @@ private struct CaptureSettingsView: View {
                 report(message)
             }
             .disabled(editingShortcut || keys.hasPendingCleanup)
-            .accessibilityHint("範囲をコピーにControl・Option・Commandと1、集めてコピーに2を組み合わせたキーを設定します")
+            .accessibilityValue(Text(recommendationText(spoken: true)))
             .padding(.top, 4)
-            Text("範囲をコピー ⌃⌥⌘1　集めてコピー ⌃⌥⌘2（未設定のキーのみ）")
+            Text(recommendationText(spoken: false))
+                .accessibilityHidden(true)
                 .font(.caption).foregroundStyle(OneClipSecondary()).lineSpacing(2)
                 .fixedSize(horizontal: false, vertical: true)
         }
@@ -329,8 +330,16 @@ private struct CaptureSettingsView: View {
         CaptureHotKeyRole.allCases.filter { $0 != .recording || UnreleasedFeatures.isVisible }
     }
 
-    private var needsRecommendedKeys: Bool {
-        [CaptureHotKeyRole.single, .collection].contains { keys.desiredChord(for: $0) == nil }
+    private var missingRecommendations: [CaptureHotKeyRole] {
+        visibleRoles.filter { $0.recommendedChord != nil && keys.desiredChord(for: $0) == nil }
+    }
+
+    private func recommendationText(spoken: Bool) -> String {
+        missingRecommendations.compactMap { role in
+            role.recommendedChord.map { chord in
+                "\(role.title) \(spoken ? chord.displayName : chord.keycapLabels.joined())"
+            }
+        }.joined(separator: "　")
     }
 
     private var resultPopupSection: some View {
@@ -387,7 +396,7 @@ private struct CaptureSettingsView: View {
                 .buttonStyle(.borderless).foregroundStyle(OneClipSecondary())
                 .opacity(recording ? 0.45 : 1)
                 .accessibilityLabel("\(keyRole.title)のキーを解除")
-                .disabled(recording)
+                .disabled(editingShortcut)
             }
             Button(keys.desiredChord(for: keyRole) == nil ? "設定…" : "変更…") {
                 resetInput(for: keyRole)
@@ -397,7 +406,7 @@ private struct CaptureSettingsView: View {
             .buttonStyle(.bordered)
             .controlSize(.regular)
             .accessibilityLabel("\(keyRole.title)のキーを\(keys.desiredChord(for: keyRole) == nil ? "設定" : "変更")")
-            .disabled(recording || keys.hasPendingCleanup)
+            .disabled(editingShortcut || keys.hasPendingCleanup)
         }
     }
 
@@ -428,7 +437,7 @@ private struct CaptureSettingsView: View {
                         resetInput(for: keyRole)
                         let succeeded = keys.setChord(saved, for: keyRole)
                         report(succeeded ? "キーを登録しました。" : keys.statusText(for: keyRole))
-                    }.disabled(recording)
+                    }.disabled(editingShortcut)
                 }
             }
             if keyRole == role {

@@ -559,6 +559,11 @@ struct CollectionCaptureCoordinatorTests {
         let assetIDs = h.coordinator.items.map(\.id)
         try expect(Set(assetIDs).count == 4, "Source rows do not have distinct identities")
         let selected = h.interface.selectionCalls, captured = h.capturer.calls
+        let shown = h.interface.collectionActivations.count
+        let status = h.coordinator.statusText
+        h.coordinator.beginFromShortcut()
+        try expect(h.interface.collectionActivations.count == shown + 1 && h.coordinator.statusText == status
+                   && h.coordinator.isFull, "Full collection review entered the addition path")
         h.coordinator.beginOrAdd()
         try expect(!h.coordinator.canAdd && h.interface.selectionCalls == selected && h.capturer.calls == captured,
                    "Fifth addition started selection or acquisition")
@@ -642,6 +647,18 @@ struct CollectionCaptureCoordinatorTests {
 
     @MainActor
     static func testSettingsOrigin() async throws {
+        do {
+            let first = try Harness(); defer { first.cleanUp() }
+            first.preferences.hasSeenCaptureGuide = false
+            first.preferences.hasSeenCollectionGuide = false
+            first.coordinator.beginOrAdd()
+            try expect(first.coordinator.phase == .onboarding, "Missing first collection guide")
+            first.coordinator.cancelOperation()
+            first.interface.guideStarted?()
+            try expect(first.coordinator.phase == .idle && !first.coordinator.isActive &&
+                       !first.preferences.hasSeenWelcome && first.clipboard.calls == 0,
+                       "Cancelling from the menu did not retire the guide")
+        }
         let h = try Harness(); defer { h.cleanUp() }
         h.preferences.hasSeenCollectionGuide = false
         h.coordinator.beginOrAdd()

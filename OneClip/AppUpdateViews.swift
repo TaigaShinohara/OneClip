@@ -8,6 +8,8 @@ struct AppUpdateSettingsSection: View {
     @ObservedObject private var collection = CollectionCaptureCoordinator.shared
     @ObservedObject private var results = CaptureResultController.shared
     @ObservedObject private var annotation = CaptureAnnotationController.shared
+    @ObservedObject private var recording = RecordingCoordinator.shared
+    @ObservedObject private var clipEditor = ClipEditorController.shared
     @State private var showsDetails = false
 
     var body: some View {
@@ -24,12 +26,10 @@ struct AppUpdateSettingsSection: View {
                     .fixedSize()
                     .disabled(!updates.canCheckForUpdates)
             }
-            if let reason = updates.checkBlockReason {
-                Text(reason).font(.callout).foregroundStyle(OneClipSecondary())
-            } else if updates.statusText != AppUpdateSessionState.initialStatusText {
-                Text(updates.statusText)
+            if updates.presentationStatus != AppUpdateSessionState.initialStatusText {
+                Text(updates.presentationStatus)
                     .font(.callout).fixedSize(horizontal: false, vertical: true)
-                    .onChange(of: updates.statusText) { _, text in
+                    .onChange(of: updates.presentationStatus) { _, text in
                         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
                                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
                     }

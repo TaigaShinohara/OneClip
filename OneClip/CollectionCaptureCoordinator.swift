@@ -169,6 +169,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
     }
     var isActive: Bool { sessionID != nil }
     var hasRetainedImages: Bool { !assets.isEmpty }
+    var isFull: Bool { assets.count >= limits.maximumCount }
     var isCopiedCurrent: Bool { copiedContentRevision == contentRevision && copiedContentRevision != nil }
     var needsEndConfirmation: Bool { pendingReplacement != nil || (hasRetainedImages && !isCopiedCurrent) }
     var contentStatusText: String {
@@ -267,7 +268,10 @@ final class CollectionCaptureCoordinator: ObservableObject {
 
     /// Explicit addition differs from the next independent collection after a successful copy.
     func beginFromShortcut() {
-        if invalidationNotice != nil || pendingReplacement != nil { showPanel(); return }
+        if invalidationNotice != nil || pendingReplacement != nil || (isFull && !isCopiedCurrent) {
+            showPanel()
+            return
+        }
         if isCopiedCurrent { beginNewSession() } else { beginOrAdd() }
     }
 
@@ -330,7 +334,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
                     self.assets = [asset]; self.assetIDs = [UUID()]
                     self.contentRevision = UUID(); self.revision = UUID()
                     self.hasAdoptedSource = true; self.phase = .ready
-                    self.statusText = "撮った画像を1枚目にしました" + self.firstLossWarningSuffix()
+                    self.statusText = "撮った画像を1枚目にしました"
                     adopted = true
                 }
             } catch {
@@ -400,7 +404,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
         }
         guard phase == .ready else { return }
         guard assets.count < limits.maximumCount else {
-            statusText = "画像は4枚まで集められます。追加するには、どれかを削除するか撮り直してください"
+            statusText = "追加するには、先に1枚削除してください。"
             interface.showCollection(activate: true)
             return
         }
@@ -559,12 +563,14 @@ final class CollectionCaptureCoordinator: ObservableObject {
                             original: self.assets[target], candidate: candidate)
                         self.replacementShowsCandidate = true; self.replacementActualPixels = false
                         self.phase = .reviewingReplacement
-                        self.statusText = "撮り直した画像を確認してください。まだ差し替えていません"
+                        self.statusText = ""
                     } else {
                         self.assets.append(candidate); self.assetIDs.append(UUID())
                         self.contentRevision = UUID(); self.phase = .ready
-                        self.statusText = "画像を追加しました"
-                            + self.firstLossWarningSuffix()
+                        let warning = self.firstLossWarningSuffix()
+                        self.statusText = self.assets.count == 1
+                            ? "別のアプリに移ってからでも追加できます" + warning
+                            : warning.isEmpty ? "" : "画像を追加しました" + warning
                     }
                     self.hasAdoptedSource = true
                     securityTrace.record(.resultAdopted, mode: .collection, phase: .capturing)
@@ -714,7 +720,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
                 self.completed = result
                 securityTrace.record(.resultAdopted, mode: .collection, phase: .encoding)
                 if !write {
-                    self.phase = .ready; self.statusText = "完成画像を確認できます"
+                    self.phase = .ready; self.statusText = ""
                     return
                 }
                 // Last fence, no await before synchronous write.
@@ -728,7 +734,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
                     self.copiedContentRevision = content
                     self.completed = nil
                     self.phase = .ready
-                    self.statusText = "集めた画像をコピーしました。新しく集め直すまでは、続けて編集できます"
+                    self.statusText = ""
                     self.interface.hideCollection()
                     if self.onCaptureResult == nil {
                         self.interface.showFeedback("コピーしました。貼りたい所で、⌘と Vを同時に押してください。集めた画像は続けて編集できます")
@@ -753,7 +759,9 @@ final class CollectionCaptureCoordinator: ObservableObject {
     }
 
     func cancelOperation() {
-        guard isActive, !isStopping, [.selecting, .capturing, .encoding, .permission].contains(phase) else { return }
+        guard isActive, !isStopping else { return }
+        if phase == .onboarding { discard(); return }
+        guard [.selecting, .capturing, .encoding, .permission].contains(phase) else { return }
         guard environmentAvailable() else { return }
         guard permissionCheck(), protectedDataCheck() else {
             invalidate(message: "画面収録の許可かMacの状態が変わりました。")
@@ -763,7 +771,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
         revision = UUID(); selectionDisplay = nil; replacementIndex = nil
         worker?.cancel(); _ = interface.hideCollectionSelection(); interface.hideCollectionPermission()
         phase = worker == nil ? .ready : .cancelling
-        statusText = worker == nil ? "やめました。集めた画像は残っています"
+        statusText = worker == nil ? "やめました。集めた画像は残っています" + firstLossWarningSuffix()
             : "やめています。少し待ってください。集めた画像\(assets.count)枚は残っています"
         interface.showCollection(activate: interface.isOneClipActive)
     }
@@ -771,9 +779,9 @@ final class CollectionCaptureCoordinator: ObservableObject {
     /// 最初の1枚を集めたときだけ、「スリープなどで消える」ことを状態文に添える。
     /// 集めた画像は安全のためメモリにしか置かず、保持せずに先に知らせる方針（docs/ROADMAP.md D06）。
     private func firstLossWarningSuffix() -> String {
-        guard !preferences.hasSeenCollectionLossWarning else { return "" }
+        guard hasRetainedImages, !preferences.hasSeenCollectionLossWarning else { return "" }
         preferences.hasSeenCollectionLossWarning = true
-        return "。集めた画像は、スリープ・ロック・ユーザーの切り替えで消えます。先にコピーしておくと安心です"
+        return "。スリープ・ロック・ユーザー切替・画面構成の変更で素材は消えます。"
     }
 
     func discard() {
@@ -838,7 +846,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
         worker = nil; isWorking = false
         if phase == .cancelling {
             phase = isActive ? .ready : .idle
-            if isActive { statusText = "やめました。集めた画像\(assets.count)枚は残っています" }
+            if isActive { statusText = "やめました。集めた画像\(assets.count)枚は残っています" + firstLossWarningSuffix() }
         }
     }
     private func isCurrent(session: UUID?, token: UUID) -> Bool {
@@ -857,7 +865,7 @@ final class CollectionCaptureCoordinator: ObservableObject {
     }
     private func fail(_ message: String) {
         _ = interface.hideCollectionSelection(); selectionDisplay = nil; replacementIndex = nil
-        phase = .ready; statusText = message
+        phase = .ready; statusText = message + firstLossWarningSuffix()
         interface.showCollection(activate: interface.isOneClipActive)
     }
     private func errorMessage(_ error: any Error, fallback: String) -> String {

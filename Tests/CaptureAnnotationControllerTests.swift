@@ -129,6 +129,7 @@ struct CaptureAnnotationControllerTests {
         try await testCommentHitShape(root)
         print("PASS ANNOTATION-DOC-17 empty space beside a bubble tail selects the annotation underneath")
         try await testKeyboardPlacement(root)
+        try await testPlacementLifecycle(root)
         print("PASS ANNOTATION-DOC-18 annotations can be placed and selected without a pointer")
         try await testShortStroke(root)
         print("PASS ANNOTATION-DOC-19 a jittering click does not create a freehand dot")
@@ -140,6 +141,8 @@ struct CaptureAnnotationControllerTests {
         print("PASS ANNOTATION-DOC-22 crop applies, cancels and undoes; exported PNG is the cut-out with annotations in place")
         try await testFinishedDocument(root)
         print("PASS ANNOTATION-DOC-23 a saved and copied document steps aside for the next capture and stays re-editable")
+        try await testLiveDraft(root)
+        try await testCroppedPlacement(root)
         try await testTextFirstComment(root)
         print("PASS ANNOTATION-DOC-24 text typed before choosing a place moves to the clicked place as one bubble")
         print("PASS 24 annotation controller groups; injected clipboard and synthetic files only")
@@ -193,7 +196,14 @@ struct CaptureAnnotationControllerTests {
         h.controller.applyComment(addAnother: true)
         try expect(h.controller.tool == .comment && h.controller.selectedAnnotation == nil
                    && h.controller.commentDraft.isEmpty, "Add-another did not keep the comment tool ready")
-        h.draft("二つ目", at: CGPoint(x: 0.6, y: 0.6))
+        let first = h.controller.annotations
+        h.controller.placeComment(at: .bottomRight)
+        try expect(h.controller.commentPosition == .bottomRight && h.controller.commentDraft.isEmpty,
+                   "Next comment cannot start from the position menu")
+        h.controller.commentDraft = "二つ目"
+        h.controller.placeComment(at: .topRight)
+        try expect(h.controller.annotations == first && h.controller.commentDraft == "二つ目" &&
+                   h.controller.commentPosition == .topRight, "Repositioning changed the previous comment")
         h.controller.applyComment(addAnother: true)
         try expect(h.controller.annotations.count == 2 && h.controller.tool == .comment, "Add-another lost a bubble")
     }
@@ -422,6 +432,108 @@ struct CaptureAnnotationControllerTests {
         h.controller.releaseFinishedDocument()
         try expect(!h.controller.isOpen && h.controller.image == nil, "A finished image was retained during the next capture")
     }
+    static func testLiveDraft(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "live-draft")
+        try await h.load()
+        let c = h.controller
+        c.selectTool(.comment)
+        c.commentDraft = "一行目\n二行目"
+        let first = c.commentPreview.notes.first
+        let target = CGPoint(x: 0.3, y: 0.7)
+        for _ in 0..<3 { c.gesture(from: target, to: target) }
+        let draft = c.commentPreview.notes
+        try expect(draft.count == 1 && draft.first?.id == first?.id && draft.first?.start == target
+                   && c.annotations.isEmpty && !c.canUndo, "Repositioning committed or duplicated a draft")
+        c.applyComment()
+        try expect(c.annotations == draft, "Preview differed from applied comment")
+        c.commentDraft = "修正"
+        try expect(c.commentPreview.notes.first?.text == "修正" && c.annotations == draft, "Preview mutated history")
+        try expect(c.canvasDescription.contains("全1件中1件目、吹き出しコメント") && c.canvasDescription.contains("Return"),
+                   "Selection lacks a spoken position, kind or editing key")
+        let family = "👨‍👩‍👧‍👦"
+        let limit = 2_000 / family.utf16.count
+        let long = String(repeating: family, count: limit + 3)
+        c.commentDraft = " " + long + " "
+        try expect(c.commentPreview.error?.contains("あと3文字") == true, "Incorrect UTF-16 recovery count")
+        c.commentDraft = String(long.dropLast(3))
+        try expect(CaptureAnnotationRenderer.excessCommentCharacters(c.commentDraft) == 0 &&
+                   c.commentPreview.error?.contains("上限") != true, "Suggested deletion still exceeds limit")
+        c.commentDraft = String(repeating: "あ", count: 501)
+        try expect(c.commentPreview.error?.contains("あと1文字") == true, "Incorrect character recovery count")
+        c.saveAndCopy()
+        try expect(c.commentPreview.error != nil && c.annotations == draft && h.clipboard.calls == 0, "Invalid draft exported")
+        c.cancelEditing()
+        try expect(c.commentPreview.notes == draft && c.commentPreview.error == nil, "Cancel failed to restore original")
+        c.undo()
+        try expect(c.annotations.isEmpty, "A draft produced more than one undo step")
+        c.selectTool(.comment)
+        c.commentDraft = "適用前の本文"
+        c.placeComment(at: .bottomRight)
+        try expect(c.commentPositionName == "右下" && c.annotations.isEmpty &&
+                   c.commentPreview.notes.first?.text == "適用前の本文", "Preset committed or lost draft")
+        guard let source = c.image else { throw Failure(description: "Missing draft source") }
+        let expected = try CaptureAnnotationRenderer.render(image: source.image, annotations: c.commentPreview.notes)
+        c.saveAndCopy()
+        await c.waitForWorker()
+        let original = try Data(contentsOf: h.source)
+        try expect(h.clipboard.accepted == [expected.pngData] && original == h.sourcePNG &&
+                   c.annotations.first?.text == "適用前の本文", "Direct save differed from draft or modified source")
+        c.invalidate()
+    }
+
+    static func testCroppedPlacement(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "crop-placement")
+        try await h.load()
+        let c = h.controller
+        c.beginCrop()
+        c.updateCropDraft(CGRect(x: 0.6, y: 0.7, width: 0.38, height: 0.28))
+        c.applyCrop()
+        for tool in [CaptureAnnotation.Kind.rectangle, .number, .number] {
+            c.selectTool(tool)
+            guard let note = c.selectedAnnotation else { throw Failure(description: "No placement") }
+            try expect(!c.extendsBeyondCrop(note), "Automatic placement clipped")
+            c.keepPlacement()
+        }
+        c.selectTool(.comment)
+        c.commentDraft = "確認"
+        guard let crop = c.crop else { throw Failure(description: "Missing crop") }
+        for (index, position) in CaptureAnnotationController.CommentPosition.allCases.enumerated() {
+            c.placeComment(at: position)
+            guard let point = c.pendingCommentPoint else { throw Failure(description: "Lost target") }
+            try expect(crop.contains(point) && c.commentPosition == position && c.annotations.count == 3 &&
+                       Int(3 * (point.x - crop.minX) / crop.width) == index % 3 &&
+                       Int(3 * (point.y - crop.minY) / crop.height) == index / 3 &&
+                       c.commentDraft == "確認", "Comment position ignored crop, order or draft")
+        }
+        let point = CGPoint(x: 0.62, y: 0.73)
+        c.gesture(from: point, to: point)
+        try expect(c.commentPosition == nil && c.commentPositionName == "左上付近", "Click location lacks a spatial name")
+        let draft = c.commentPreview.notes
+        try expect(draft.count == 4 && !c.extendsBeyondCrop(draft[3]) && draft[3].start == point, "Bubble cut off or target moved")
+        c.applyComment()
+        try expect(c.annotations == draft, "Applied placement diverged from preview")
+        c.selectTool(.comment)
+        c.commentDraft = "このコメントは切り抜きより長い文章です"
+        let wrapped = c.commentPreview.notes
+        try expect(wrapped.count == 5 && wrapped[4].commentWidth != nil && !c.extendsBeyondCrop(wrapped[4]), "No crop wrapping")
+        c.applyComment()
+        c.undo()
+        c.redo()
+        try expect(c.annotations == wrapped, "History lost wrapping")
+        c.saveAndCopy()
+        await c.waitForWorker()
+        try expect(h.clipboard.accepted.count == 1, "Wrapped note export failed")
+        c.beginCrop()
+        c.updateCropDraft(CGRect(x: 0.8, y: 0.8, width: 0.01, height: 0.02))
+        c.applyCrop()
+        c.selectTool(.number)
+        try expect(c.annotations == wrapped && !c.hasUntouchedPlacement && !c.statusText.isEmpty, "Tiny crop silently cut off a number")
+        c.selectTool(.comment)
+        c.commentDraft = "長い注釈"
+        try expect(c.commentPreview.notes.last.map(c.extendsBeyondCrop) == true, "No warning for clipped draft")
+        c.invalidate()
+    }
+
     static func testTextFirstComment(_ root: URL) async throws {
         let h = try Harness(root: root, name: "text-first")
         try await h.load()
@@ -575,6 +687,42 @@ struct CaptureAnnotationControllerTests {
         try expect(c.annotations.count == 4, "Committed auto-placed rectangle was discarded when leaving the mode")
         c.invalidate()
     }
+    static func testPlacementLifecycle(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "placement-lifecycle")
+        try await h.load()
+        let c = h.controller
+        c.selectTool(.rectangle)
+        c.cancelEditing()
+        try expect(c.annotations.isEmpty && !c.canUndo && c.tool == nil, "Esc left a temporary shape")
+        c.selectTool(.rectangle)
+        c.keepPlacement()
+        c.cancelEditing()
+        try expect(c.annotations.count == 1 && !c.hasUntouchedPlacement && c.tool == nil, "Esc removed a kept shape")
+        c.selectTool(.number)
+        c.nudgeSelected(by: CGPoint(x: 0.05, y: 0))
+        c.undo()
+        c.selectTool(nil)
+        try expect(c.annotations.count == 2, "Undo revived a temporary placement")
+        c.selectTool(.number)
+        c.cancelEditing()
+        try expect(c.canRedo, "Discarding a temporary shape erased redo history")
+        c.selectTool(.number)
+        c.saveAndCopy()
+        await c.waitForWorker()
+        c.selectTool(nil)
+        try expect(c.annotations.count == 3 && !c.isDirty, "Switching tools discarded an exported placement")
+        c.selectTool(.comment)
+        c.commentDraft = "説明"
+        c.selectTool(.freehand)
+        try expect(c.annotations.last?.text == "説明" && c.pendingCommentPoint == nil, "Tool switch lost the draft")
+        c.beginCrop()
+        let region = CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5)
+        c.updateCropDraft(region)
+        c.selectTool(.number)
+        try expect(c.isCropping && c.cropDraft == region && c.tool == nil, "Tool switch dropped crop adjustments")
+        c.invalidate()
+    }
+
     static func testToolNumberKeys() throws {
         let all = EditorTool.all
         for (index, tool) in all.enumerated() {

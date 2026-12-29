@@ -35,20 +35,36 @@ struct CaptureAnnotationEditorView: View {
     @State private var showPrivacyNotice = false
     private static let zoomChoices = [25, 50, 75, 100, 150, 200, 400]
     @FocusState private var commentFocused: Bool
+    @AccessibilityFocusState(for: .voiceOver) private var spokenCommentFocus: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let preview = controller.commentPreview
         VStack(spacing: 0) {
             toolbar
-            workspace
-            footer
+            Divider()
+            workspace(preview)
+            Divider()
+            footer(preview)
         }
         .frame(minWidth: 740, minHeight: 480)
         .disabled(controller.interactionBlocked())
         .oneClipGround()
-        .onChange(of: controller.pendingCommentPoint) { _, point in
-            if point != nil { commentFocused = true }
+        // 超過文字数が打鍵ごとに変わっても読み上げを繰り返さない。
+        .onChange(of: preview.error != nil) { _, invalid in
+            if invalid, let error = preview.error { Self.announce(error) }
+        }
+        .onChange(of: controller.commentFocusRequest) { _, request in
+            // メニューやツールボタンのフォーカス処理が終わり、本文欄が表示されてから移す。
+            let canvasRequest = controller.canvasFocusRequest
+            DispatchQueue.main.async {
+                guard controller.isOpen, !controller.isWorking, canEditComment,
+                      !controller.editingOnCanvas, controller.commentFocusRequest == request,
+                      controller.canvasFocusRequest == canvasRequest else { return }
+                commentFocused = true
+                if NSWorkspace.shared.isVoiceOverEnabled { spokenCommentFocus = true }
+            }
         }
         .onChange(of: controller.isOpen) { _, open in
             if !open { commentFocused = false }
@@ -57,20 +73,16 @@ struct CaptureAnnotationEditorView: View {
 
     private var toolbar: some View {
         HStack(spacing: 8) {
-            ViewThatFits(in: .horizontal) {
-                toolGroup.labelStyle(.titleAndIcon)
-                toolGroup.labelStyle(.iconOnly)
-            }
-            Spacer().frame(width: 12)
-            colorPalette
+            toolGroup.labelStyle(.titleAndIcon)
+                .disabled(controller.isCropping)
             Spacer(minLength: 12)
-            Button { controller.undo(); controller.requestCanvasFocus() } label: { Image(systemName: "arrow.uturn.backward") }
+            editorButton { controller.undo(); controller.requestCanvasFocus() } label: { Image(systemName: "arrow.uturn.backward").frame(width: 28, height: 30).contentShape(Rectangle()) }
                 .disabled(!controller.canUndo || controller.isWorking)
                 .help("元に戻す（⌘Z）").accessibilityLabel("元に戻す")
-            Button { controller.redo(); controller.requestCanvasFocus() } label: { Image(systemName: "arrow.uturn.forward") }
+            editorButton { controller.redo(); controller.requestCanvasFocus() } label: { Image(systemName: "arrow.uturn.forward").frame(width: 28, height: 30).contentShape(Rectangle()) }
                 .disabled(!controller.canRedo || controller.isWorking)
                 .help("やり直す（⇧⌘Z）").accessibilityLabel("やり直す")
-            Button { showPrivacyNotice.toggle() } label: { Image(systemName: "info.circle") }
+            Button { showPrivacyNotice.toggle() } label: { Image(systemName: "info.circle").frame(width: 28, height: 30).contentShape(Rectangle()) }
                 .buttonStyle(.borderless)
                 .help("原本と機密情報についての注意")
                 .accessibilityLabel("原本と機密情報についての注意")
@@ -173,8 +185,9 @@ struct CaptureAnnotationEditorView: View {
     }
 
     private func cropButton(_ item: EditorTool.Item, number: Int) -> some View {
-        Button {
-            controller.beginCrop(); commentFocused = false
+        editorButton {
+            controller.beginCrop()
+            if controller.isCropping { commentFocused = false }
         } label: {
             toolLabel(item.title, symbol: item.symbol, selected: controller.isCropping)
         }
@@ -184,10 +197,17 @@ struct CaptureAnnotationEditorView: View {
         .help("残す範囲を選んで切り抜きます。注釈の位置は変わりません。（\(number)）")
     }
 
+    // クリックとショートカットは同期のまま、アクセシビリティの実行だけを次の周回へ送る。
+    private func editorButton<Content: View>(role: ButtonRole? = nil, action: @escaping @MainActor () -> Void,
+                                             @ViewBuilder label: () -> Content) -> some View {
+        Button(role: role, action: action, label: label)
+            .accessibilityAction(.default) { controller.performAfterAXPress(action) }
+    }
+
     private func toolButton(_ kind: CaptureAnnotation.Kind?, title: String, symbol: String, number: Int) -> some View {
-        Button {
+        editorButton {
             controller.selectTool(kind)
-            if kind != .comment {
+            if kind != .comment, controller.tool == kind, !controller.hasDraftChanges, !controller.hasMarkedComposition {
                 commentFocused = false
                 controller.requestCanvasFocus()
             }
@@ -200,11 +220,11 @@ struct CaptureAnnotationEditorView: View {
         .accessibilityHint(number <= 9 ? "数字キーの\(number)でも選べます" : "")
     }
 
-    private var workspace: some View {
+    private func workspace(_ preview: CaptureAnnotationController.CommentPreview) -> some View {
         HStack(alignment: .top, spacing: 0) {
             ZStack {
                 if controller.image != nil {
-                    CaptureAnnotationCanvas(controller: controller, zoomPercent: zoomPercent,
+                    CaptureAnnotationCanvas(controller: controller, notes: preview.notes, zoomPercent: zoomPercent,
                                             onFitPercent: { fitPercent = $0 })
                 } else {
                     VStack(spacing: 12) {
@@ -215,7 +235,8 @@ struct CaptureAnnotationEditorView: View {
                 }
             }
             .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
-            inspector.frame(width: 224).padding(12)
+            Divider()
+            inspector(preview).frame(width: 224).padding(12)
         }
     }
 
@@ -223,99 +244,185 @@ struct CaptureAnnotationEditorView: View {
         controller.pendingCommentPoint != nil || controller.selectedAnnotation?.kind == .comment
     }
 
-    private var commentApplyDisabled: Bool {
-        !canEditComment || controller.isWorking
-            || controller.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var inspector: some View {
+    private func inspector(_ preview: CaptureAnnotationController.CommentPreview) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
+            VStack(alignment: .leading, spacing: canEditComment ? 8 : 12) {
+                if !controller.isCropping, controller.image != nil {
+                    HStack {
+                        Text(colorTarget).font(.callout.weight(.medium))
+                        Spacer()
+                        colorPalette
+                    }
+                    .disabled(controller.isWorking)
+                    Divider()
+                }
                 if canEditComment {
                     VStack(alignment: .leading, spacing: 6) {
-                        Label("コメント", systemImage: "text.bubble").font(.headline)
-                        Text(commentHelp).font(.callout).foregroundStyle(OneClipSecondary())
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-                    TextEditor(text: $controller.commentDraft)
-                        .font(.body).focused($commentFocused)
-                        .frame(minHeight: 136, maxHeight: 180).padding(6)
-                        .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                        .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(scheme.yohaku.controlBorder))
-                        .disabled(!canEditComment || controller.isWorking)
-                        .accessibilityLabel("画像に付けるコメント")
-                        .onExitCommand {
-                            controller.cancelComment()
-                            commentFocused = false
-                            controller.requestCanvasFocus()
+                        Label(controller.pendingCommentPoint == nil ? "コメントを編集" : "コメントを追加", systemImage: "text.bubble").font(.headline)
+                        if let error = preview.error {
+                            Label(error, systemImage: "exclamationmark.triangle")
+                                .font(.callout).fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text(commentHelp).font(.callout).foregroundStyle(OneClipSecondary())
+                                .fixedSize(horizontal: false, vertical: true)
                         }
-                    VStack(alignment: .leading, spacing: 8) {
-                        Button { controller.applyComment() } label: {
-                            HStack(spacing: 8) {
-                                Label("コメントを適用", systemImage: "checkmark")
-                                Spacer(minLength: 0)
-                                HStack(spacing: 3) {
-                                    keyCap("⌘")
-                                    keyCap("↩")
+                    }
+                    if controller.pendingCommentPoint != nil {
+                        positionPicker
+                    }
+                    if !controller.editingOnCanvas {
+                        TextEditor(text: $controller.commentDraft)
+                            .font(.body).focused($commentFocused)
+                            .accessibilityFocused($spokenCommentFocus)
+                            .frame(height: controller.pendingCommentPoint == nil ? 76 : 62).padding(6)
+                            .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(scheme.yohaku.controlBorder))
+                            .overlay(alignment: .topLeading) {
+                                if controller.commentDraft.isEmpty {
+                                    Text("コメントを入力").font(.body).foregroundStyle(OneClipSecondary())
+                                        .padding(.leading, 12).padding(.top, 6)
+                                        .allowsHitTesting(false).accessibilityHidden(true)
                                 }
-                                .accessibilityHidden(true)
                             }
-                            .frame(maxWidth: .infinity)
-                        }
-                            .buttonStyle(OneClipPrimary())
-                            .controlSize(.large)
-                            .keyboardShortcut(.return, modifiers: .control)
-                            .help("コメントを適用（⌘Return または ⌃Return）")
-                            .disabled(commentApplyDisabled)
-                            .background {
-                                Button("") { controller.applyComment() }
-                                    .keyboardShortcut(.return, modifiers: .command)
-                                    .disabled(commentApplyDisabled)
-                                    .opacity(0).frame(width: 0, height: 0)
-                                    .accessibilityHidden(true)
+                            .disabled(!canEditComment || controller.isWorking)
+                            .accessibilityLabel(controller.pendingCommentPoint == nil ? "画像に付けるコメント"
+                                : "画像に付けるコメント。指す位置は" + controller.commentPositionName + "です。")
+                            .accessibilityHint(Text(preview.error ?? "CommandとReturnで適用、CommandとSで入力中の文も保存してコピーします。"))
+                            .onExitCommand {
+                                controller.cancelEditing()
+                                commentFocused = false
                             }
-                        Button("適用して次を追加", systemImage: "plus.bubble") { controller.applyComment(addAnother: true) }
-                            .controlSize(.large)
-                            .help("コメントを適用し、続けて次の吹き出しを置きます")
-                            .disabled(commentApplyDisabled)
-                        Button("入力を取り消す") {
-                            controller.cancelComment()
-                            commentFocused = false
-                            controller.requestCanvasFocus()
-                        }
-                        .disabled(!canEditComment || controller.isWorking)
                     }
-                    Divider()
+                    if controller.selectedAnnotation?.kind == .comment {
+                        editorButton {
+                            controller.focusSelectedComment(onCanvas: !controller.editingOnCanvas)
+                        } label: {
+                            Label(controller.editingOnCanvas ? "右欄で編集" : "画像上で編集",
+                                  systemImage: controller.editingOnCanvas ? "sidebar.right" : "pencil")
+                        }
+                        .disabled(controller.isWorking)
+                    }
+                    if controller.editingOnCanvas || controller.pendingCommentPoint != nil || controller.hasDraftChanges {
+                        commentActions(disabled: controller.isWorking || preview.error != nil || (!controller.editingOnCanvas && !controller.hasDraftChanges))
+                    }
                 }
                 if controller.isCropping {
                     cropPanel
+                } else if controller.hasUntouchedPlacement, let selected = controller.selectedAnnotation {
+                    Label(selected.kind.editorTitle + "を仮置き中", systemImage: "pin").font(.headline)
+                    Text(selected.kind == .rectangle
+                         ? "枠線をドラッグして移動、四隅でサイズ変更。枠の外からドラッグして描き直せます。"
+                         : "置きたい場所をクリック。ドラッグでも移動できます。")
+                        .fixedSize(horizontal: false, vertical: true)
+                    Button("この位置に置く（↩）") { controller.keepPlacement() }
+                        .keyboardShortcut(.return, modifiers: [])
+                    Button("仮置きを取り消す（Esc）") { controller.cancelEditing() }
+                    Text("仮置きのままツールを切り替えると消えます。移動・色変更・保存で確定します。")
+                        .font(.callout).foregroundStyle(OneClipSecondary())
+                        .fixedSize(horizontal: false, vertical: true)
                 } else if let selected = controller.selectedAnnotation {
-                    Label(kindTitle(selected.kind) + "を選択中", systemImage: "checkmark.circle")
-                        .font(.callout.weight(.medium))
-                    Label(selected.kind == .rectangle ? "ドラッグで移動、四隅でサイズ変更" : "ドラッグか矢印で移動",
-                          systemImage: "arrow.up.and.down.and.arrow.left.and.right")
-                        .help("パレットで色を変更。Delete で削除、⌘Z で元に戻す。")
-                        .font(.caption).foregroundStyle(OneClipSecondary())
-                        .fixedSize(horizontal: false, vertical: true)
-                    Button("選択した注釈を削除", role: .destructive) {
-                        controller.deleteSelected()
-                        controller.requestCanvasFocus()
+                    if selected.kind != .comment {
+                        Label(selected.kind.editorTitle + "を選択中", systemImage: "checkmark.circle").font(.headline)
+                        Text(selectionHelp(selected.kind))
+                            .fixedSize(horizontal: false, vertical: true)
                     }
+                    if !controller.hasDraftChanges && !controller.editingOnCanvas {
+                        editorButton(role: .destructive) {
+                            controller.deleteSelected()
+                            controller.requestCanvasFocus()
+                        } label: { Text("選択した注釈を削除") }
                         .disabled(controller.isWorking)
-                } else if !canEditComment {
-                    if controller.crop != nil { cropAppliedPanel }
-                    Text(toolHelp).font(.callout).foregroundStyle(OneClipSecondary())
-                        .fixedSize(horizontal: false, vertical: true)
+                    }
+                } else if !canEditComment, controller.image != nil {
+                    Label(toolTitle, systemImage: "cursorarrow.click").font(.headline)
+                    Text(toolHelp).fixedSize(horizontal: false, vertical: true)
+                    if controller.tool == .comment { positionPicker }
                 }
-                if let image = controller.image {
-                    if !controller.annotations.isEmpty { keyboardActions }
-                    Text(sizeText(image))
-                        .font(.caption.monospacedDigit()).foregroundStyle(OneClipSecondary())
+                if let image = controller.image, !controller.isCropping {
+                    if !controller.annotations.isEmpty && !controller.hasUntouchedPlacement &&
+                        (controller.annotations.count > 1 || controller.selectedID == nil) {
+                        keyboardActions.disabled(preview.error != nil)
+                    }
+                    if !canEditComment {
+                        if controller.crop != nil { cropAppliedPanel }
+                        Text(sizeText(image))
+                            .font(.caption.monospacedDigit()).foregroundStyle(OneClipSecondary())
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .scrollIndicators(.automatic)
+    }
+
+    private var colorTarget: String {
+        if controller.pendingCommentPoint != nil { return "コメントの色" }
+        if controller.selectedID != nil && (controller.tool == nil || controller.hasUntouchedPlacement) {
+            return "選択中の色"
+        }
+        return "次の注釈の色"
+    }
+
+    private var positionPicker: some View {
+        Picker("指す位置", selection: Binding(
+            get: { controller.commentPosition },
+            set: { if let position = $0 { controller.placeComment(at: position) } }
+        )) {
+            if controller.commentPosition == nil {
+                Text(controller.pendingCommentPoint == nil ? "位置を選ぶ" : controller.commentPositionName).tag(CaptureAnnotationController.CommentPosition?.none)
+                Divider()
+            }
+            ForEach(CaptureAnnotationController.CommentPosition.allCases, id: \.self) { position in
+                Text(position.title).tag(Optional(position))
+            }
+        }
+        .pickerStyle(.menu)
+        .disabled(controller.isWorking)
+        .accessibilityHint("選んだ場所に吹き出しの先端を移します。")
+    }
+
+    private func commentActions(disabled: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 8) {
+            editorButton { controller.applyComment() } label: {
+                HStack(spacing: 8) {
+                    Label("コメントを適用", systemImage: "checkmark")
+                    Spacer(minLength: 0)
+                    HStack(spacing: 3) {
+                        keyCap("⌘")
+                        keyCap("↩")
+                    }
+                    .accessibilityHidden(true)
+                }
+                .frame(maxWidth: .infinity)
+            }
+                .buttonStyle(OneClipPrimary())
+                .controlSize(.large)
+                .keyboardShortcut(.return, modifiers: .control)
+                .help("コメントを適用（⌘Return または ⌃Return）")
+                .disabled(disabled)
+                .background {
+                    Button("") { controller.applyComment() }
+                        .keyboardShortcut(.return, modifiers: .command)
+                        .disabled(disabled)
+                        .opacity(0).frame(width: 0, height: 0)
+                        .accessibilityHidden(true)
+                }
+            if !disabled {
+                editorButton { controller.applyComment(addAnother: true) } label: {
+                    HStack {
+                        Label("適用して次を追加", systemImage: "plus.bubble")
+                        Text("⇧⌘↩").foregroundStyle(.secondary).accessibilityHidden(true)
+                    }
+                }
+                    .accessibilityHint("Shift、Command、Returnで続けて追加")
+                    .help("適用して次の吹き出しへ（⇧⌘Return）")
+            }
+            editorButton {
+                controller.cancelEditing()
+                commentFocused = false
+            } label: { Text("入力を取り消す") }
+            .disabled(!canEditComment || controller.isWorking)
+        }
     }
 
     private func sizeText(_ image: M0ImageAsset) -> String {
@@ -335,12 +442,12 @@ struct CaptureAnnotationEditorView: View {
             }
             Button { controller.applyCrop() } label: {
                 HStack(spacing: 8) {
-                    Text("適用"); Spacer(minLength: 0); keyCap("↩").accessibilityHidden(true)
+                    Text("切り抜きを適用"); Spacer(minLength: 0); keyCap("↩").accessibilityHidden(true)
                 }.frame(maxWidth: .infinity)
             }
             .buttonStyle(OneClipPrimary()).controlSize(.large)
             .help("この範囲に切り抜く（Return）")
-            Button("取り消す") { controller.cancelCrop() }
+            Button("取り消す（Esc）") { controller.cancelCrop() }
                 .help("トリミングの調整をやめる（Esc）")
         }
     }
@@ -365,11 +472,14 @@ struct CaptureAnnotationEditorView: View {
 
     private var keyboardActions: some View {
         HStack {
-            Button("前へ", systemImage: "chevron.left") { controller.selectAdjacent(-1) }
+            editorButton { controller.selectAdjacent(-1) } label: { Label("前へ", systemImage: "chevron.left") }
                 .keyboardShortcut("[", modifiers: .command)
                 .accessibilityLabel("前の注釈を選択").help("前の注釈を選択（⌘[）")
                 .disabled(controller.annotations.isEmpty || controller.isWorking)
-            Button("次へ", systemImage: "chevron.right") { controller.selectAdjacent(1) }
+            Text(controller.selectedPosition)
+                .font(.caption.monospacedDigit())
+                .accessibilityLabel("注釈 \(controller.selectedPosition)")
+            editorButton { controller.selectAdjacent(1) } label: { Label("次へ", systemImage: "chevron.right") }
                 .keyboardShortcut("]", modifiers: .command)
                 .accessibilityLabel("次の注釈を選択").help("次の注釈を選択（⌘]）")
                 .disabled(controller.annotations.isEmpty || controller.isWorking)
@@ -378,28 +488,34 @@ struct CaptureAnnotationEditorView: View {
     }
 
     private var commentHelp: String {
-        if controller.pendingCommentPoint != nil { return "文を入力。画像をクリックして位置を指定。" }
-        if controller.selectedAnnotation?.kind == .comment { return "選んだ吹き出しを編集できます。" }
-        return "「コメント」を選び、画像上をクリックして吹き出しを置きます。"
+        if controller.editingOnCanvas { return "Return で改行、Esc で取消。右欄に移ると仕上がりを確認できます。" }
+        if controller.pendingCommentPoint != nil {
+            return "メニューで選ぶか画像をクリック。"
+        }
+        if controller.hasDraftChanges { return "変更をプレビュー中です。保存すると変更も反映されます。" }
+        return "ダブルクリックか Return で画像上で編集。丸印をドラッグで移動。"
+    }
+
+    private var toolTitle: String {
+        if let tool = controller.tool { return tool.editorTitle }
+        return controller.annotations.isEmpty ? "画像に書き込む" : "注釈を選択"
     }
 
     private var toolHelp: String {
         switch controller.tool {
-        case .comment: return "中央に吹き出しを置きました。画像上の別の場所をクリックして位置を変えることもできます。"
-        case .rectangle: return "中央の枠はドラッグで移動、四隅でサイズ変更。画像上をドラッグすると新しい枠を描けます。"
-        case .freehand: return "画像の上をドラッグして手書きで囲みます。"
-        case .number: return "中央の番号はドラッグで移動、クリックで配置できます。"
-        case nil: return "上のツールからコメントや囲みを選びます。"
+        case .comment: return "次の位置を選ぶか、画像をクリックしてください。"
+        case .rectangle: return "画像をドラッグして囲みます。"
+        case .freehand: return "画像をドラッグして線を描きます。"
+        case .number: return "クリックするたびに番号を追加します。"
+        case nil: return controller.annotations.isEmpty
+            ? "「コメント」を選び、メニューか画像のクリックで指す位置を決めます。"
+            : "画像の文字や線をクリックすると、位置や色を変えられます。"
         }
     }
 
-    private func kindTitle(_ kind: CaptureAnnotation.Kind) -> String {
-        switch kind {
-        case .comment: return "吹き出しコメント"
-        case .rectangle: return "四角囲み"
-        case .freehand: return "手書き囲み"
-        case .number: return "番号"
-        }
+    private func selectionHelp(_ kind: CaptureAnnotation.Kind) -> String {
+        if controller.tool == .number { return "クリックで次の番号を追加。「選択」に戻ると位置や色を変えられます。" }
+        return kind == .rectangle ? "枠線をドラッグして移動、四隅でサイズ変更。" : "ドラッグか矢印キーで移動できます。"
     }
 
     /// 保存・コピーの結果を VoiceOver に読み上げさせる（画面の文言だけでは通知されないため）。
@@ -409,8 +525,19 @@ struct CaptureAnnotationEditorView: View {
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
-    private var footer: some View {
-        HStack(spacing: 16) {
+    private func footer(_ preview: CaptureAnnotationController.CommentPreview) -> some View {
+        let active = controller.pendingCommentPoint != nil
+            ? (controller.hasDraftChanges && preview.error == nil ? preview.notes.last : nil)
+            : preview.notes.first { $0.id == controller.selectedID }
+        let clipped = active.map(controller.extendsBeyondCrop) ?? false
+        let warning = "注釈のうち暗い部分は保存されません。"
+        let status = clipped && controller.canExport
+            ? (controller.statusText.isEmpty ? warning : controller.editorMessage + " " + warning)
+            : controller.editorMessage
+        let includesDraft = controller.hasDraftChanges && preview.error == nil && controller.canExport
+            && controller.statusText.isEmpty && !clipped
+        let message = includesDraft ? "入力中の文も含めて別のPNGに保存します。原本は残ります。" : status
+        return HStack(spacing: 16) {
             Picker("表示倍率", selection: $zoomPercent) {
                 Text(fitPercent.map { "全体（\($0)%）" } ?? "全体").tag(Int?.none)
                 Divider()
@@ -420,14 +547,15 @@ struct CaptureAnnotationEditorView: View {
             .help("100%は画像1pxを画面1pxで表示します。保存・コピーする画素数は変わりません。")
             .disabled(controller.image == nil || controller.isWorking)
             VStack(alignment: .leading, spacing: 3) {
-                Text(controller.statusText).font(.callout).fixedSize(horizontal: false, vertical: true)
-                    .onChange(of: controller.statusText) { _, text in Self.announce(text) }
+                Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    .onChange(of: message) { _, text in Self.announce(text) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if controller.isWorking { ProgressView().controlSize(.small) }
-            Button("閉じる") { _ = controller.requestClose() }.disabled(controller.isWorking)
-            Button("保存してコピー", systemImage: "doc.on.doc") { controller.saveAndCopy() }
-                .buttonStyle(OneClipPrimary()).oneClipActions().disabled(!controller.canExport || controller.isWorking)
+            editorButton { _ = controller.requestClose() } label: { Text("閉じる") }
+                .disabled(controller.isWorking || controller.isCropping)
+            editorButton { controller.saveAndCopy() } label: { Label("保存してコピー", systemImage: "doc.on.doc") }
+                .buttonStyle(OneClipPrimary()).oneClipActions().disabled(!controller.canExport || controller.isWorking || preview.error != nil)
                 .keyboardShortcut("s", modifiers: .command)
                 .help("注釈を焼き込んだPNGを別に保存してコピーします（⌘S）。原本は残ります。")
         }
@@ -438,6 +566,7 @@ struct CaptureAnnotationEditorView: View {
 @MainActor
 private struct CaptureAnnotationCanvas: NSViewRepresentable {
     @ObservedObject var controller: CaptureAnnotationController
+    let notes: [CaptureAnnotation]
     let zoomPercent: Int?
     let onFitPercent: (Int) -> Void
 
@@ -452,7 +581,6 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
         canvas.controller = controller
         canvas.setAccessibilityElement(true)
         canvas.setAccessibilityRole(.image)
-        canvas.setAccessibilityLabel("注釈を付ける画像")
         scroll.documentView = canvas
         return scroll
     }
@@ -467,10 +595,17 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
             scroll.contentView.scroll(to: .zero)
         }
         canvas.cancelGestureIfUnavailable()
+        canvas.setAccessibilityLabel("注釈を付ける画像。" + controller.canvasDescription)
         if canvas.focusRequest != controller.canvasFocusRequest {
             canvas.focusRequest = controller.canvasFocusRequest
             // SwiftUIが本文欄を閉じ終えてから入力先を移す。
-            DispatchQueue.main.async { [weak canvas] in canvas?.window?.makeFirstResponder(canvas) }
+            let revision = controller.commentFocusRequest
+            DispatchQueue.main.async { [weak canvas] in
+                guard let canvas, let document = canvas.controller, document.isOpen,
+                      document.commentFocusRequest == revision, !document.editingOnCanvas,
+                      !document.hasMarkedComposition else { return }
+                canvas.window?.makeFirstResponder(canvas)
+            }
         }
         let currentImageID = controller.image.map { ObjectIdentifier($0.image) }
         let layoutChanged = zoomChanged || canvas.lastImageID != currentImageID
@@ -481,7 +616,7 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
             scroll.layoutSubtreeIfNeeded()
         }
         let renderState = AnnotationCanvasView.RenderState(
-            imageID: currentImageID, zoomPercent: zoomPercent, annotations: controller.annotations,
+            imageID: currentImageID, zoomPercent: zoomPercent, annotations: notes,
             selectedID: controller.selectedID, pendingCommentPoint: controller.pendingCommentPoint,
             isCropping: controller.isCropping, crop: controller.crop, cropDraft: controller.cropDraft,
             isOpen: controller.isOpen, isWorking: controller.isWorking
@@ -490,6 +625,8 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
             canvas.lastRenderState = renderState
             canvas.needsDisplay = true
         }
+        canvas.syncCommentEditor()
+        canvas.revealNewSelection()
         let cursorState = AnnotationCanvasView.CursorState(
             isOpen: controller.isOpen, isWorking: controller.isWorking,
             isCropping: controller.isCropping, tool: controller.tool
@@ -503,6 +640,7 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
     static func dismantleNSView(_ scroll: AnnotationScrollView, coordinator: ()) {
         if let canvas = scroll.documentView as? AnnotationCanvasView {
             canvas.finishGesture()
+            canvas.removeCommentEditor()
             canvas.syncBlurredBackdrop(for: nil)
             canvas.controller = nil
         }
@@ -539,7 +677,7 @@ private final class AnnotationScrollView: NSScrollView {
 
 /// A flipped, top-left canvas that never owns an image outside its controller.
 @MainActor
-private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
+private final class AnnotationCanvasView: NSView, NSMenuItemValidation, NSTextViewDelegate {
     struct RenderState: Equatable {
         let imageID: ObjectIdentifier?
         let zoomPercent: Int?
@@ -603,6 +741,7 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
     private var gestureTool: CaptureAnnotation.Kind?
     private var moving = false
     private var movingTail = false
+    private var draggingTail = false
     private var resizingRectAnchor: CGPoint?
     private var freehandPoints: [CGPoint] = []
     private enum CropDrag { case move, edges(left: Bool, right: Bool, top: Bool, bottom: Bool) }
@@ -652,7 +791,123 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         let size = CGSize(width: max(viewportSize.width, imageSize.width * zoom + 48),
                           height: max(viewportSize.height, imageSize.height * zoom + 48))
         if frame.size != size { setFrameSize(size) }
+        positionCommentEditor()
         needsDisplay = true
+    }
+
+    private var revealedID: UUID?
+
+    /// 拡大中も、前後の注釈へ移った時だけ対象を表示領域に戻す。
+    func revealNewSelection() {
+        guard let controller else { return }
+        guard let note = controller.selectedAnnotation else { revealedID = nil; return }
+        guard revealedID != note.id, let imageSize,
+              let pixels = try? CaptureAnnotationRenderer.bounds(for: note, imageSize: imageSize) else { return }
+        revealedID = note.id
+        let target = CGRect(x: imageRect.minX + pixels.minX * zoom, y: imageRect.minY + pixels.minY * zoom,
+                            width: pixels.width * zoom, height: pixels.height * zoom).insetBy(dx: -12, dy: -12)
+        if !visibleRect.contains(target) { scrollToVisible(target) }
+    }
+
+    private var editorScroll: NSScrollView?
+    private var editingID: UUID?
+    private let textUndo = UndoManager()
+
+    func undoManager(for view: NSTextView) -> UndoManager? { textUndo }
+
+    func syncCommentEditor() {
+        guard let controller, controller.editingOnCanvas, let selected = controller.selectedAnnotation,
+              selected.kind == .comment, !controller.isWorking else {
+            removeCommentEditor()
+            return
+        }
+        guard editingID != selected.id else { return }
+        removeCommentEditor()
+        editingID = selected.id
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 220, height: 68))
+        scroll.hasVerticalScroller = true
+        scroll.autohidesScrollers = true
+        scroll.wantsLayer = true
+        scroll.layer?.cornerRadius = 8
+        let input = NSTextView(frame: NSRect(origin: .zero, size: scroll.contentSize))
+        input.isRichText = false
+        input.importsGraphics = false
+        input.isAutomaticQuoteSubstitutionEnabled = false
+        input.isAutomaticDashSubstitutionEnabled = false
+        input.isAutomaticTextReplacementEnabled = false
+        input.isAutomaticSpellingCorrectionEnabled = false
+        input.isContinuousSpellCheckingEnabled = false
+        input.font = .systemFont(ofSize: 15)
+        input.textContainerInset = NSSize(width: 6, height: 7)
+        input.autoresizingMask = [.width]
+        input.isVerticallyResizable = true
+        input.isHorizontallyResizable = false
+        input.textContainer?.widthTracksTextView = true
+        input.string = controller.commentDraft
+        input.delegate = self
+        input.allowsUndo = true
+        input.setAccessibilityLabel("画像上のコメント本文")
+        input.setAccessibilityHelp("Returnで改行、CommandとReturnで適用、CommandとSで入力中の文も保存してコピー、Escapeで取り消します。")
+        scroll.documentView = input
+        editorScroll = scroll
+        addSubview(scroll)
+        setAccessibilityElement(false)
+        positionCommentEditor()
+        needsDisplay = true
+        DispatchQueue.main.async { [weak self, weak input] in
+            guard let self, let input, self.editorScroll?.documentView === input,
+                  self.controller?.editingOnCanvas == true else { return }
+            self.scrollToVisible(self.editorScroll?.frame ?? .zero)
+            self.window?.makeFirstResponder(input)
+            input.setSelectedRange(NSRange(location: input.string.utf16.count, length: 0))
+            input.scrollRangeToVisible(input.selectedRange())
+        }
+    }
+
+    private func positionCommentEditor() {
+        guard let scroll = editorScroll, let selected = controller?.selectedAnnotation, let imageSize,
+              let origin = try? CaptureAnnotationRenderer.commentBodyOrigin(selected, imageSize: imageSize) else { return }
+        let width = min(260, max(120, viewportSize.width - 32))
+        let tipY = imageRect.minY + selected.start.y * imageSize.height * zoom
+        let height = min(62, max(44, viewportSize.height - 32))
+        let x = min(max(8, imageRect.minX + origin.x * zoom), bounds.width - width - 8)
+        var y = imageRect.minY + origin.y * zoom
+        if y < tipY && y + height > tipY - 12 {
+            y = tipY - height - 14 >= 8 ? tipY - height - 14 : tipY + 14
+        }
+        y = min(max(8, y), bounds.height - height - 8)
+        scroll.frame = NSRect(x: x, y: y, width: width, height: height).integral
+    }
+
+    func removeCommentEditor() {
+        guard let scroll = editorScroll else { return }
+        if let input = scroll.documentView as? NSTextView {
+            input.delegate = nil
+            input.string = ""
+        }
+        scroll.removeFromSuperview()
+        textUndo.removeAllActions()
+        editorScroll = nil
+        editingID = nil
+        setAccessibilityElement(true)
+        needsDisplay = true
+    }
+
+    func textDidChange(_ notification: Notification) {
+        guard let input = notification.object as? NSTextView, input === editorScroll?.documentView,
+              let controller, controller.editingOnCanvas, controller.selectedID == editingID else { return }
+        controller.commentDraft = input.string
+    }
+
+    func textView(_ textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        guard !textView.hasMarkedText(), let controller else { return false }
+        switch selector {
+        case #selector(NSResponder.cancelOperation(_:)): controller.cancelEditing()
+        case #selector(NSResponder.insertTab(_:)): window?.selectNextKeyView(textView)
+        case #selector(NSResponder.insertBacktab(_:)): window?.selectPreviousKeyView(textView)
+        default: return false
+        }
+        return true
     }
 
     override func draw(_ dirtyRect: NSRect) {
@@ -669,39 +924,64 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         context.interpolationQuality = zoom * (window?.backingScaleFactor ?? 1) >= 0.999 ? .none : .high
         context.draw(image, in: CGRect(origin: .zero, size: imageSize))
         context.restoreGState()
-        let blurred = cachedBlurredBackdrop(for: image, annotations: controller.annotations)
-        try? CaptureAnnotationRenderer.draw(controller.annotations, in: context, imageSize: imageSize,
+        let notes = lastRenderState?.imageID == ObjectIdentifier(image)
+            ? (lastRenderState?.annotations ?? controller.annotations) : controller.annotations
+        let visibleNotes = editorScroll == nil ? notes : notes.filter { $0.id != controller.selectedID }
+        let blurred = cachedBlurredBackdrop(for: image, annotations: visibleNotes)
+        try? CaptureAnnotationRenderer.draw(visibleNotes, in: context, imageSize: imageSize,
                                               backdrop: image, blurredBackdrop: blurred)
         controller.recordImageDraw()
         drawCrop(controller, in: context, imageSize: imageSize)
 
+        if let scroll = editorScroll, let selected = controller.selectedAnnotation {
+            // 編集中の枠と先端を表示倍率に依存しない画面座標で描く。出力には含めない。
+            context.saveGState()
+            context.scaleBy(x: 1 / zoom, y: 1 / zoom)
+            context.translateBy(x: -imageRect.minX, y: -imageRect.minY)
+            let tip = CGPoint(x: imageRect.minX + selected.start.x * imageRect.width,
+                              y: imageRect.minY + selected.start.y * imageRect.height)
+            let body = scroll.frame.insetBy(dx: -2, dy: -2)
+            let visibleTip = CaptureAnnotationRenderer.visibleCommentTip(rect: body, target: tip)
+            context.addPath(CaptureAnnotationRenderer.createBubblePath(rect: body, tailTip: visibleTip))
+            context.setFillColor(NSColor.textBackgroundColor.cgColor)
+            context.setStrokeColor(selected.color.cgColor)
+            context.setLineJoin(.round)
+            context.setLineWidth(2)
+            context.drawPath(using: .fillStroke)
+            context.restoreGState()
+        }
         context.setStrokeColor(NSColor.controlAccentColor.cgColor)
         context.setLineWidth(1.5 / zoom)
         context.setLineDash(phase: 0, lengths: [5 / zoom, 3 / zoom])
-        if let selected = controller.selectedAnnotation,
-           let rect = try? CaptureAnnotationRenderer.bounds(for: selected, imageSize: imageSize) {
-            context.stroke(rect.insetBy(dx: -3 / zoom, dy: -3 / zoom))
-            if selected.kind == .comment {
-                let tail = pixelPoint(selected.start, size: imageSize)
+        if editorScroll == nil, let selected = notes.first(where: { $0.id == controller.selectedID }) {
+            if selected.kind == .comment,
+               let selection = try? CaptureAnnotationRenderer.commentSelection(selected, imageSize: imageSize) {
+                context.stroke(selection.body.insetBy(dx: -3 / zoom, dy: -3 / zoom))
+                let tail = draggingTail ? pixelPoint(selected.start, size: imageSize) : selection.handle
+                let ring = CGRect(x: tail.x - 5 / zoom, y: tail.y - 5 / zoom, width: 10 / zoom, height: 10 / zoom)
                 context.setLineDash(phase: 0, lengths: [])
-                context.setFillColor(NSColor.white.cgColor)
-                context.fillEllipse(in: CGRect(x: tail.x - 6 / zoom, y: tail.y - 6 / zoom, width: 12 / zoom, height: 12 / zoom))
+                context.setStrokeColor(NSColor.white.cgColor)
+                context.setLineWidth(3 / zoom)
+                context.strokeEllipse(in: ring)
                 context.setStrokeColor(NSColor.controlAccentColor.cgColor)
-                context.setLineWidth(2 / zoom)
-                context.strokeEllipse(in: CGRect(x: tail.x - 6 / zoom, y: tail.y - 6 / zoom, width: 12 / zoom, height: 12 / zoom))
-            } else if selected.kind == .rectangle {
-                let r = 4.5 / zoom
-                context.setLineDash(phase: 0, lengths: [])
                 context.setLineWidth(1.5 / zoom)
-                for corner in [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
-                               CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)] {
-                    let handle = CGRect(x: corner.x - r, y: corner.y - r, width: 2 * r, height: 2 * r)
-                    context.setFillColor(NSColor.white.cgColor); context.fill(handle)
-                    context.setStrokeColor(NSColor.controlAccentColor.cgColor); context.stroke(handle)
+                context.strokeEllipse(in: ring)
+            } else if let rect = try? CaptureAnnotationRenderer.bounds(for: selected, imageSize: imageSize) {
+                context.stroke(rect.insetBy(dx: -3 / zoom, dy: -3 / zoom))
+                if selected.kind == .rectangle {
+                    let r = 4.5 / zoom
+                    context.setLineDash(phase: 0, lengths: [])
+                    context.setLineWidth(1.5 / zoom)
+                    for corner in [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+                                   CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)] {
+                        let handle = CGRect(x: corner.x - r, y: corner.y - r, width: 2 * r, height: 2 * r)
+                        context.setFillColor(NSColor.white.cgColor); context.fill(handle)
+                        context.setStrokeColor(NSColor.controlAccentColor.cgColor); context.stroke(handle)
+                    }
                 }
             }
         }
-        if let point = controller.pendingCommentPoint {
+        if let point = controller.pendingCommentPoint, notes.count == controller.annotations.count {
             let point = pixelPoint(point, size: imageSize)
             context.setLineDash(phase: 0, lengths: [])
             context.strokeEllipse(in: CGRect(x: point.x - 5 / zoom, y: point.y - 5 / zoom,
@@ -860,13 +1140,46 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         return nil
     }
 
+    private func beginHandleDrag(_ controller: CaptureAnnotationController, at point: CGPoint) -> Bool {
+        guard let selected = controller.selectedAnnotation, let imageSize else { return false }
+        if selected.kind == .comment {
+            let click = pixelPoint(point, size: imageSize)
+            // 縮小時、丸印の当たり判定よりも本文のドラッグを優先する。
+            guard let selection = try? CaptureAnnotationRenderer.commentSelection(selected, imageSize: imageSize),
+                  !selection.body.contains(click) || selection.body.contains(selection.handle),
+                  hypot(click.x - selection.handle.x, click.y - selection.handle.y) * zoom <= 14 else { return false }
+            movingTail = true
+        } else if let anchor = rectCornerAnchor(for: selected, at: point, imageSize: imageSize) {
+            resizingRectAnchor = anchor
+        } else {
+            return false
+        }
+        controller.beginMove()
+        needsDisplay = true
+        return true
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard let controller, controller.isOpen, !controller.isWorking,
               let point = normalizedPoint(event, clamped: false) else { return }
+        if let input = window?.firstResponder as? NSTextView, input.hasMarkedText() { return }
+        if controller.editingOnCanvas {
+            guard controller.select(at: point) else {
+                window?.makeFirstResponder(editorScroll?.documentView)
+                return
+            }
+            window?.makeFirstResponder(self)
+            return
+        }
         window?.makeFirstResponder(self)
         if controller.isCropping, let imageSize {
             cropMouseDown(controller, point, imageSize)
             needsDisplay = true
+            return
+        }
+        if event.clickCount == 2, controller.tool == nil,
+           controller.select(at: point), controller.selectedAnnotation?.kind == .comment {
+            controller.focusSelectedComment()
             return
         }
         gestureStart = point
@@ -874,47 +1187,13 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         previousPoint = point
         gestureTool = controller.tool
         if controller.tool == nil {
-            if let selected = controller.selectedAnnotation, let imageSize {
-                if selected.kind == .comment {
-                    let tailPixel = pixelPoint(selected.start, size: imageSize)
-                    let clickPixel = pixelPoint(point, size: imageSize)
-                    let dist = hypot((clickPixel.x - tailPixel.x) * zoom, (clickPixel.y - tailPixel.y) * zoom)
-                    if dist <= 14 {
-                        movingTail = true
-                        controller.beginMove()
-                        needsDisplay = true
-                        return
-                    }
-                } else if let anchor = rectCornerAnchor(for: selected, at: point, imageSize: imageSize) {
-                    resizingRectAnchor = anchor
-                    controller.beginMove()
-                    needsDisplay = true
-                    return
-                }
-            }
+            if beginHandleDrag(controller, at: point) { return }
             guard controller.select(at: point) else {
                 // 確定できない入力が残っている間は、旧選択をドラッグで動かさない。
                 needsDisplay = true
                 return
             }
-            if let selected = controller.selectedAnnotation, let imageSize {
-                if selected.kind == .comment {
-                    let tailPixel = pixelPoint(selected.start, size: imageSize)
-                    let clickPixel = pixelPoint(point, size: imageSize)
-                    let dist = hypot((clickPixel.x - tailPixel.x) * zoom, (clickPixel.y - tailPixel.y) * zoom)
-                    if dist <= 14 {
-                        movingTail = true
-                        controller.beginMove()
-                        needsDisplay = true
-                        return
-                    }
-                } else if let anchor = rectCornerAnchor(for: selected, at: point, imageSize: imageSize) {
-                    resizingRectAnchor = anchor
-                    controller.beginMove()
-                    needsDisplay = true
-                    return
-                }
-            }
+            if beginHandleDrag(controller, at: point) { return }
             controller.beginMove()
             moving = true
         } else if controller.hasUntouchedPlacement, let selected = controller.selectedAnnotation, let imageSize,
@@ -939,8 +1218,11 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
               gestureStart != nil, let point = normalizedPoint(event, clamped: true) else { return }
         if let anchor = resizingRectAnchor {
             controller.resizeSelectedRectangle(start: anchor, end: point)
-        } else if movingTail, let previousPoint {
-            controller.moveSelectedTail(by: CGPoint(x: point.x - previousPoint.x, y: point.y - previousPoint.y))
+        } else if movingTail, let start = gestureStart {
+            if draggingTail || hypot((point.x - start.x) * imageRect.width, (point.y - start.y) * imageRect.height) >= 2 {
+                draggingTail = true
+                moveCommentTarget(to: point)
+            }
         } else if moving, let previousPoint {
             controller.moveSelected(by: CGPoint(x: point.x - previousPoint.x, y: point.y - previousPoint.y))
         } else if gestureTool == .freehand {
@@ -957,6 +1239,12 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         needsDisplay = true
     }
 
+    // 丸印は指示点より内側に描く。ドラッグ後はマウスを離した位置そのものを指す。
+    private func moveCommentTarget(to point: CGPoint) {
+        guard let controller, let start = controller.selectedAnnotation?.start, start != point else { return }
+        controller.moveSelectedTail(by: CGPoint(x: point.x - start.x, y: point.y - start.y))
+    }
+
     override func mouseUp(with event: NSEvent) {
         if cropDrag != nil { cropDrag = nil; needsDisplay = true; return }
         guard let controller, controller.isOpen, !controller.isWorking else {
@@ -967,6 +1255,7 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
             controller.endMove()
             resizingRectAnchor = nil
         } else if movingTail {
+            if draggingTail, let point = normalizedPoint(event, clamped: true) { moveCommentTarget(to: point) }
             controller.endMove()
             movingTail = false
         } else if !moving, gestureTool == .freehand {
@@ -985,6 +1274,7 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         if moving || movingTail || resizingRectAnchor != nil { controller?.endMove() }
         moving = false
         movingTail = false
+        draggingTail = false
         resizingRectAnchor = nil
         gestureStart = nil
         gestureEnd = nil
@@ -1018,27 +1308,37 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
             if modifiers.contains(.shift) { controller.redo() } else { controller.undo() }
             return
         }
-        // 数字キーでツール切替。キャンバスが入力先の時だけ届くため、コメント入力中は通常の入力になる。
-        if modifiers.subtracting(.numericPad).isEmpty, !event.isARepeat,
-           let item = EditorTool.item(forKey: event.charactersIgnoringModifiers) {
-            if item.isCrop { if !controller.isCropping { controller.beginCrop() } } else { controller.selectTool(item.kind) }
-            return
-        }
-        if event.keyCode == 51 || event.keyCode == 117 {
-            controller.deleteSelected()
-            return
-        }
         if controller.isCropping {
             if event.keyCode == 53 { controller.cancelCrop(); return }
             if event.keyCode == 36 || event.keyCode == 76 { controller.applyCrop(); return }
             super.keyDown(with: event)
             return
         }
-        if event.keyCode == 53 {
-            controller.cancelComment()
+        // 数字キーでツール切替。キャンバスが入力先の時だけ届くため、コメント入力中は通常の入力になる。
+        if modifiers.subtracting(.numericPad).isEmpty, !event.isARepeat,
+           let item = EditorTool.item(forKey: event.charactersIgnoringModifiers) {
+            if item.isCrop { controller.beginCrop() } else { controller.selectTool(item.kind) }
             return
         }
-        if let imageSize, controller.selectedID != nil, !modifiers.contains(.command),
+        if (event.keyCode == 36 || event.keyCode == 76), modifiers.subtracting(.numericPad).isEmpty,
+           controller.selectedAnnotation?.kind == .comment {
+            controller.focusSelectedComment()
+            return
+        }
+        if (event.keyCode == 36 || event.keyCode == 76), modifiers.subtracting(.numericPad).isEmpty,
+           controller.hasUntouchedPlacement, controller.pendingCommentPoint == nil {
+            controller.keepPlacement()
+            return
+        }
+        if event.keyCode == 51 || event.keyCode == 117 {
+            controller.deleteSelected()
+            return
+        }
+        if event.keyCode == 53 {
+            controller.cancelEditing()
+            return
+        }
+        if let imageSize, controller.selectedID != nil, modifiers.isDisjoint(with: [.command, .control, .option]),
            [UInt16(123), 124, 125, 126].contains(event.keyCode) {
             let step: CGFloat = modifiers.contains(.shift) ? 10 : 1
             var delta = CGPoint.zero

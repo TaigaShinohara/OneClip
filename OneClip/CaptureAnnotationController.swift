@@ -9,6 +9,23 @@ private final class AnnotationImageBorrow {
     init(_ image: CGImage) { self.image = image }
 }
 
+/// Return の SwiftUI ショートカットで Shift が無視される場合も連続入力を区別する。
+@MainActor
+private final class AnnotationEditorWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if (event.keyCode == 36 || event.keyCode == 76), modifiers == [.command, .shift],
+           let editor = delegate as? CaptureAnnotationController,
+           editor.isOpen, !editor.isWorking, editor.editingOnCanvas || editor.hasDraftChanges {
+            if !event.isARepeat && editor.commentPreview.error == nil {
+                editor.applyComment(addAnother: true)
+            }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
 @MainActor
 final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDelegate {
     static let shared = CaptureAnnotationController()
@@ -19,6 +36,9 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     @Published private(set) var customColor: AnnotationRGB
     @Published private(set) var selectedID: UUID?
     @Published var commentDraft = ""
+    @Published private(set) var commentFocusRequest = 0
+    @Published private(set) var editingOnCanvas = false
+    private var draftID = UUID()
     @Published private(set) var pendingCommentPoint: CGPoint?
     @Published private(set) var isWorking = false
     @Published private(set) var isOpen = false
@@ -68,6 +88,11 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     var canExport: Bool {
         isOpen && image != nil && !isWorking && !isCropping
             && !results.isSaving && !results.hasPendingSave
+    }
+    var editorMessage: String {
+        if !isWorking && results.isSaving { return "画像を保存しています…" }
+        if !isWorking && results.hasPendingSave { return "未保存の画像があります。メニューから保存を再試行できます。" }
+        return statusText.isEmpty ? "原本を残し、別のPNGに保存します。" : statusText
     }
     var isDirty: Bool { annotations != savedAnnotations || crop != savedCrop || hasDraftChanges }
 
@@ -206,7 +231,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
                     retainingExtraBytes: self.additionalRetainedBytes())
                 self.image = asset
                 trace.record(.annotationResultAdopted, mode: .annotation, phase: .capturing)
-                self.statusText = "画像を開きました。"
+                self.statusText = ""
             } catch {
                 guard self.operationID == identifier, self.isOpen else { return }
                 self.statusText = "画像を開けませんでした。" + Self.failureText(error)
@@ -215,14 +240,67 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         return true
     }
 
+    enum CommentPosition: Int, CaseIterable {
+        case topLeft, top, topRight, left, center, right, bottomLeft, bottom, bottomRight
+
+        var title: String {
+            switch self {
+            case .topLeft: "左上"
+            case .top: "上中央"
+            case .topRight: "右上"
+            case .left: "左中央"
+            case .center: "中央"
+            case .right: "右中央"
+            case .bottomLeft: "左下"
+            case .bottom: "下中央"
+            case .bottomRight: "右下"
+            }
+        }
+
+        func point(in area: CGRect) -> CGPoint {
+            let index = rawValue
+            return CGPoint(x: area.minX + area.width * (CGFloat(index % 3) + 0.5) / 3,
+                           y: area.minY + area.height * (CGFloat(index / 3) + 0.5) / 3)
+        }
+    }
+
+    private var commentArea: CGRect { crop ?? CGRect(x: 0, y: 0, width: 1, height: 1) }
+
+    var commentPosition: CommentPosition? {
+        guard let point = pendingCommentPoint else { return nil }
+        return CommentPosition.allCases.first {
+            let target = $0.point(in: commentArea)
+            return abs(target.x - point.x) < 1e-9 && abs(target.y - point.y) < 1e-9
+        }
+    }
+
+    var commentPositionName: String {
+        guard let point = pendingCommentPoint else { return "" }
+        if let position = commentPosition { return position.title }
+        let area = commentArea
+        guard (area.minX...area.maxX).contains(point.x), (area.minY...area.maxY).contains(point.y)
+        else { return "切り抜き範囲外" }
+        let column = Int((point.x - area.minX) / area.width * 3)
+        let row = Int((point.y - area.minY) / area.height * 3)
+        let near = CommentPosition(rawValue: min(row, 2) * 3 + min(column, 2)) ?? .center
+        return near.title + "付近"
+    }
+
+    func placeComment(at position: CommentPosition) {
+        guard tool == .comment else { return }
+        let point = position.point(in: commentArea)
+        gesture(from: point, to: point)
+    }
+
     func gesture(from start: CGPoint, to end: CGPoint) {
         guard editable(), let tool else { return }
-        // 中央に置いた吹き出しへ先に文を書いてから画像を押した時は、書いた文のまま、押した場所を指す。
-        if tool == .comment, !isAutoPlacing, autoPlacement?.kind == .comment, pendingCommentPoint != nil,
-           !commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+        // 位置の再指定では本文を確定しない。同一点でも入力欄に戻す。
+        if tool == .comment, !isAutoPlacing, pendingCommentPoint != nil {
+            guard !hasMarkedComposition else { return }
             autoPlacement = nil
             pendingCommentPoint = clamped(start)
-            statusText = "指した場所へ吹き出しを移しました。「保存してコピー」できます。"
+            commentFocusRequest += 1
+            statusText = ""
             return
         }
         // 自分で位置を指定した時は、中央に自動で置いた未編集のものを置き換える。
@@ -230,9 +308,11 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         guard finishDraft() else { return }
         if tool == .comment {
             selectedID = nil
+            draftID = UUID()
             pendingCommentPoint = clamped(start)
+            commentFocusRequest += 1
             commentDraft = ""
-            statusText = "右の欄へコメントを入力し、「コメントを適用」を押してください。"
+            statusText = ""
             return
         }
         if tool == .rectangle {
@@ -257,14 +337,47 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         } catch { statusText = Self.failureText(error) }
     }
 
+    // AXPress の応答中に本文欄やウインドウを切り替えると、操作済みでも AXError.failure が返る。
+    func performAfterAXPress(_ action: @escaping @MainActor () -> Void) {
+        let id = operationID
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.operationID == id, self.isOpen, self.window?.isVisible == true,
+                  !self.isWorking, !self.interactionBlocked() else { return }
+            action()
+        }
+    }
+
     /// 作成ツールへ切り替える時は選択を解き、続く色の指定が直前の注釈へ及ばないようにする。
     /// コメント・四角囲み・番号は、選んだ時点で画像の中央へ置く。置いたまま触らずに別のモードへ移ると、その注釈は消す。
     func selectTool(_ kind: CaptureAnnotation.Kind?) {
-        if isCropping { cancelCrop() }
+        guard editable() else { return }
+        guard !hasMarkedComposition else {
+            statusText = "日本語の変換を確定してから切り替えてください。"
+            return
+        }
+        guard finishDraft() else { return }
+        statusText = ""
         discardUntouchedPlacement()
         tool = kind
         if kind != nil { deselectUnlessDrafting() }
         if let kind, kind != .freehand { placeAtCenter(kind) }
+    }
+
+    func keepPlacement() {
+        guard editable(), hasUntouchedPlacement, pendingCommentPoint == nil else { return }
+        autoPlacement = nil
+        tool = nil
+        statusText = "この位置に置きました。"
+        requestCanvasFocus()
+    }
+
+    func cancelEditing() {
+        guard editable(), !hasMarkedComposition else { return }
+        discardUntouchedPlacement()
+        cancelComment()
+        tool = nil
+        statusText = ""
+        requestCanvasFocus()
     }
 
     private func deselectUnlessDrafting() {
@@ -276,6 +389,9 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         let kind: CaptureAnnotation.Kind
         let before: [CaptureAnnotation]
         let after: [CaptureAnnotation]
+        let previousID: UUID
+        let undo: [EditState]
+        let redo: [EditState]
     }
     private var autoPlacement: AutoPlacement?
     private var isAutoPlacing = false
@@ -298,13 +414,11 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
             return
         }
         guard editable() else { return }
-        if undoStack.last?.annotations == placement.before {
-            undoStack.removeLast()
-            annotations = placement.before
-            contentID = UUID()
-        } else if (try? commit(placement.before)) == nil {
-            return
-        }
+        // 仮置きで押し出された履歴と再コピー時の保存識別子も元に戻す。
+        undoStack = placement.undo
+        redoStack = placement.redo
+        annotations = placement.before
+        contentID = placement.previousID
         selectID(nil)
     }
 
@@ -325,23 +439,37 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         isAutoPlacing = true
         defer { isAutoPlacing = false }
         let before = annotations
-        var center = CGPoint(x: 0.5, y: 0.5)
-        // 続けて追加しても完全には重ねない。
-        while center.x < 0.9, annotations.contains(where: {
-            let middle = $0.kind == .rectangle
-                ? CGPoint(x: ($0.start.x + $0.end.x) / 2, y: ($0.start.y + $0.end.y) / 2) : $0.start
-            return abs(middle.x - center.x) < 0.01 && abs(middle.y - center.y) < 0.01
-        }) {
-            center.x += 0.05; center.y += 0.05
+        let previousID = contentID, undo = undoStack, redo = redoStack
+        let area = crop ?? CGRect(x: 0, y: 0, width: 1, height: 1)
+        let halfWidth = area.width * 0.1, halfHeight = area.height * 0.1
+        let number = (annotations.filter { $0.kind == .number }.map(\.number).max() ?? 0) + 1
+        // 中央が使用済みなら周辺へずらす。切り抜き後は外周まで入る位置だけを使う。
+        var candidate: CaptureAnnotation?
+        for step in [0, 1, 2, 3, 4, 5, 6, 7, 8, -1, -2, -3, -4, -5, -6, -7, -8] {
+            let offset = CGFloat(step) * 0.05
+            let center = CGPoint(x: area.midX + area.width * offset, y: area.midY + area.height * offset)
+            let start = tool == .rectangle ? CGPoint(x: center.x - halfWidth, y: center.y - halfHeight) : center
+            let end = tool == .rectangle ? CGPoint(x: center.x + halfWidth, y: center.y + halfHeight) : center
+            let note = CaptureAnnotation(kind: tool, start: start, end: end, number: number, color: selectedColor)
+            if tool != .comment && extendsBeyondCrop(note) { continue }
+            if candidate == nil { candidate = note }
+            let occupied = annotations.contains { existing in
+                let middle = existing.kind == .rectangle
+                    ? CGPoint(x: (existing.start.x + existing.end.x) / 2, y: (existing.start.y + existing.end.y) / 2) : existing.start
+                return abs(middle.x - center.x) < area.width * 0.01 && abs(middle.y - center.y) < area.height * 0.01
+            }
+            if !occupied { candidate = note; break }
         }
-        if tool == .rectangle {
-            gesture(from: CGPoint(x: center.x - 0.1, y: center.y - 0.1), to: CGPoint(x: center.x + 0.1, y: center.y + 0.1))
-        } else {
-            gesture(from: center, to: center)
+        guard let candidate else {
+            statusText = "切り抜き範囲に収まりません。トリミングを広げてください。"
+            return
         }
+        gesture(from: candidate.start, to: candidate.end)
         // 四角囲みは作成後に「選択」へ戻る既存の動きだが、自動配置ではモードを保つ。
         self.tool = tool
-        autoPlacement = AutoPlacement(kind: tool, before: before, after: annotations)
+        guard tool == .comment ? pendingCommentPoint != nil : annotations != before else { return }
+        autoPlacement = AutoPlacement(kind: tool, before: before, after: annotations,
+                                      previousID: previousID, undo: undo, redo: redo)
         // コメントは本文欄へ、それ以外は画像へ入力先を移す。
         if tool != .comment { canvasFocusRequest += 1 }
     }
@@ -356,7 +484,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
             ?? (step > 0 ? 0 : count - 1)
         tool = nil
         selectID(annotations[next].id)
-        statusText = "注釈 \(next + 1) / \(count) を選択しました。矢印キーで移動、Deleteで削除できます。"
+        statusText = canvasDescription
         canvasFocusRequest += 1
     }
 
@@ -403,7 +531,10 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         setColor(.custom(rgb))
     }
 
-    func requestCanvasFocus() { canvasFocusRequest += 1 }
+    func requestCanvasFocus() {
+        guard !hasMarkedComposition else { return }
+        canvasFocusRequest += 1
+    }
 
     func setColor(_ color: AnnotationColor) {
         selectedColor = color
@@ -416,11 +547,11 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         next[index].color = color
         do {
             try commit(next)
-            if recolorUntouched { autoPlacement = nil }
+            if recolorUntouched { finishPlacementAdjustment() }
         } catch { statusText = Self.failureText(error) }
     }
 
-    private var hasMarkedComposition: Bool {
+    var hasMarkedComposition: Bool {
         showsWindow && (window?.firstResponder as? NSTextView)?.hasMarkedText() == true
     }
 
@@ -430,11 +561,12 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
             statusText = "日本語の変換を確定してから「コメントを適用」を押してください。"; return
         }
         if finishDraft() {
+            autoPlacement = nil
             if addAnother {
                 tool = .comment
                 selectID(nil)
                 commentDraft = ""
-                statusText = "次の吹き出しを置く位置を画像上でクリックしてください。"
+                statusText = "コメントを適用しました。次の位置を選べます。"
             } else {
                 tool = nil
             }
@@ -442,35 +574,106 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         }
     }
     func cancelComment() {
+        editingOnCanvas = false
         pendingCommentPoint = nil
         commentDraft = selectedAnnotation?.kind == .comment ? selectedAnnotation?.text ?? "" : ""
     }
 
+    private var cropPixels: CGRect? {
+        guard let crop, let image else { return nil }
+        return CaptureAnnotationRenderer.pixelCropRect(crop, width: image.image.width, height: image.image.height)
+    }
+
+    func extendsBeyondCrop(_ note: CaptureAnnotation) -> Bool {
+        guard let cropPixels, let image else { return false }
+        let size = CGSize(width: image.image.width, height: image.image.height)
+        guard let bounds = try? CaptureAnnotationRenderer.bounds(for: note, imageSize: size) else { return true }
+        return !cropPixels.insetBy(dx: -0.001, dy: -0.001).contains(bounds)
+    }
+
+    struct CommentPreview {
+        let notes: [CaptureAnnotation]
+        let error: String?
+    }
+
+    // 入力中は書き出し用の履歴に触れず、変更した吹き出しだけを検査する。
+    var commentPreview: CommentPreview {
+        guard hasDraftChanges, let image else { return CommentPreview(notes: annotations, error: nil) }
+        do {
+            let note = try draftNote()
+            _ = try CaptureAnnotationRenderer.bounds(for: note, imageSize: CGSize(width: image.image.width, height: image.image.height))
+            return CommentPreview(notes: replacingDraft(with: note), error: nil)
+        } catch CaptureAnnotationError.textLimit {
+            let text = commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let excess = CaptureAnnotationRenderer.excessCommentCharacters(text)
+            return CommentPreview(notes: annotations, error: "文字数の上限を超えています。末尾からあと\(excess)文字削ってください。")
+        } catch {
+            return CommentPreview(notes: annotations, error: Self.failureText(error))
+        }
+    }
+
+    private func draftNote() throws -> CaptureAnnotation {
+        let text = commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !text.isEmpty else { throw CaptureAnnotationError.emptyComment }
+        if let point = pendingCommentPoint {
+            guard annotations.count < CaptureAnnotationRenderer.maximumAnnotations else {
+                throw CaptureAnnotationError.tooManyAnnotations
+            }
+            let note = CaptureAnnotation(id: draftID, kind: .comment, start: point, end: point, text: text, color: selectedColor)
+            guard let cropPixels, let image else { return note }
+            let size = CGSize(width: image.image.width, height: image.image.height)
+            return try CaptureAnnotationRenderer.fitNewComment(note, imageSize: size, cropPixels: cropPixels)
+        }
+        guard var note = selectedAnnotation, note.kind == .comment else { throw CaptureAnnotationError.invalidAnnotation }
+        note.text = text
+        return note
+    }
+
+    private func replacingDraft(with note: CaptureAnnotation) -> [CaptureAnnotation] {
+        if pendingCommentPoint != nil { return annotations + [note] }
+        return annotations.map { $0.id == note.id ? note : $0 }
+    }
+
     private func finishDraft() -> Bool {
         guard editable() else { return false }
-        let text = commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
-        guard pendingCommentPoint != nil || hasDraftChanges else { return true }
-        guard !text.isEmpty else {
-            if pendingCommentPoint != nil { pendingCommentPoint = nil; commentDraft = ""; return true }
-            statusText = "コメントを空にする場合は「削除」を使ってください。"; return false
+        guard !hasMarkedComposition else { return false }
+        guard hasDraftChanges else {
+            editingOnCanvas = false
+            if pendingCommentPoint != nil { pendingCommentPoint = nil; commentDraft = "" }
+            return true
         }
         do {
-            if let point = pendingCommentPoint {
-                var note = CaptureAnnotation(kind: .comment, start: point, end: point, text: text, color: selectedColor)
-                note = try canonicalized(note)
-                try commit(annotations + [note])
-                pendingCommentPoint = nil
-                selectID(note.id)
-            } else if let index = annotations.firstIndex(where: { $0.id == selectedID && $0.kind == .comment }) {
-                var next = annotations
-                next[index].text = text
-                next[index] = try canonicalized(next[index])
-                try commit(next)
-                commentDraft = next[index].text
-            }
-            statusText = "コメントを追加しました。「保存してコピー」できます。"
+            let adding = pendingCommentPoint != nil
+            let note = try draftNote()
+            try commit(replacingDraft(with: note))
+            selectID(note.id)
+            statusText = adding ? "コメントを追加しました。" : "コメントを更新しました。"
             return true
         } catch { statusText = Self.failureText(error); return false }
+    }
+
+    func focusSelectedComment(onCanvas: Bool = true) {
+        guard editable(), !hasMarkedComposition, selectedAnnotation?.kind == .comment else { return }
+        statusText = ""
+        editingOnCanvas = onCanvas
+        commentFocusRequest += 1
+    }
+
+    var canvasDescription: String {
+        if isCropping { return "トリミング中" }
+        if pendingCommentPoint != nil { return "コメントを追加中。指す位置は\(commentPositionName)です。" }
+        guard let index = annotations.firstIndex(where: { $0.id == selectedID }) else {
+            return annotations.isEmpty ? "注釈なし" : "全\(annotations.count)件。次へで注釈を選べます。"
+        }
+        let kind = annotations[index].kind
+        if hasUntouchedPlacement { return "\(kind.editorTitle)を仮置き中。この位置に置くか、矢印キーで移動できます。" }
+        let edit = kind == .comment ? "Returnで本文を編集、" : ""
+        return "全\(annotations.count)件中\(index + 1)件目、\(kind.editorTitle)。\(edit)矢印キーで移動、Deleteで削除できます。"
+    }
+
+    var selectedPosition: String {
+        guard let index = annotations.firstIndex(where: { $0.id == selectedID }) else { return "全\(annotations.count)件" }
+        return "\(index + 1) / \(annotations.count)"
     }
 
     /// 選択に成功（または何も選ばない）したときだけ true。変換中の文字などで確定できないときは false。
@@ -482,7 +685,12 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         // 新しい順に、線の上・小さい注釈を優先して当てる（囲みの内側の注釈を選べるようにする）。
         let hits = annotations.reversed().filter { hitsAnnotation($0, at: pixel, size: size) }
         let note = hits.first { $0.kind == .comment || $0.kind == .number } ?? hits.first
-        selectID(note?.id)
+        // 線を短くしても元の指示点をダブルクリックできる。重なった他の注釈を優先。
+        let target = note ?? annotations.last { item in
+            item.kind == .comment && hypot(item.start.x * size.width - pixel.x,
+                                           item.start.y * size.height - pixel.y) <= 6
+        }
+        selectID(target?.id)
         return true
     }
 
@@ -590,6 +798,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         let before = annotations
         moveSelected(by: delta)
         guard before != annotations else { return }
+        finishPlacementAdjustment()
         if !(nudgeSelectedID == id && nudgeContentID == contentID) {
             appendUndo(before)
             redoStack.removeAll()
@@ -598,28 +807,41 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         nudgeSelectedID = id
         nudgeContentID = contentID
     }
+    private func finishPlacementAdjustment() {
+        if autoPlacement?.kind == .rectangle { tool = nil }
+        autoPlacement = nil
+        statusText = ""
+    }
+
     func endMove() {
         defer { moveStart = nil }
         guard let before = moveStart, before != annotations else { return }
+        finishPlacementAdjustment()
         appendUndo(before)
         redoStack.removeAll()
         contentID = UUID()
     }
 
     func deleteSelected() {
-        guard editable(), selectedID != nil else { return }
+        guard editable(), !hasMarkedComposition, selectedID != nil, !hasDraftChanges else { return }
         do {
+            if hasUntouchedPlacement { cancelEditing(); return }
             try commit(annotations.filter { $0.id != selectedID })
+            statusText = "注釈を削除しました。⌘Zで元に戻せます。"
             selectID(nil)
         } catch { statusText = Self.failureText(error) }
     }
     func undo() {
-        guard editable(), canUndo, let previous = undoStack.popLast() else { return }
+        guard editable(), !hasMarkedComposition, canUndo, let previous = undoStack.popLast() else { return }
+        autoPlacement = nil
+        statusText = "元に戻しました。"
         redoStack.append(EditState(annotations: annotations, crop: crop))
         annotations = previous.annotations; crop = previous.crop; contentID = UUID(); selectID(nil)
     }
     func redo() {
-        guard editable(), canRedo, let next = redoStack.popLast() else { return }
+        guard editable(), !hasMarkedComposition, canRedo, let next = redoStack.popLast() else { return }
+        autoPlacement = nil
+        statusText = "やり直しました。"
         appendUndo(annotations); annotations = next.annotations; crop = next.crop; contentID = UUID(); selectID(nil)
     }
 
@@ -629,6 +851,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
             statusText = "日本語の変換を確定してから「保存してコピー」を押してください。"; return
         }
         guard finishDraft(), let image, editable() else { return }
+        autoPlacement = nil
         let identifier = operationID
         let exportID = contentID
         let notes = annotations
@@ -733,14 +956,14 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     var canBeginCrop: Bool { isOpen && image != nil && !isWorking && !isCropping && !results.isSaving && !results.hasPendingSave }
 
     func beginCrop() {
-        discardUntouchedPlacement()
         guard canBeginCrop else { return }
         if hasMarkedComposition { statusText = "日本語の変換を確定してからトリミングしてください。"; return }
         guard editable(), finishDraft() else { return }
+        discardUntouchedPlacement()
         tool = nil; selectID(nil)
         cropDraft = crop ?? CGRect(x: 0, y: 0, width: 1, height: 1)
         isCropping = true
-        statusText = "枠をドラッグして残す範囲を調整し、「適用」を押してください。Escで取り消せます。"
+        statusText = "切り抜きを適用すると保存できます。"
         canvasFocusRequest += 1
     }
 
@@ -792,13 +1015,14 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     /// Asks for consent without closing, so a Quit that is cancelled later keeps the document.
     func confirmDiscard() -> Bool {
         guard !isWorking else { statusText = "処理が終わるまでお待ちください。"; return false }
-        if isDirty {
+        guard !hasMarkedComposition else { statusText = "日本語の変換を確定してから閉じてください。"; return false }
+        if isDirty || (isCropping && cropDraft != (crop ?? CGRect(x: 0, y: 0, width: 1, height: 1))) {
             guard showsWindow else { return false }
             let alert = NSAlert()
-            alert.messageText = "保存・コピーしていないコメントと記号が消えます。閉じますか？"
+            alert.messageText = "保存していない編集内容を破棄しますか？"
             alert.informativeText = "撮った元の画像と、すでに保存・コピーした画像は残ります。"
             alert.addButton(withTitle: "編集に戻る")
-            alert.addButton(withTitle: "消して閉じる")
+            alert.addButton(withTitle: "破棄して閉じる")
             NSApp.activate(ignoringOtherApps: true)
             guard alert.runModal() == .alertSecondButtonReturn else { return false }
         }
@@ -829,7 +1053,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         image = nil; annotations = []; savedAnnotations = []
         crop = nil; savedCrop = nil; isCropping = false; cropDraft = CGRect(x: 0, y: 0, width: 1, height: 1)
         undoStack.removeAll(); redoStack.removeAll(); moveStart = nil
-        autoPlacement = nil; tool = nil
+        autoPlacement = nil; tool = nil; editingOnCanvas = false
         selectedID = nil; pendingCommentPoint = nil; commentDraft = ""
         isOpen = false
         let wasVisible = window?.isVisible == true
@@ -866,6 +1090,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     private func commit(_ next: [CaptureAnnotation]) throws {
         try validate(next)
         guard next != annotations else { return }
+        statusText = ""
         appendUndo(annotations); redoStack.removeAll(); annotations = next; contentID = UUID()
     }
     private func appendUndo(_ previous: [CaptureAnnotation]) {
@@ -873,6 +1098,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         if undoStack.count > 100 { undoStack.removeFirst(undoStack.count - 100) }
     }
     private func selectID(_ id: UUID?) {
+        editingOnCanvas = false
         selectedID = id; pendingCommentPoint = nil
         if let selected = selectedAnnotation {
             commentDraft = selected.kind == .comment ? selected.text : ""
@@ -884,7 +1110,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     private func showWindow() {
         guard showsWindow else { return }
         if window == nil {
-            let value = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 720),
+            let value = AnnotationEditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 720),
                                  styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             value.title = "OneClip — コメント・記号を追加"
             value.minSize = NSSize(width: 740, height: 480)
@@ -924,4 +1150,15 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         return "画像の形式、保存先と空き容量を確認してください。"
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { _ = requestClose(); return false }
+}
+
+extension CaptureAnnotation.Kind {
+    var editorTitle: String {
+        switch self {
+        case .comment: return "吹き出しコメント"
+        case .rectangle: return "四角囲み"
+        case .freehand: return "手書き囲み"
+        case .number: return "番号"
+        }
+    }
 }

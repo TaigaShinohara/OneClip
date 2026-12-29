@@ -108,6 +108,8 @@ struct CaptureAnnotation: Sendable, Identifiable, Equatable {
     var start: CGPoint
     var end: CGPoint
     var text: String
+    /// 新規配置時に切り抜きに合わせた折り返し幅。元画像の画素単位。
+    var commentWidth: CGFloat?
     var number: Int
     var color: AnnotationColor
     var points: [CGPoint]
@@ -141,6 +143,19 @@ enum CaptureAnnotationError: Error, Equatable, LocalizedError, Sendable {
 enum CaptureAnnotationRenderer {
     static let maximumAnnotations = 100
     static let maximumCommentCharacters = 500
+    private static let maximumCommentUTF16 = 2_000
+
+    /// 末尾を削るとき、絵文字や結合文字の途中で分割しない。
+    static func excessCommentCharacters(_ text: String) -> Int {
+        var units = 0
+        var kept = 0
+        for character in text.prefix(maximumCommentCharacters) {
+            units += character.utf16.count
+            if units > maximumCommentUTF16 { break }
+            kept += 1
+        }
+        return text.count - kept
+    }
         private static var white: CGColor { CGColor(gray: 1, alpha: 1) }
     private static var black: CGColor { CGColor(gray: 0.08, alpha: 1) }
 
@@ -345,7 +360,7 @@ enum CaptureAnnotationRenderer {
             switch annotation.kind {
             case .comment:
                 let layout = try commentLayout(annotation, size: imageSize)
-                let bubble = createBubblePath(rect: layout.rect, tailTip: layout.tailTip)
+                let bubble = createBubblePath(rect: layout.rect, tailTip: layout.visibleTip)
                 drawFrostedGlass(bubble, backdrop: backdrop, blurredBackdrop: blurredBackdrop,
                                  imageSize: imageSize, context: context)
                 context.setStrokeColor(annotation.color.contrastColor)
@@ -499,17 +514,65 @@ enum CaptureAnnotationRenderer {
         return try commentLayout(annotation, size: imageSize).rect.origin
     }
 
+    /// 新規の吹き出しだけを切り抜き内へ寄せる。先端と元画像の座標系は保つ。
+    static func fitNewComment(_ note: CaptureAnnotation, imageSize: CGSize, cropPixels: CGRect) throws -> CaptureAnnotation {
+        try validateAnnotation(note)
+        var layout = try commentLayout(note, size: imageSize)
+        let area = cropPixels.insetBy(dx: 4, dy: 4)
+        var result = note
+        if layout.rect.width > area.width {
+            result.commentWidth = area.width
+            guard let wrapped = try? commentLayout(result, size: imageSize) else { return note }
+            layout = wrapped
+        }
+        let body = layout.rect
+        guard area.width >= body.width, area.height >= body.height else { return note }
+        if area.contains(body) { return result }
+        let x = clamp(body.minX, area.minX, area.maxX - body.width)
+        var y = clamp(body.minY, area.minY, area.maxY - body.height)
+        // 上側に入らない場合は、先端を本体で隠す前に下側を試す。
+        if y + body.height > layout.tailTip.y - 4 && layout.tailTip.y + 24 + body.height <= area.maxY {
+            y = layout.tailTip.y + 24
+        }
+        result.end = CGPoint(x: x / imageSize.width, y: y / imageSize.height)
+        return result
+    }
+
     /// 描画と同じ吹き出し形状（本体と尻尾）への当たり判定。
     static func commentContains(_ annotation: CaptureAnnotation, pixel: CGPoint, imageSize: CGSize,
                                 tolerance: CGFloat) throws -> Bool {
         try validateAnnotation(annotation); try validateSize(imageSize)
         let layout = try commentLayout(annotation, size: imageSize)
-        let path = createBubblePath(rect: layout.rect, tailTip: layout.tailTip)
+        let path = createBubblePath(rect: layout.rect, tailTip: layout.visibleTip)
         return path.contains(pixel) || path.copy(strokingWithWidth: tolerance * 2, lineCap: .round,
                                                  lineJoin: .round, miterLimit: 10).contains(pixel)
     }
 
-    private struct CommentLayout { let rect: CGRect; let textRect: CGRect; let tailTip: CGPoint; let frame: CTFrame }
+    // 指定座標は保持し、線だけを少し手前で止めて対象の文字を覆いにくくする。
+    static func visibleCommentTip(rect: CGRect, target: CGPoint, clearance: CGFloat = 20) -> CGPoint {
+        let dx = clamp(target.x, rect.minX, rect.maxX) - target.x
+        let dy = clamp(target.y, rect.minY, rect.maxY) - target.y
+        let distance = hypot(dx, dy)
+        guard distance > 8 else { return target }
+        let fraction = min(0.5, clearance / distance)
+        return CGPoint(x: target.x + dx * fraction, y: target.y + dy * fraction)
+    }
+
+    static func commentSelection(_ note: CaptureAnnotation, imageSize: CGSize) throws -> (body: CGRect, handle: CGPoint) {
+        try validateAnnotation(note); try validateSize(imageSize)
+        let layout = try commentLayout(note, size: imageSize)
+        // 縮小表示でも丸印が対象の文字にかからないよう、線の内側に置く。
+        let handle = visibleCommentTip(rect: layout.rect, target: layout.visibleTip, clearance: 10)
+        return (layout.rect, handle)
+    }
+
+    private struct CommentLayout {
+        let rect: CGRect
+        let textRect: CGRect
+        let tailTip: CGPoint
+        let frame: CTFrame
+        var visibleTip: CGPoint { CaptureAnnotationRenderer.visibleCommentTip(rect: rect, target: tailTip) }
+    }
     private static func commentLayout(_ annotation: CaptureAnnotation, size: CGSize) throws -> CommentLayout {
         let text = annotation.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw CaptureAnnotationError.emptyComment }
@@ -521,7 +584,8 @@ enum CaptureAnnotationRenderer {
             NSAttributedString.Key(kCTForegroundColorAttributeName as String): black
         ])
         let framesetter = CTFramesetterCreateWithAttributedString(attributed as CFAttributedString)
-        let maxWidth = size.width - margin * 2, maxHeight = size.height - margin * 2
+        let maxWidth = min(annotation.commentWidth ?? size.width, size.width - margin * 2)
+        let maxHeight = size.height - margin * 2
         guard maxWidth > padding * 2, maxHeight > padding * 2 + fontSize else { throw CaptureAnnotationError.commentDoesNotFit }
 
         let tailTip = point(annotation.start, size: size, inset: margin)
@@ -538,11 +602,11 @@ enum CaptureAnnotationRenderer {
             let width = min(widthLimit, max(fontSize * 2, ceil(suggested.width) + 2) + padding * 2)
 
             if abs(annotation.start.x - annotation.end.x) < 0.001 && abs(annotation.start.y - annotation.end.y) < 0.001 {
-                let preferredY = tailTip.y - height - 24
-                if preferredY >= margin {
-                    bodyAnchor.y = preferredY
+                let preferredY = tailTip.y - height - 44
+                if tailTip.y - height - 24 >= margin {
+                    bodyAnchor.y = max(margin, preferredY)
                 } else {
-                    bodyAnchor.y = min(size.height - margin - height, tailTip.y + 24)
+                    bodyAnchor.y = min(size.height - margin - height, tailTip.y + 44)
                 }
                 bodyAnchor.x = clamp(tailTip.x - width / 2, margin, size.width - margin - width)
             }
@@ -559,7 +623,7 @@ enum CaptureAnnotationRenderer {
         throw CaptureAnnotationError.commentDoesNotFit
     }
 
-    private static func createBubblePath(rect: CGRect, tailTip: CGPoint, radius: CGFloat = 8) -> CGPath {
+    static func createBubblePath(rect: CGRect, tailTip: CGPoint, radius: CGFloat = 8) -> CGPath {
         let path = CGMutablePath()
         if rect.insetBy(dx: -4, dy: -4).contains(tailTip) {
             path.addRoundedRect(in: rect, cornerWidth: radius, cornerHeight: radius)
@@ -681,7 +745,8 @@ enum CaptureAnnotationRenderer {
     }
     private static func validateAnnotation(_ a: CaptureAnnotation) throws {
         guard a.start.x.isFinite, a.start.y.isFinite, a.end.x.isFinite, a.end.y.isFinite else { throw CaptureAnnotationError.invalidAnnotation }
-        guard a.text.count <= maximumCommentCharacters, a.text.utf16.count <= 2_000 else { throw CaptureAnnotationError.textLimit }
+        guard a.text.count <= maximumCommentCharacters, a.text.utf16.count <= maximumCommentUTF16 else { throw CaptureAnnotationError.textLimit }
+        if let width = a.commentWidth, !width.isFinite || width <= 0 { throw CaptureAnnotationError.invalidAnnotation }
         if a.kind == .number, !(1...999).contains(a.number) { throw CaptureAnnotationError.invalidAnnotation }
         if a.kind == .freehand {
             guard a.points.count >= 2, a.points.count <= 2_000,

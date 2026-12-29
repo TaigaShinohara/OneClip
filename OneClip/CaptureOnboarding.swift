@@ -65,17 +65,18 @@ struct OneClipOnboardingView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
             Text("画面の一部をコピー").oneClipTitle()
-            CaptureSteps(collection: false, includesPermission: true)
+            CaptureSteps(collection: false)
             VStack(alignment: .leading, spacing: 10) {
-                Label("指を離すとコピー内容を置き換えます。取消は Esc。", systemImage: "doc.on.doc")
-                Label("画像はこのMacに自動保存され、自動では消えません。", systemImage: "internaldrive")
+                Label("画像でコピー内容を置き換えます。画像はMacに自動保存（自動削除なし）。", systemImage: "internaldrive")
                 Label("右下の小窓で最大4か所を1枚に。コメントも追加できます。", systemImage: "square.stack")
                 Label("次回はメニューバーの OneClip から。", systemImage: "menubar.rectangle")
                 if !missingKeys.isEmpty || !shortcutMessage.isEmpty {
-                    DisclosureGroup("ショートカットを設定する（任意）", isExpanded: $showsShortcuts) {
+                    DisclosureGroup("ショートカット（任意）", isExpanded: $showsShortcuts) {
                         shortcutOptions.padding(.top, 10)
                     }
                 }
+                Label("必要に応じて画面収録の許可を確認します。範囲選択の取消は Esc。", systemImage: "lock.open")
+                    .foregroundStyle(OneClipSecondary())
             }
             .font(.callout)
             HStack {

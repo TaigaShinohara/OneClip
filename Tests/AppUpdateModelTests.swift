@@ -39,7 +39,7 @@ struct AppUpdateModelTests {
 
     static func testUnsavedWork() throws {
         let dirtyProperties: [WritableKeyPath<AppUpdateActivity, Bool>] = [
-            \.retainedSingleImage, \.pendingSave, \.annotationDirty, \.collectionNeedsConfirmation, \.replacementPending
+            \.retainedSingleImage, \.pendingSave, \.annotationDirty, \.videoDirty, \.collectionNeedsConfirmation, \.replacementPending
         ]
         try expect(AppUpdateActivity().checkBlockReason == nil && AppUpdateActivity().installBlockReason == nil,
                    "An idle app cannot check or install")
@@ -51,6 +51,15 @@ struct AppUpdateModelTests {
             try expect(activity.installBlockReason != nil, "Installation could discard unresolved content")
             try expect(activity == original, "Checking admission changed an unsaved document")
         }
+        var video = AppUpdateActivity()
+        video.videoDirty = true
+        try expect(video.installBlockReason?.contains("動画") == true, "Unsaved video not identified")
+        video.videoExporting = true
+        try expect(video.installBlockReason?.contains("書き出し") == true, "Video export not identified")
+        video.videoExporting = false
+        video.videoDirty = false
+        video.recordingActive = true
+        try expect(video.checkBlockReason?.contains("録画") == true, "Recording described as image capture")
         var beforeDownload = AppUpdateActivity()
         try expect(beforeDownload.installBlockReason == nil, "Idle installation was unexpectedly blocked")
         beforeDownload.annotationDirty = true
@@ -59,7 +68,7 @@ struct AppUpdateModelTests {
 
     static func testActiveWork() throws {
         let activeProperties: [WritableKeyPath<AppUpdateActivity, Bool>] = [
-            \.captureWorking, \.captureSelecting, \.capturePermissionOrGuide, \.workerOccupied, \.resultSaving,
+            \.captureWorking, \.recordingActive, \.videoExporting, \.captureSelecting, \.capturePermissionOrGuide, \.workerOccupied, \.resultSaving,
             \.annotationWorking, \.collectionWorking, \.confirmationVisible, \.recordingShortcut, \.installing
         ]
         for property in activeProperties {
