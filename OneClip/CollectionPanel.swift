@@ -344,7 +344,7 @@ struct CollectionPanelView: View {
 
     private var header: some View {
         HStack(alignment: .top, spacing: 12) {
-            OneClipHeading(title: "集めてコピー", subtitle: coordinator.contentStatusText,
+            OneClipHeading(title: "集めてコピー", subtitle: coordinator.assets.isEmpty ? nil : coordinator.contentStatusText,
                            systemName: "square.stack", tone: .collection)
             if expanded && coordinator.pendingReplacement == nil && coordinator.invalidationNotice == nil {
                 Button("一覧に戻る") { collapse() }
@@ -406,15 +406,14 @@ struct CollectionPanelView: View {
                         .frame(width: 72, height: 52)
                         .accessibilityLabel("\(item.index + 1)枚目の画像のサムネイル")
                     VStack(alignment: .leading, spacing: 4) {
-                        Text("\(item.index + 1)枚目の画像").font(.body.weight(.semibold))
-                        Text("\(item.width) × \(item.height) px")
-                            .font(.caption).foregroundStyle(OneClipSecondary())
-                        DisclosureGroup("詳細") {
+                        DisclosureGroup("\(item.index + 1)枚目") {
+                            Text("\(item.width) × \(item.height) px")
+                                .font(.caption).foregroundStyle(OneClipSecondary())
                             Text("\(Double(item.width) / item.scale, specifier: "%g") × \(Double(item.height) / item.scale, specifier: "%g") pt・\(item.scale, specifier: "%g")倍")
                                 .font(.caption).foregroundStyle(OneClipSecondary())
                                 .fixedSize(horizontal: false, vertical: true)
                         }
-                        .font(.caption)
+                        .font(.body.weight(.semibold))
                     }
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .fixedSize(horizontal: false, vertical: true)
@@ -442,7 +441,7 @@ struct CollectionPanelView: View {
             if coordinator.assets.isEmpty {
                 HStack(spacing: 14) {
                     OneClipBadge(systemName: "plus.viewfinder", tone: .collection, size: 40)
-                    Text("「追加」で最初の範囲を選びます。")
+                    Text("最大4か所を1枚にまとめます。")
                         .font(.body).fixedSize(horizontal: false, vertical: true)
                 }
                 .padding(.vertical, 8)
@@ -463,9 +462,11 @@ struct CollectionPanelView: View {
     }
 
     private func previewCard(plan: M0CompositionPlan, availableHeight: CGFloat) -> some View {
+        // 狭いパネルでも先頭の画像と操作行をプレビューの下に残す。
+        let rowAndChrome = hasStatus ? 198.0 : 168.0
         let height = expanded
             ? max(150, availableHeight - (hasStatus ? 144 : 104))
-            : min(320, max(150, availableHeight * 0.44))
+            : max(80, min(320, availableHeight * 0.44, availableHeight - rowAndChrome))
         return VStack(alignment: .leading, spacing: 12) {
             HStack {
                 VStack(alignment: .leading, spacing: 3) {
@@ -478,7 +479,7 @@ struct CollectionPanelView: View {
                     .focused($focusedAction, equals: "zoom")
                     .help("全体は表示だけを縮小。100%は画像1pxを画面1pxで表示します。コピーする画素数は変わりません。")
                 } else {
-                    Button("大きく確認") {
+                    Button("大きく確認", systemImage: "plus.magnifyingglass") {
                         coordinator.preparePreview()
                         coordinator.previewExpanded = true
                         coordinator.previewActualPixels = false
@@ -589,53 +590,67 @@ struct CollectionPanelView: View {
                 Text("上限の4枚です。削除または撮り直しができます。")
                     .font(.caption).foregroundStyle(OneClipSecondary()).fixedSize(horizontal: false, vertical: true)
             }
-            HStack(spacing: 12) {
-                if coordinator.isWorking {
-                    Button(coordinator.phase == .cancelling ? "やめています…" : "やめる（集めた画像は残ります）") {
-                        coordinator.cancelOperation()
-                    }
-                    .disabled(!coordinator.canEndSession)
-                    .focused($focusedAction, equals: "cancel")
-                } else {
-                    if !expanded {
-                        Button("追加…", systemImage: "plus") { coordinator.beginOrAdd() }
-                            .disabled(!coordinator.canAdd)
-                            .focused($focusedAction, equals: "add")
-                    }
-                    Menu("その他") {
-                        if !expanded {
-                            Button(coordinator.needsEndConfirmation ? "最初から集め直す…" : "最初から集め直す") {
-                                CollectionPanelController.shared.requestNewSession()
-                            }
-                            .disabled(!coordinator.canEdit)
-                            Divider()
-                        }
-                        Button(coordinator.needsEndConfirmation ? "すべて消す…" : "すべて消す", role: .destructive) {
-                            CollectionPanelController.shared.requestClose()
-                        }
-                        .disabled(!coordinator.canEndSession)
-                    }
-                    .fixedSize()
-                    .focused($focusedAction, equals: "more")
-                    .accessibilityLabel("集めた画像のその他の操作")
+            if coordinator.assets.isEmpty && !coordinator.isWorking && !expanded {
+                HStack {
+                    Spacer()
+                    Button("最初の範囲を選ぶ", systemImage: "plus.viewfinder") { coordinator.beginOrAdd() }
+                        .buttonStyle(OneClipPrimary())
+                        .disabled(!coordinator.canAdd)
+                        .focused($focusedAction, equals: "add")
                 }
-                Spacer(minLength: 8)
-                Button("コピーしてコメント…") { coordinator.copy(thenAnnotate: true) }
-                    .disabled(!coordinator.canCopy)
-                    .focused($focusedAction, equals: "copy-annotate")
-                    .help("コピーと保存をして、続けて吹き出しや囲みを書き込みます")
-                Button("コピー") { coordinator.copy() }
-                    .disabled(!coordinator.canCopy)
-                    .buttonStyle(OneClipPrimary())
-                    .focused($focusedAction, equals: "copy")
-                    .onKeyPress(.return) {
-                        guard !expanded, coordinator.canCopy else { return .handled }
-                        coordinator.copy(); return .handled
-                    }
+            } else {
+                populatedActions
             }
-            .oneClipActions()
         }
         .fixedSize(horizontal: false, vertical: true)
+    }
+
+    private var populatedActions: some View {
+        HStack(spacing: 12) {
+            if coordinator.isWorking {
+                Button(coordinator.phase == .cancelling ? "やめています…" : "やめる（集めた画像は残ります）") {
+                    coordinator.cancelOperation()
+                }
+                .disabled(!coordinator.canEndSession)
+                .focused($focusedAction, equals: "cancel")
+            } else {
+                if !expanded {
+                    Button("追加…", systemImage: "plus") { coordinator.beginOrAdd() }
+                        .disabled(!coordinator.canAdd)
+                        .focused($focusedAction, equals: "add")
+                }
+                Menu("その他") {
+                    if !expanded {
+                        Button(coordinator.needsEndConfirmation ? "最初から集め直す…" : "最初から集め直す") {
+                            CollectionPanelController.shared.requestNewSession()
+                        }
+                        .disabled(!coordinator.canEdit)
+                        Divider()
+                    }
+                    Button(coordinator.needsEndConfirmation ? "すべて消す…" : "すべて消す", role: .destructive) {
+                        CollectionPanelController.shared.requestClose()
+                    }
+                    .disabled(!coordinator.canEndSession)
+                }
+                .fixedSize()
+                .focused($focusedAction, equals: "more")
+                .accessibilityLabel("集めた画像のその他の操作")
+            }
+            Spacer(minLength: 8)
+            Button("コピーしてコメント…") { coordinator.copy(thenAnnotate: true) }
+                .disabled(!coordinator.canCopy)
+                .focused($focusedAction, equals: "copy-annotate")
+                .help("コピーと保存をして、続けて吹き出しや囲みを書き込みます")
+            Button("コピー") { coordinator.copy() }
+                .disabled(!coordinator.canCopy)
+                .buttonStyle(OneClipPrimary())
+                .focused($focusedAction, equals: "copy")
+                .onKeyPress(.return) {
+                    guard !expanded, coordinator.canCopy else { return .handled }
+                    coordinator.copy(); return .handled
+                }
+        }
+        .oneClipActions()
     }
 
     private func collapse() {

@@ -14,7 +14,7 @@ struct AppUpdateSettingsSection: View {
         VStack(alignment: .leading, spacing: 12) {
             HStack(spacing: 12) {
                 VStack(alignment: .leading, spacing: 4) {
-                    Text("アップデート").font(.title3.bold())
+                    Label("アップデート", systemImage: "arrow.triangle.2.circlepath").font(.title3.bold())
                     Text("バージョン \(updates.currentVersion.displayText)")
                         .font(.callout).foregroundStyle(OneClipSecondary())
                         .fixedSize(horizontal: false, vertical: true)
