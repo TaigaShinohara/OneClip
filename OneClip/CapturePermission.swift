@@ -144,14 +144,14 @@ enum CapturePermissionPurpose {
     }
 
     var storageNote: String {
-        self == .recording ? "録画した動画はこのMacにだけ保存します。インターネットへは送りません。"
-            : "撮った画像はこのMacにだけ保存します。インターネットへは送りません。"
+        self == .recording ? "動画はこのMacにのみ保存"
+            : "画像はこのMacにのみ保存"
     }
 
     var reason: String {
         self == .recording
-            ? "選んだ範囲を動画にするには、macOSの「画面収録」の許可が必要です。"
-            : "スクリーンショットにも、macOSの「画面収録」の許可が必要です。動画は録画しません。"
+            ? "選んだ範囲を録画するために必要です。許可だけでは始まりません。"
+            : "スクリーンショットに必要な許可です。動画は撮りません。"
     }
 
     var nextAction: String {
@@ -176,7 +176,11 @@ enum CapturePermissionPurpose {
 enum CapturePermissionStep: Equatable {
     case request, settings, verify, ready
 
-    init(status: CapturePermissionStatus, openedSettings: Bool) {
+    init(status: CapturePermissionStatus, openedSettings: Bool, verificationFailed: Bool = false) {
+        if verificationFailed && status != .granted {
+            self = .settings
+            return
+        }
         switch status {
         case .granted: self = .ready
         case .notChecked, .notConfirmed: self = openedSettings ? .verify : .request
@@ -204,44 +208,41 @@ private struct CapturePermissionContent: View {
     let cancelled: () -> Void
     let contentSizeChanged: () -> Void
     let checked: () -> CapturePermissionStatus
+    @FocusState private var primaryFocused: Bool
     @State private var showsHelp = false
     @State private var openedSettings = false
-    @State private var checkedManually = false
+    @State private var verificationFailed = false
 
     private var step: CapturePermissionStep {
-        CapturePermissionStep(status: status, openedSettings: openedSettings)
+        CapturePermissionStep(status: status, openedSettings: openedSettings, verificationFailed: verificationFailed)
     }
 
-    private var title: String {
+    private var heading: (symbol: String, title: String) {
         switch step {
-        case .request: return "画面収録の許可"
-        case .settings: return "OneClip をオンにする"
-        case .verify: return "許可をもう一度確認"
-        case .ready: return "許可を確認できました"
+        case .request: return ("lock.open", "次の画面で「画面収録」を許可")
+        case .settings: return ("gearshape", "設定で OneClip をオンにする")
+        case .verify: return ("arrow.clockwise", "OneClip をオンにしましたか？")
+        case .ready: return ("checkmark.circle", "範囲を選べます")
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
-            OneClipHeading(title: title, subtitle: purpose.subtitle,
-                           systemName: step == .ready ? "checkmark.circle" : "lock", tone: tone)
-            VStack(alignment: .leading, spacing: 14) {
-                instructions
-            }
-            .lineSpacing(3)
-            .fixedSize(horizontal: false, vertical: true)
-            .oneClipCard()
-            VStack(alignment: .leading, spacing: 12) {
-                Label(purpose.storageNote, systemImage: "internaldrive")
-                    .foregroundStyle(OneClipSecondary())
-                if simulated {
-                    Text("試験用の画面です。macOSの設定は変わりません。")
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 14) {
+                ActionGlyph(symbol: heading.symbol, tone: tone)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(purpose.subtitle).font(.callout).foregroundStyle(OneClipSecondary())
+                    Text(heading.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 }
-                if step != .ready { help }
             }
-            .font(.callout)
+            VStack(alignment: .leading, spacing: 8) {
+                instructions
+                Label(purpose.storageNote, systemImage: "internaldrive")
+                    .font(.callout).foregroundStyle(OneClipSecondary())
+                if simulated { Text("試験用の画面です。macOSの設定は変わりません。") }
+            }
             .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Button("やめる", action: cancelled).keyboardShortcut(.cancelAction)
                 Spacer(minLength: 4)
                 if step == .settings {
@@ -249,22 +250,28 @@ private struct CapturePermissionContent: View {
                 } else if step == .verify {
                     Button("設定を開く", action: openSettings).disabled(simulated)
                 }
-                Button(step.actionTitle, action: advance)
+                Button(step.actionTitle, systemImage: step == .ready ? "viewfinder" : "arrow.right",
+                       action: advance)
                     .buttonStyle(OneClipPrimary())
+                    .focused($primaryFocused)
                     .disabled(simulated && step == .settings)
             }
             .oneClipActions()
+            if step != .ready {
+                help.font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .oneClipWindow().frame(width: 500, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
+        .defaultFocus($primaryFocused, true)
         .onChange(of: showsHelp) { _, _ in contentSizeChanged() }
-        .onChange(of: checkedManually) { _, _ in contentSizeChanged() }
+        .onChange(of: verificationFailed) { _, _ in contentSizeChanged() }
         .onChange(of: step) { _, newStep in
             if newStep == .ready {
                 AccessibilityNotification.Announcement("許可を確認できました。「範囲を選ぶ」で進めます。").post()
                 showsHelp = false
                 openedSettings = false
-                checkedManually = false
+                verificationFailed = false
             }
             contentSizeChanged()
         }
@@ -274,28 +281,16 @@ private struct CapturePermissionContent: View {
     @ViewBuilder private var instructions: some View {
         switch step {
         case .request:
-            Text(purpose.reason).font(.title3.weight(.medium))
-            Text("次にMacの確認画面が出たら、OneClip の画面収録を許可してください。")
-            Text(purpose == .recording ? "許可だけで録画は始まりません。" : "許可だけで撮影は始まりません。")
-                .font(.callout).foregroundStyle(OneClipSecondary())
+            Text(purpose.reason)
         case .settings, .verify:
-            if checkedManually {
-                Label("まだ許可を確認できません。OneClip がオンでも進めないときは、下の案内を開いてください。", systemImage: "info.circle")
-            } else if status == .noLongerAvailable {
-                Text("以前の許可を確認できません。設定をもう一度確認してください。")
+            if verificationFailed || (step == .settings && status == .noLongerAvailable) {
+                Label("許可を確認できません。設定を開き直してください。", systemImage: "exclamationmark.triangle")
             }
             if step == .settings {
-                Label("システム設定で「画面収録」または「画面収録とシステムオーディオ録音」を開きます。", systemImage: "1.circle")
-                Label("一覧の「OneClip」をオンにします。", systemImage: "2.circle")
-                    .font(.body.weight(.semibold))
-                Label("OneClip に戻ります。「範囲を選ぶ」が出ないときは「許可を確認」を押します。", systemImage: "3.circle")
+                Label("「画面収録」の一覧で OneClip をオンにして戻ります。", systemImage: "switch.2")
             } else {
-                Text("設定で OneClip をオンにしたら、「許可を確認」を押してください。")
-                    .font(.title3.weight(.medium))
-                Text("確認だけでは\(purpose == .recording ? "録画" : "撮影")は始まりません。")
+                Text("設定が済んだら「許可を確認」を押します。確認だけでは\(purpose == .recording ? "録画" : "撮影")しません。")
             }
-            Text("「終了して再度開く」と表示されたら、OneClip を開き直し、メニューバーから「\(purpose.menuEntry)」を選びます。")
-                .font(.callout).foregroundStyle(OneClipSecondary())
         case .ready:
             Text(purpose.nextAction).font(.title3.weight(.medium))
             Label("範囲選択中は Esc で取り消せます。", systemImage: "escape")
@@ -304,9 +299,10 @@ private struct CapturePermissionContent: View {
     }
 
     private var help: some View {
-        DisclosureGroup("許可の画面が出ない・進めないとき", isExpanded: $showsHelp) {
+        DisclosureGroup("許可画面が出ない・再起動が必要なとき", isExpanded: $showsHelp) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Appleメニュー → システム設定 → プライバシーとセキュリティで「画面収録」または「画面収録とシステムオーディオ録音」を開きます。")
+                Text("再起動を求められたら、OneClip を開き直し、メニューバーから「\(purpose.menuEntry)」を選びます。")
                 Text("一覧に OneClip がない場合は、もう一度許可の画面を表示してください。")
                 if step == .request {
                     Button("画面収録の設定を開く", action: openSettings).disabled(simulated)
@@ -330,20 +326,20 @@ private struct CapturePermissionContent: View {
     }
 
     private func request() {
-        checkedManually = false
+        verificationFailed = false
         requested()
     }
 
     private func check() {
-        checkedManually = checked() != .granted
-        if checkedManually {
+        verificationFailed = checked() != .granted
+        if verificationFailed {
             AccessibilityNotification.Announcement("まだ許可を確認できません。システム設定で OneClip がオンか確認してください。").post()
         }
     }
 
     private func openSettings() {
         guard !simulated else { return }
-        checkedManually = false
+        verificationFailed = false
         openedSettings = true
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"),
            NSWorkspace.shared.open(url) { return }

@@ -64,19 +64,13 @@ struct OneClipOnboardingView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
-            Text("必要なところを集めて、ひと貼り").oneClipTitle()
-            VStack(alignment: .leading, spacing: 20) {
-                step(1, "lock", "画面収録の許可を確認", "必要な場合だけ、次の画面で設定方法をご案内します。")
-                step(2, "viewfinder", "コピーしたい範囲をドラッグ", "指を離すと、今コピーしている内容が画像に置き換わります。選択中は Esc で取り消せます。")
-                step(3, "doc.on.clipboard", "⌘V で貼り付け", "チャットやメールの入力欄で貼り付けます。")
-                step(4, "square.stack", "足して、指して、1枚で伝える", "右下の小窓から、合わせて4か所まで集められます。吹き出しや囲みで「ここ」も示せます。")
-            }
-            .oneClipCard()
-            VStack(alignment: .leading, spacing: 12) {
-                Label("次回はメニューバーの OneClip から選べます。", systemImage: "menubar.rectangle")
-                    .foregroundStyle(OneClipSecondary())
-                Label("画像はこのMacにだけ自動保存され、自動では消えません。", systemImage: "internaldrive")
-                    .foregroundStyle(OneClipSecondary())
+            Text("画面の一部をコピー").oneClipTitle()
+            CaptureSteps(collection: false, includesPermission: true)
+            VStack(alignment: .leading, spacing: 10) {
+                Label("指を離すとコピー内容を置き換えます。取消は Esc。", systemImage: "doc.on.doc")
+                Label("画像はこのMacに自動保存され、自動では消えません。", systemImage: "internaldrive")
+                Label("右下の小窓で最大4か所を1枚に。コメントも追加できます。", systemImage: "square.stack")
+                Label("次回はメニューバーの OneClip から。", systemImage: "menubar.rectangle")
                 if !missingKeys.isEmpty || !shortcutMessage.isEmpty {
                     DisclosureGroup("ショートカットを設定する（任意）", isExpanded: $showsShortcuts) {
                         shortcutOptions.padding(.top, 10)
@@ -89,7 +83,7 @@ struct OneClipOnboardingView: View {
                     .keyboardShortcut(.cancelAction)
                     .accessibilityHint("メニューの「使い方…」からいつでも見直せます")
                 Spacer()
-                Button("範囲をコピーしてみる", action: startCapture)
+                Button("範囲をコピーしてみる", systemImage: "viewfinder", action: startCapture)
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(OneClipPrimary())
                     .accessibilityHint("許可を確認し、許可済みなら範囲選択に進みます")
@@ -130,21 +124,5 @@ struct OneClipOnboardingView: View {
                 Text(shortcutMessage).fixedSize(horizontal: false, vertical: true)
             }
         }
-    }
-
-    private func step(_ number: Int, _ symbol: String, _ title: String, _ detail: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol)
-                .font(.system(size: 17, weight: .medium))
-                .frame(width: 24, height: 22)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 4) {
-                Text(title).font(.title3.weight(.semibold))
-                Text(detail).font(.callout).foregroundStyle(OneClipSecondary()).lineSpacing(2)
-            }
-        }
-        .fixedSize(horizontal: false, vertical: true)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("手順\(number)。\(title)。\(detail)")
     }
 }

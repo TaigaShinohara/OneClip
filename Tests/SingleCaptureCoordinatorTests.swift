@@ -600,7 +600,11 @@ struct SingleCaptureCoordinatorTests {
 
     @MainActor
     static func testPermissionSteps() async throws {
+        try expect(CapturePermissionStep(status: .granted, openedSettings: true, verificationFailed: true) == .ready,
+                   "A later grant must supersede an earlier failed check")
         for status in [CapturePermissionStatus.notChecked, .notConfirmed, .requestUnconfirmed, .noLongerAvailable] {
+            try expect(CapturePermissionStep(status: status, openedSettings: true, verificationFailed: true) == .settings,
+                       "A failed check should point back to settings")
             let initial: CapturePermissionStep = status == .notChecked || status == .notConfirmed ? .request : .settings
             try expect(CapturePermissionStep(status: status, openedSettings: false) == initial,
                        "Incorrect first action for \(status)")

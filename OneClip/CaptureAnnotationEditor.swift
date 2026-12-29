@@ -233,7 +233,7 @@ struct CaptureAnnotationEditorView: View {
             VStack(alignment: .leading, spacing: 16) {
                 if canEditComment {
                     VStack(alignment: .leading, spacing: 6) {
-                        Text("コメント").font(.headline)
+                        Label("コメント", systemImage: "text.bubble").font(.headline)
                         Text(commentHelp).font(.callout).foregroundStyle(OneClipSecondary())
                             .fixedSize(horizontal: false, vertical: true)
                     }
@@ -252,7 +252,7 @@ struct CaptureAnnotationEditorView: View {
                     VStack(alignment: .leading, spacing: 8) {
                         Button { controller.applyComment() } label: {
                             HStack(spacing: 8) {
-                                Text("コメントを適用")
+                                Label("コメントを適用", systemImage: "checkmark")
                                 Spacer(minLength: 0)
                                 HStack(spacing: 3) {
                                     keyCap("⌘")
@@ -274,7 +274,7 @@ struct CaptureAnnotationEditorView: View {
                                     .opacity(0).frame(width: 0, height: 0)
                                     .accessibilityHidden(true)
                             }
-                        Button("適用して吹き出しを追加") { controller.applyComment(addAnother: true) }
+                        Button("適用して次を追加", systemImage: "plus.bubble") { controller.applyComment(addAnother: true) }
                             .controlSize(.large)
                             .help("コメントを適用し、続けて次の吹き出しを置きます")
                             .disabled(commentApplyDisabled)
@@ -292,9 +292,9 @@ struct CaptureAnnotationEditorView: View {
                 } else if let selected = controller.selectedAnnotation {
                     Label(kindTitle(selected.kind) + "を選択中", systemImage: "checkmark.circle")
                         .font(.callout.weight(.medium))
-                    Text(selected.kind == .rectangle
-                         ? "四隅でサイズ変更。ドラッグか矢印キーで移動。パレットで色を変更。Deleteで削除、⌘Zで元に戻す。"
-                         : "ドラッグか矢印キーで移動。パレットで色を変更。Deleteで削除、⌘Zで元に戻す。")
+                    Label(selected.kind == .rectangle ? "ドラッグで移動、四隅でサイズ変更" : "ドラッグか矢印で移動",
+                          systemImage: "arrow.up.and.down.and.arrow.left.and.right")
+                        .help("パレットで色を変更。Delete で削除、⌘Z で元に戻す。")
                         .font(.caption).foregroundStyle(OneClipSecondary())
                         .fixedSize(horizontal: false, vertical: true)
                     Button("選択した注釈を削除", role: .destructive) {
@@ -308,7 +308,7 @@ struct CaptureAnnotationEditorView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
                 if let image = controller.image {
-                    keyboardActions
+                    if !controller.annotations.isEmpty { keyboardActions }
                     Text(sizeText(image))
                         .font(.caption.monospacedDigit()).foregroundStyle(OneClipSecondary())
                 }
@@ -364,19 +364,21 @@ struct CaptureAnnotationEditorView: View {
     }
 
     private var keyboardActions: some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Button("前の注釈を選択（⌘[）") { controller.selectAdjacent(-1) }
+        HStack {
+            Button("前へ", systemImage: "chevron.left") { controller.selectAdjacent(-1) }
                 .keyboardShortcut("[", modifiers: .command)
+                .accessibilityLabel("前の注釈を選択").help("前の注釈を選択（⌘[）")
                 .disabled(controller.annotations.isEmpty || controller.isWorking)
-            Button("次の注釈を選択（⌘]）") { controller.selectAdjacent(1) }
+            Button("次へ", systemImage: "chevron.right") { controller.selectAdjacent(1) }
                 .keyboardShortcut("]", modifiers: .command)
+                .accessibilityLabel("次の注釈を選択").help("次の注釈を選択（⌘]）")
                 .disabled(controller.annotations.isEmpty || controller.isWorking)
         }
         .font(.callout)
     }
 
     private var commentHelp: String {
-        if controller.pendingCommentPoint != nil { return "文を入力し、画像上で伝えたい場所をクリックします。" }
+        if controller.pendingCommentPoint != nil { return "文を入力。画像をクリックして位置を指定。" }
         if controller.selectedAnnotation?.kind == .comment { return "選んだ吹き出しを編集できます。" }
         return "「コメント」を選び、画像上をクリックして吹き出しを置きます。"
     }
@@ -387,7 +389,7 @@ struct CaptureAnnotationEditorView: View {
         case .rectangle: return "中央の枠はドラッグで移動、四隅でサイズ変更。画像上をドラッグすると新しい枠を描けます。"
         case .freehand: return "画像の上をドラッグして手書きで囲みます。"
         case .number: return "中央の番号はドラッグで移動、クリックで配置できます。"
-        case nil: return "「コメント」や「四角囲み」で、伝えたい場所を示します。置いたものはドラッグで動かせます。"
+        case nil: return "上のツールからコメントや囲みを選びます。"
         }
     }
 
@@ -424,7 +426,7 @@ struct CaptureAnnotationEditorView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
             if controller.isWorking { ProgressView().controlSize(.small) }
             Button("閉じる") { _ = controller.requestClose() }.disabled(controller.isWorking)
-            Button("保存してコピー") { controller.saveAndCopy() }
+            Button("保存してコピー", systemImage: "doc.on.doc") { controller.saveAndCopy() }
                 .buttonStyle(OneClipPrimary()).oneClipActions().disabled(!controller.canExport || controller.isWorking)
                 .keyboardShortcut("s", modifiers: .command)
                 .help("注釈を焼き込んだPNGを別に保存してコピーします（⌘S）。原本は残ります。")

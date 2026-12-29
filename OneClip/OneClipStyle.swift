@@ -163,3 +163,66 @@ extension View {
             .oneClipGround()
     }
 }
+
+/// 操作を示す図。意味は隣接するラベルにも必ず含める。
+struct ActionGlyph: View {
+    let symbol: String
+    let tone: OneClipTone
+    @Environment(\.colorScheme) private var scheme
+
+    var body: some View {
+        Group {
+            if symbol == "viewfinder" {
+                RoundedRectangle(cornerRadius: 3)
+                    .stroke(style: StrokeStyle(lineWidth: 2, dash: [4, 3]))
+                    .frame(width: 29, height: 20)
+                    .overlay(alignment: .bottomTrailing) {
+                        Image(systemName: "cursorarrow").font(.system(size: 14, weight: .bold))
+                            .offset(x: 5, y: 8)
+                    }
+            } else {
+                Image(systemName: symbol).font(.system(size: 25, weight: .medium))
+            }
+        }
+        .foregroundStyle(tone.color(for: scheme))
+        .frame(width: 56, height: 48)
+        .background(tone.color(for: scheme).opacity(0.12),
+                    in: RoundedRectangle(cornerRadius: 14, style: .continuous))
+        .accessibilityHidden(true)
+    }
+}
+
+struct CaptureSteps: View {
+    let collection: Bool
+    var includesPermission = false
+
+    var body: some View {
+        HStack(alignment: .top, spacing: 0) {
+            if includesPermission {
+                step("lock.open", "画面収録を許可")
+                arrow
+            }
+            step("viewfinder", collection ? "範囲を追加" : "ドラッグで囲む")
+            if !includesPermission {
+                arrow
+                step(collection ? "square.stack" : "doc.on.doc", collection ? "まとめてコピー" : "離してコピー")
+            }
+            arrow
+            step("doc.on.clipboard", "⌘V で貼る")
+        }
+        .oneClipCard()
+    }
+
+    private var arrow: some View {
+        Image(systemName: "arrow.right").foregroundStyle(OneClipSecondary())
+            .frame(height: 48).accessibilityHidden(true)
+    }
+
+    private func step(_ symbol: String, _ title: String) -> some View {
+        VStack(spacing: 10) {
+            ActionGlyph(symbol: symbol, tone: collection ? .collection : .single)
+            Text(title).font(.headline).fixedSize(horizontal: false, vertical: true)
+        }
+        .frame(maxWidth: .infinity)
+    }
+}
