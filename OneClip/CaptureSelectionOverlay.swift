@@ -1,6 +1,28 @@
 import AppKit
 import Carbon
 
+/// The drag is final. Keyboard selection starts independently and waits for Return.
+enum SelectionPurpose {
+    case single, additional(Int), replacement(Int), recording
+
+    var outcome: String {
+        switch self {
+        case .single: "コピー"
+        case .additional(let index): "\(index)枚目を追加"
+        case .replacement(let index): "\(index)枚目を撮り直して比較"
+        case .recording: "3秒後に録画開始（音声なし）"
+        }
+    }
+
+    var startHint: String {
+        "ドラッグで囲み、離すと\(outcome)　·　矢印でも選択　·　Esc で取消"
+    }
+
+    var keyboardHint: String {
+        "矢印で移動　·　Shift＋矢印でサイズ変更　·　Option 併用で10pt　·　Return で\(outcome)　·　Esc で取消"
+    }
+}
+
 @MainActor
 extension NativeCaptureInterface {
     func prepareForSelection() -> Bool {
@@ -33,7 +55,7 @@ extension NativeCaptureInterface {
     func showRecordingSelection(on display: CaptureDisplaySnapshot,
                                 selected: @escaping @MainActor (CaptureSelection) -> Void,
                                 cancelled: @escaping @MainActor () -> Void) {
-        presentSelection(on: display, owner: .recording, action: "録画", title: "録画する範囲",
+        presentSelection(on: display, owner: .recording, purpose: .recording,
                          selected: selected, cancelled: cancelled)
     }
 
@@ -43,15 +65,19 @@ extension NativeCaptureInterface {
                        selected: @escaping @MainActor (CaptureSelection) -> Void,
                        cancelled: @escaping @MainActor () -> Void) {
         let collection = collectionCoordinator?.phase == .selecting
-        let target = collectionCoordinator?.replacementIndex
-        let action = collection ? (target == nil ? "追加" : "撮り直し") : "コピー"
-        let title = collection ? target.map { "\($0 + 1)枚目の画像を撮り直す範囲" } ?? "追加する範囲" : "範囲をコピー"
-        presentSelection(on: display, owner: collection ? .collection : .single, action: action, title: title,
+        let purpose: SelectionPurpose
+        if collection, let collectionCoordinator {
+            purpose = collectionCoordinator.replacementIndex.map { .replacement($0 + 1) }
+                ?? .additional(collectionCoordinator.assets.count + 1)
+        } else {
+            purpose = .single
+        }
+        presentSelection(on: display, owner: collection ? .collection : .single, purpose: purpose,
                          selected: selected, cancelled: cancelled)
     }
 
     private func presentSelection(on display: CaptureDisplaySnapshot, owner: CaptureUIOwner,
-                                  action: String, title: String,
+                                  purpose: SelectionPurpose,
                                   selected: @escaping @MainActor (CaptureSelection) -> Void,
                                   cancelled: @escaping @MainActor () -> Void) {
         _ = hideSelection(owner: selectionOwner)
@@ -82,10 +108,7 @@ extension NativeCaptureInterface {
         window.level = .screenSaver
         window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary]
         selectionOwner = owner
-        let view = RegionSelectionView(display: display, expandedHelp: expandedSelectionHelp,
-                                       actionLabel: action, selectionTitle: title,
-                                       selected: selected, cancelled: cancelled)
-        expandedSelectionHelp = false
+        let view = RegionSelectionView(display: display, purpose: purpose, selected: selected, cancelled: cancelled)
         view.frame = NSRect(origin: .zero, size: display.frame.size)
         window.contentView = view
         selectionWindow = window
@@ -205,6 +228,26 @@ final class SelectionKeyMonitor {
     }
 }
 
+enum SelectionHintLayout {
+    /// Try the usual corner first, then other edges. Never obscure the size label.
+    static func position(size: CGSize, in bounds: CGRect, selection: CGRect,
+                         dimensions: CGRect, allowOverlap: Bool) -> CGPoint? {
+        let right = bounds.maxX - size.width - 12
+        let top = bounds.maxY - size.height - 24
+        let left = min(24, max(12, selection.minX - size.width - 8))
+        let origins = [CGPoint(x: left, y: top), CGPoint(x: left, y: 12),
+                       CGPoint(x: right, y: top), CGPoint(x: right, y: 12)]
+        let available = origins.filter {
+            let frame = CGRect(origin: $0, size: size)
+            return bounds.contains(frame) && (dimensions.isEmpty || !frame.intersects(dimensions))
+        }
+        if let clear = available.first(where: {
+            !CGRect(origin: $0, size: size).intersects(selection.insetBy(dx: -4, dy: -4))
+        }) { return clear }
+        return allowOverlap ? available.first : nil
+    }
+}
+
 @MainActor
 private final class RegionSelectionView: NSView {
     private let display: CaptureDisplaySnapshot
@@ -214,25 +257,21 @@ private final class RegionSelectionView: NSView {
     private var selection: CaptureSelection?
     private var dragPreview: CGRect?
     private var hint: String
-    private let expandedHelp: Bool
-    private let actionLabel: String
-    private let selectionTitle: String
+    private let purpose: SelectionPurpose
     private var confirmed = false
     override var acceptsFirstResponder: Bool { true }
     /// The first click must start the drag even if the window was not key yet.
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
     override var isOpaque: Bool { false }
 
-    init(display: CaptureDisplaySnapshot, expandedHelp: Bool, actionLabel: String, selectionTitle: String,
+    init(display: CaptureDisplaySnapshot, purpose: SelectionPurpose,
          selected: @escaping @MainActor (CaptureSelection) -> Void,
          cancelled: @escaping @MainActor () -> Void) {
         self.display = display; self.selected = selected; self.cancelled = cancelled
-        self.expandedHelp = expandedHelp
-        self.actionLabel = actionLabel
-        self.selectionTitle = selectionTitle
-        hint = "ドラッグで選択（離すと\(actionLabel)） ・ 矢印で微調整 ・ Escで取消"
+        self.purpose = purpose
+        hint = purpose.startHint
         super.init(frame: NSRect(origin: .zero, size: display.frame.size))
-        setAccessibilityLabel("\(selectionTitle)の選択。確定すると\(actionLabel)します。ドラッグ、または矢印で開始。Shiftと矢印で大きさを変更、Returnで確定、Escapeで取消。")
+        setAccessibilityLabel("\(purpose.startHint)。\(purpose.keyboardHint)")
     }
 
     required init?(coder: NSCoder) { nil }
@@ -275,7 +314,7 @@ private final class RegionSelectionView: NSView {
             selected(value)
         } catch {
             selection = nil; dragPreview = nil
-            hint = "\(actionLabel)していません。画面の内側で、1ピクセル以上の範囲を選び直してください"
+            hint = "範囲が小さすぎます。画面内でドラッグし直すか、矢印で選択してください。Esc で取消"
             needsDisplay = true
         }
     }
@@ -308,7 +347,7 @@ private final class RegionSelectionView: NSView {
                                                       resize: modifierFlags.contains(.shift),
                                                       accelerated: modifierFlags.contains(.option))
             dragPreview = nil
-            hint = "矢印で移動・Shift+矢印で大きさ・Option併用で10pt・Enterで\(actionLabel)・Escで取消"
+            hint = purpose.keyboardHint
             needsDisplay = true
         } catch { hint = "範囲を確認できません。Escで取り消し、もう一度選んでください"; needsDisplay = true }
     }
@@ -324,19 +363,26 @@ private final class RegionSelectionView: NSView {
         if let rect { dim.appendRect(rect) }
         dim.windingRule = .evenOdd
         dim.fill()
+        var dimensions = CGRect.zero
         if let rect {
             NSColor.white.setStroke()
             let path = NSBezierPath(rect: rect); path.lineWidth = 1 / display.scale; path.stroke()
             let width = Int((rect.width * display.scale).rounded())
             let height = Int((rect.height * display.scale).rounded())
-            drawLabel("\(width) × \(height) px", at: NSPoint(x: min(max(rect.minX, 12), bounds.width - 200),
-                                                                 y: rect.minY - 8), topAligned: true, avoiding: rect)
+            let point = NSPoint(x: min(max(rect.minX, 12), bounds.width - 200), y: rect.minY - 8)
+            dimensions = drawLabel("\(width) × \(height) px", at: point, avoiding: rect)
         }
-        let instruction = drawLabel("\(selectionTitle)・\(hint)",
-                                    at: NSPoint(x: 24, y: bounds.height - 24), topAligned: true)
-        if expandedHelp && selection == nil && dragStart == nil {
-            drawLabel("キーボード: 矢印で範囲を作成 → 移動/大きさ調整 → Enterで\(actionLabel)",
-                      at: NSPoint(x: 24, y: instruction.minY - 10), topAligned: true)
+        let instruction = dragStart == nil ? hint : "離すと\(purpose.outcome)　·　Esc で取消"
+        let origin = NSPoint(x: 24, y: bounds.height - 24)
+        let label = drawLabel(instruction, at: origin, avoiding: rect, dimensions: dimensions)
+        if label.isEmpty, let rect, dragStart == nil {
+            // A shallow display may have space only beside the selection.
+            let side = max(rect.minX, bounds.width - rect.maxX) - 20
+            if side >= 150, !drawLabel(instruction, at: origin, avoiding: rect,
+                                      dimensions: dimensions, maximumWidth: side).isEmpty { return }
+            // Keep confirmation and escape discoverable even for a full-screen keyboard selection.
+            drawLabel("Return で\(purpose.outcome)　·　Esc で取消", at: origin, avoiding: rect,
+                      dimensions: dimensions, allowOverlap: true)
         }
     }
 
@@ -358,10 +404,11 @@ private final class RegionSelectionView: NSView {
     private var cachedLabelSize: NSSize = .zero
 
     @discardableResult
-    private func drawLabel(_ value: String, at point: NSPoint, topAligned: Bool = false,
-                           avoiding selection: NSRect? = nil) -> NSRect {
+    private func drawLabel(_ value: String, at point: NSPoint, avoiding selection: NSRect?,
+                           dimensions: CGRect? = nil, maximumWidth: CGFloat = .greatestFiniteMagnitude,
+                           allowOverlap: Bool = false) -> NSRect {
         var x = min(max(12, point.x), max(12, bounds.width - 40))
-        let availableWidth = max(1, bounds.width - x - 12)
+        let availableWidth = max(1, min(maximumWidth, bounds.width - x - 12))
         let textWidth = max(1, availableWidth - 28)
         let text: NSAttributedString
         let measuredSize: NSSize
@@ -374,7 +421,7 @@ private final class RegionSelectionView: NSView {
                                                    options: [.usesLineFragmentOrigin, .usesFontLeading])
             text = attributed
             measuredSize = measured.size
-            if selection == nil {
+            if dimensions != nil {
                 cachedLabelKey = (value, textWidth)
                 cachedLabelText = attributed
                 cachedLabelSize = measured.size
@@ -382,8 +429,14 @@ private final class RegionSelectionView: NSView {
         }
         let width = min(availableWidth, ceil(measuredSize.width) + 28)
         let height = ceil(measuredSize.height) + 20
-        var desiredY = topAligned ? point.y - height : point.y
-        if let selection, desiredY < 12 {
+        var desiredY = point.y - height
+        if let selection, let dimensions {
+            guard let position = SelectionHintLayout.position(size: CGSize(width: width, height: height),
+                    in: bounds, selection: selection, dimensions: dimensions,
+                    allowOverlap: allowOverlap) else { return .zero }
+            x = position.x
+            desiredY = position.y
+        } else if let selection, desiredY < 12 {
             // Keep dimensions outside the selection when there is room on another side.
             if selection.maxY + 8 + height <= bounds.height - 12 {
                 desiredY = selection.maxY + 8

@@ -251,6 +251,18 @@ struct ClipEditTests {
             let copied = board.readObjects(forClasses: [NSURL.self]) as? [URL]
             try expect(copied == [saved], "file URL copied to the board")
             try expect(!editor.isDirty && editor.statusText.contains("保存してコピーしました"), "saved state")
+            let pasteboardRevision = board.changeCount
+            editor.setStartDraft(0.25)
+            editor.copyAgain()
+            try expect(!editor.canCopyAgain && board.changeCount == pasteboardRevision, "draft copied a stale video")
+            editor.commitDraft()
+            try expect(!editor.canCopyAgain && editor.statusText.contains("まだ保存"), "changed video offered old output")
+            editor.undo()
+            try expect(editor.canCopyAgain, "undo to exported segments lost retry")
+            let reopened = await editor.open(url: saved)
+            try expect(reopened && !editor.canCopyAgain && editor.lastExportURL == saved, "reopen reused another document")
+            editor.copyAgain()
+            try expect(board.changeCount == pasteboardRevision, "cross-document copy")
             let savedLength = try await duration(saved)
             try expect(near(savedLength, 1.5, 0.1), "exported length \(savedLength)")
 
@@ -289,6 +301,11 @@ struct ClipEditTests {
             confirmAnswer = true
             try expect(editor.requestClose() && !editor.isOpen && editor.timeline == nil, "discard and close")
             try expect(!editor.history.canUndo, "history is not kept after closing")
+            var failures: [String] = []
+            editor.onReadFailure = { failures.append($0) }
+            let missing = await editor.open(url: source.deletingLastPathComponent().appendingPathComponent("missing.mp4"))
+            try expect(!missing && failures == [ClipExportError.unreadable.message] && !editor.isOpen
+                && !editor.copyFailed && !editor.canCopyAgain, "failure recovery on an unreadable recording")
             try expect(FileManager.default.fileExists(atPath: source.path), "original kept after closing")
         }
         pass("CE-08 editor: dirty close, export lock, copy result, cancellation and stale results")
