@@ -2,7 +2,7 @@ import AppKit
 import Foundation
 
 /// All services are injected. This executable does not initialize the shared coordinator,
-/// create windows, request permissions, capture a screen, or access any OS pasteboard.
+/// create windows, request permissions, capture a screen, or access the general pasteboard.
 @main
 struct SingleCaptureCoordinatorTests {
     struct Failure: Error, CustomStringConvertible {
@@ -601,15 +601,13 @@ struct SingleCaptureCoordinatorTests {
     @MainActor
     static func testPermissionSteps() async throws {
         let application = URL(fileURLWithPath: "/Applications/OneClip.app", isDirectory: true)
+        let board = NSPasteboard.withUniqueName()
+        defer { board.releaseGlobally() }
         let item = PermissionSettingsGuide.dragItem(for: application)
-        try expect(item.hasItemConformingToTypeIdentifier("public.file-url"), "Drag must offer a file URL")
-        let payload: Data? = await withCheckedContinuation { continuation in
-            item.loadDataRepresentation(forTypeIdentifier: "public.file-url") { data, _ in
-                continuation.resume(returning: data)
-            }
-        }
-        let dragged = payload.flatMap { URL(dataRepresentation: $0, relativeTo: nil) }
-        try expect(dragged == application, "Drag should preserve the exact application URL")
+        try expect(board.writeObjects([item]), "File drag must have a native pasteboard writer")
+        let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
+        try expect(board.types?.contains(.fileURL) == true && urls == [application],
+                   "File-only destinations must receive the running application URL")
 
         for visible in [CGRect(x: 0, y: 40, width: 1024, height: 600),
                         CGRect(x: -1440, y: -100, width: 1440, height: 860)] {

@@ -258,50 +258,90 @@ struct PermissionPromptGuide: View {
     }
 }
 
-/// Advertise the running application itself, not a picture of its icon.
+/// Export a concrete file on the drag pasteboard, without a file promise or a move operation.
+private struct PermissionAppIcon: NSViewRepresentable {
+    let url: URL
+    let rejected: () -> Void
+
+    func makeNSView(context: Context) -> AppDragView { AppDragView() }
+
+    func updateNSView(_ view: AppDragView, context: Context) {
+        view.appURL = url
+        view.image = NSWorkspace.shared.icon(forFile: url.path)
+        view.imageScaling = .scaleProportionallyUpOrDown
+        view.rejected = rejected
+        view.setAccessibilityLabel("OneClip アプリを画面収録の一覧へドラッグ")
+    }
+
+    final class AppDragView: NSImageView, NSDraggingSource {
+        var appURL: URL?
+        var rejected: (() -> Void)?
+
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func mouseDown(with event: NSEvent) {
+            // Keep the first drag available even while System Settings is active.
+        }
+
+        override func mouseDragged(with event: NSEvent) {
+            guard let appURL, let image else { return }
+            let item = NSDraggingItem(pasteboardWriter: PermissionSettingsGuide.dragItem(for: appURL))
+            item.setDraggingFrame(bounds, contents: image)
+            beginDraggingSession(with: [item], event: event, source: self)
+        }
+
+        func draggingSession(_ session: NSDraggingSession,
+                             sourceOperationMaskFor context: NSDraggingContext) -> NSDragOperation { .copy }
+
+        func draggingSession(_ session: NSDraggingSession, endedAt point: NSPoint,
+                             operation: NSDragOperation) {
+            if operation.isEmpty { rejected?() }
+        }
+    }
+}
+
 struct PermissionSettingsGuide: View {
     let failed: Bool
     let back: () -> Void
     let check: () -> Void
+    let rejected: () -> Void
     let relaunch: () -> Void
     var appURL: URL = Bundle.main.bundleURL
 
-    static func dragItem(for url: URL) -> NSItemProvider {
-        let item = NSItemProvider(object: url as NSURL)
-        item.suggestedName = url.lastPathComponent
-        return item
-    }
-
-    private var icon: some View {
-        Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
-            .resizable().frame(width: 72, height: 72)
-    }
+    static func dragItem(for url: URL) -> NSURL { url as NSURL }
 
     var body: some View {
         VStack(spacing: 12) {
-            Text("設定の「画面収録」で OneClip をオンに")
+            Text("「画面収録」の一覧に OneClip はありますか？")
                 .font(.headline).accessibilityAddTraits(.isHeader)
-            HStack(spacing: 14) {
-                icon
-                    .contentShape(Rectangle())
-                    .onDrag { Self.dragItem(for: appURL) } preview: { icon }
-                    .accessibilityLabel("OneClip アプリを画面収録の一覧へドラッグ")
-                    .help("このOneClipアプリを設定の一覧へドラッグ")
-                VStack(alignment: .leading, spacing: 5) {
-                    Text("一覧にない場合").font(.callout).foregroundStyle(OneClipSecondary())
-                    Text("このアイコンを一覧へドラッグ").font(.body.weight(.semibold))
-                    Button("FinderでOneClipを表示") {
-                        NSWorkspace.shared.activateFileViewerSelecting([appURL])
-                    }
-                    .buttonStyle(.link).font(.callout)
+            HStack(spacing: 12) {
+                PermissionAppIcon(url: appURL, rejected: rejected)
+                    .frame(width: 72, height: 72)
+                    .help("OneClip を一覧へドラッグ")
+                VStack(alignment: .leading, spacing: 6) {
+                    Label("ある → スイッチをオン", systemImage: "switch.2")
+                    Label("ない → 「＋」で追加", systemImage: "plus.circle")
+                    Text("左のアイコンもドラッグできます。")
+                        .font(.callout).foregroundStyle(OneClipSecondary())
                 }
             }
+            Button("このOneClipをFinderで表示", systemImage: "folder") {
+                NSWorkspace.shared.activateFileViewerSelecting([appURL])
+            }
+            .buttonStyle(.link)
             Label("「終了して再度開く」と出たら、そのまま押します。続きから始まります。", systemImage: "arrow.clockwise")
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
             if failed {
-                Label("まだ許可を確認できません。「＋」から OneClip を追加し、オンにしてください。", systemImage: "info.circle")
-                    .font(.callout).fixedSize(horizontal: false, vertical: true)
-                Button("オンにしてあるのに進まないときは OneClip を開き直す", action: relaunch)
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("追加できない・オンでも進めない場合").font(.headline)
+                    Text("まず OneClip を開き直してください。続きから始まります。")
+                    Button("OneClip を開き直す", systemImage: "arrow.clockwise", action: relaunch)
+                    Text("改善しない場合は、一覧で OneClip だけを選び「−」で登録を外し、「＋」から下のアプリを追加し直してください。")
+                    Text(appURL.path).font(.caption.monospaced()).textSelection(.enabled)
+                }
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+                .oneClipCard()
+            } else {
+                Button("オンでも進めない・追加できない", action: rejected)
                     .buttonStyle(.link).font(.callout)
             }
             HStack {
@@ -350,7 +390,8 @@ private struct CapturePermissionContent: View {
     var body: some View {
         Group {
             if showingSettingsGuide {
-                PermissionSettingsGuide(failed: verificationFailed, back: dismissSettingsGuide, check: check, relaunch: relaunch)
+                PermissionSettingsGuide(failed: verificationFailed, back: dismissSettingsGuide, check: check,
+                                        rejected: { verificationFailed = true }, relaunch: relaunch)
                     .onExitCommand(perform: dismissSettingsGuide)
                     .task(id: verificationFailed) { await positionSettingsGuide() }
             } else if waitingForPrompt {
