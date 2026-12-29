@@ -9,6 +9,23 @@ private final class AnnotationImageBorrow {
     init(_ image: CGImage) { self.image = image }
 }
 
+/// Return の SwiftUI ショートカットで Shift が無視される場合も連続入力を区別する。
+@MainActor
+private final class AnnotationEditorWindow: NSWindow {
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        let modifiers = event.modifierFlags.intersection([.command, .option, .control, .shift])
+        if (event.keyCode == 36 || event.keyCode == 76), modifiers == [.command, .shift],
+           let editor = delegate as? CaptureAnnotationController,
+           editor.isOpen, !editor.isWorking, editor.editingOnCanvas || editor.hasDraftChanges {
+            if !event.isARepeat && editor.commentPreview.error == nil {
+                editor.applyComment(addAnother: true)
+            }
+            return true
+        }
+        return super.performKeyEquivalent(with: event)
+    }
+}
+
 @MainActor
 final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDelegate {
     static let shared = CaptureAnnotationController()
@@ -20,6 +37,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     @Published private(set) var selectedID: UUID?
     @Published var commentDraft = ""
     @Published private(set) var commentFocusRequest = 0
+    @Published private(set) var editingOnCanvas = false
     private var draftID = UUID()
     @Published private(set) var pendingCommentPoint: CGPoint?
     @Published private(set) var isWorking = false
@@ -451,7 +469,10 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         setColor(.custom(rgb))
     }
 
-    func requestCanvasFocus() { canvasFocusRequest += 1 }
+    func requestCanvasFocus() {
+        guard !hasMarkedComposition else { return }
+        canvasFocusRequest += 1
+    }
 
     func setColor(_ color: AnnotationColor) {
         selectedColor = color
@@ -468,7 +489,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         } catch { statusText = Self.failureText(error) }
     }
 
-    private var hasMarkedComposition: Bool {
+    var hasMarkedComposition: Bool {
         showsWindow && (window?.firstResponder as? NSTextView)?.hasMarkedText() == true
     }
 
@@ -491,6 +512,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         }
     }
     func cancelComment() {
+        editingOnCanvas = false
         pendingCommentPoint = nil
         commentDraft = selectedAnnotation?.kind == .comment ? selectedAnnotation?.text ?? "" : ""
     }
@@ -548,11 +570,12 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
 
     private func finishDraft() -> Bool {
         guard editable() else { return false }
+        guard !hasMarkedComposition else { return false }
         guard hasDraftChanges else {
+            editingOnCanvas = false
             if pendingCommentPoint != nil { pendingCommentPoint = nil; commentDraft = "" }
             return true
         }
-        guard !hasMarkedComposition else { return false }
         do {
             let adding = pendingCommentPoint != nil
             let note = try draftNote()
@@ -563,9 +586,16 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         } catch { statusText = Self.failureText(error); return false }
     }
 
-    func focusSelectedComment() {
-        guard editable(), selectedAnnotation?.kind == .comment else { return }
+    func focusSelectedComment(onCanvas: Bool = true) {
+        guard editable(), !hasMarkedComposition, selectedAnnotation?.kind == .comment else { return }
+        statusText = ""
+        editingOnCanvas = onCanvas
         commentFocusRequest += 1
+    }
+
+    var selectedPosition: String {
+        guard let index = annotations.firstIndex(where: { $0.id == selectedID }) else { return "全\(annotations.count)件" }
+        return "\(index + 1) / \(annotations.count)"
     }
 
     /// 選択に成功（または何も選ばない）したときだけ true。変換中の文字などで確定できないときは false。
@@ -710,7 +740,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     }
 
     func deleteSelected() {
-        guard editable(), selectedID != nil, !hasDraftChanges else { return }
+        guard editable(), !hasMarkedComposition, selectedID != nil, !hasDraftChanges else { return }
         do {
             if hasUntouchedPlacement { cancelEditing(); return }
             try commit(annotations.filter { $0.id != selectedID })
@@ -719,14 +749,14 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         } catch { statusText = Self.failureText(error) }
     }
     func undo() {
-        guard editable(), canUndo, let previous = undoStack.popLast() else { return }
+        guard editable(), !hasMarkedComposition, canUndo, let previous = undoStack.popLast() else { return }
         autoPlacement = nil
         statusText = "元に戻しました。"
         redoStack.append(EditState(annotations: annotations, crop: crop))
         annotations = previous.annotations; crop = previous.crop; contentID = UUID(); selectID(nil)
     }
     func redo() {
-        guard editable(), canRedo, let next = redoStack.popLast() else { return }
+        guard editable(), !hasMarkedComposition, canRedo, let next = redoStack.popLast() else { return }
         autoPlacement = nil
         statusText = "やり直しました。"
         appendUndo(annotations); annotations = next.annotations; crop = next.crop; contentID = UUID(); selectID(nil)
@@ -902,6 +932,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     /// Asks for consent without closing, so a Quit that is cancelled later keeps the document.
     func confirmDiscard() -> Bool {
         guard !isWorking else { statusText = "処理が終わるまでお待ちください。"; return false }
+        guard !hasMarkedComposition else { statusText = "日本語の変換を確定してから閉じてください。"; return false }
         if isDirty || (isCropping && cropDraft != (crop ?? CGRect(x: 0, y: 0, width: 1, height: 1))) {
             guard showsWindow else { return false }
             let alert = NSAlert()
@@ -939,7 +970,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         image = nil; annotations = []; savedAnnotations = []
         crop = nil; savedCrop = nil; isCropping = false; cropDraft = CGRect(x: 0, y: 0, width: 1, height: 1)
         undoStack.removeAll(); redoStack.removeAll(); moveStart = nil
-        autoPlacement = nil; tool = nil
+        autoPlacement = nil; tool = nil; editingOnCanvas = false
         selectedID = nil; pendingCommentPoint = nil; commentDraft = ""
         isOpen = false
         let wasVisible = window?.isVisible == true
@@ -984,6 +1015,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         if undoStack.count > 100 { undoStack.removeFirst(undoStack.count - 100) }
     }
     private func selectID(_ id: UUID?) {
+        editingOnCanvas = false
         selectedID = id; pendingCommentPoint = nil
         if let selected = selectedAnnotation {
             commentDraft = selected.kind == .comment ? selected.text : ""
@@ -995,7 +1027,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
     private func showWindow() {
         guard showsWindow else { return }
         if window == nil {
-            let value = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 720),
+            let value = AnnotationEditorWindow(contentRect: NSRect(x: 0, y: 0, width: 1040, height: 720),
                                  styleMask: [.titled, .closable, .miniaturizable, .resizable], backing: .buffered, defer: false)
             value.title = "OneClip — コメント・記号を追加"
             value.minSize = NSSize(width: 740, height: 480)
