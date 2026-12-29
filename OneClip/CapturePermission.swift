@@ -58,12 +58,12 @@ extension NativeCaptureInterface {
     func hidePermission(owner: CaptureUIOwner) {
         guard permissionOwner == owner else { return }
         permissionOwner = nil
-        permissionWindow?.level = .normal
         permissionWindow?.orderOut(nil)
         restorePermissionFrame()
     }
 
     func restorePermissionFrame() {
+        permissionWindow?.level = .normal
         guard let frame = permissionFrameBeforePrompt else { return }
         permissionFrameBeforePrompt = nil
         permissionWindow?.setFrame(frame, display: false)
@@ -78,16 +78,6 @@ extension NativeCaptureInterface {
         case .recording: recordingCoordinator?.resumePermissionSetup()
         }
         return permissionOwner != nil
-    }
-
-    /// システム設定を操作している間も手順が見えるよう、画面の右上へ寄せて手前に置く。
-    /// 前面のアプリは切り替えない。
-    func keepPermissionVisibleBesideSettings() {
-        guard permissionOwner != nil, let window = permissionWindow else { return }
-        window.level = .floating
-        guard let area = (window.screen ?? NSScreen.main)?.visibleFrame else { return }
-        window.setFrameOrigin(NSPoint(x: max(area.minX, area.maxX - window.frame.width - 16),
-                                      y: max(area.minY, area.maxY - window.frame.height - 16)))
     }
 
     /// 許可は、開き直すまでアプリに伝わらないことがある。新しいOneClipを開いてから、今のものを終える。
@@ -268,6 +258,64 @@ struct PermissionPromptGuide: View {
     }
 }
 
+/// Advertise the running application itself, not a picture of its icon.
+struct PermissionSettingsGuide: View {
+    let failed: Bool
+    let back: () -> Void
+    let check: () -> Void
+    let relaunch: () -> Void
+    var appURL: URL = Bundle.main.bundleURL
+
+    static func dragItem(for url: URL) -> NSItemProvider {
+        let item = NSItemProvider(object: url as NSURL)
+        item.suggestedName = url.lastPathComponent
+        return item
+    }
+
+    private var icon: some View {
+        Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
+            .resizable().frame(width: 72, height: 72)
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("設定の「画面収録」で OneClip をオンに")
+                .font(.headline).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 14) {
+                icon
+                    .contentShape(Rectangle())
+                    .onDrag { Self.dragItem(for: appURL) } preview: { icon }
+                    .accessibilityLabel("OneClip アプリを画面収録の一覧へドラッグ")
+                    .help("このOneClipアプリを設定の一覧へドラッグ")
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("一覧にない場合").font(.callout).foregroundStyle(OneClipSecondary())
+                    Text("このアイコンを一覧へドラッグ").font(.body.weight(.semibold))
+                    Button("FinderでOneClipを表示") {
+                        NSWorkspace.shared.activateFileViewerSelecting([appURL])
+                    }
+                    .buttonStyle(.link).font(.callout)
+                }
+            }
+            Label("「終了して再度開く」と出たら、そのまま押します。続きから始まります。", systemImage: "arrow.clockwise")
+                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            if failed {
+                Label("まだ許可を確認できません。「＋」から OneClip を追加し、オンにしてください。", systemImage: "info.circle")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+                Button("オンにしてあるのに進まないときは OneClip を開き直す", action: relaunch)
+                    .buttonStyle(.link).font(.callout)
+            }
+            HStack {
+                Button("戻る", action: back).keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("許可を確認", systemImage: "checkmark", action: check)
+                    .buttonStyle(OneClipPrimary())
+            }
+        }
+        .padding(16).frame(width: 348).fixedSize(horizontal: false, vertical: true)
+        .oneClipGround()
+    }
+}
+
 private struct CapturePermissionContent: View {
     let status: CapturePermissionStatus
     let tone: OneClipTone
@@ -282,8 +330,10 @@ private struct CapturePermissionContent: View {
     @State private var showsHelp = false
     @State private var openedSettings = false
     @State private var relaunchFailed = false
+    @State private var verificationFailed = false
     @State private var waitingForPrompt = false
     @State private var requestSent = false
+    @State private var showingSettingsGuide = false
 
     private var step: CapturePermissionStep {
         CapturePermissionStep(status: status, openedSettings: openedSettings, verificationFailed: relaunchFailed)
@@ -299,7 +349,11 @@ private struct CapturePermissionContent: View {
 
     var body: some View {
         Group {
-            if waitingForPrompt {
+            if showingSettingsGuide {
+                PermissionSettingsGuide(failed: verificationFailed, back: dismissSettingsGuide, check: check, relaunch: relaunch)
+                    .onExitCommand(perform: dismissSettingsGuide)
+                    .task(id: verificationFailed) { await positionSettingsGuide() }
+            } else if waitingForPrompt {
                 PermissionPromptGuide(tone: tone, fallback: finishPrompt)
                     .task { await presentPrompt() }
                     .onExitCommand(perform: cancel)
@@ -311,7 +365,25 @@ private struct CapturePermissionContent: View {
             }
         }
         .onChange(of: status) { _, value in
-            if value == .granted { finishPrompt() }
+            if value == .granted {
+                let besideSettings = showingSettingsGuide
+                finishPrompt()
+                dismissSettingsGuide()
+                // 設定の後ろに隠れないよう前へ出す。前面のアプリは切り替えない。
+                if besideSettings { NativeCaptureInterface.shared.permissionWindow?.orderFrontRegardless() }
+                AccessibilityNotification.Announcement("許可を確認できました。「範囲を選ぶ」で進めます。").post()
+            }
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { note in
+            guard !simulated, NativeCaptureInterface.shared.permissionWindow?.isVisible == true,
+                  let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            let settings = app.bundleIdentifier == "com.apple.systempreferences"
+            if showingSettingsGuide {
+                let isOneClip = app.processIdentifier == ProcessInfo.processInfo.processIdentifier
+                NativeCaptureInterface.shared.permissionWindow?.level = settings || isOneClip ? .floating : .normal
+            } else if settings && (requestSent || step == .settings) && status != .granted {
+                showSettingsGuide()
+            }
         }
         .task(id: watchesPermission) {
             // オンになったら自動で次の表示へ進める。状態を見るだけで、撮影や許可要求は始めない。
@@ -325,7 +397,7 @@ private struct CapturePermissionContent: View {
 
     /// Macの確認画面を出した後と、設定を操作している間だけ、許可の状態を確かめ続ける。
     private var watchesPermission: Bool {
-        waitingForPrompt || step == .settings || step == .verify
+        waitingForPrompt || showingSettingsGuide || step == .settings || step == .verify
     }
 
     private var controls: some View {
@@ -370,7 +442,6 @@ private struct CapturePermissionContent: View {
         .onChange(of: relaunchFailed) { _, _ in contentSizeChanged() }
         .onChange(of: step) { _, newStep in
             if newStep == .ready {
-                AccessibilityNotification.Announcement("許可を確認できました。「範囲を選ぶ」で進めます。").post()
                 showsHelp = false
                 openedSettings = false
                 relaunchFailed = false
@@ -481,21 +552,64 @@ private struct CapturePermissionContent: View {
         CapturePreferences.shared.pendingPermissionSetup = purpose
     }
 
+    private func check() {
+        verificationFailed = checked() != .granted
+        if verificationFailed {
+            AccessibilityNotification.Announcement("まだ許可を確認できません。システム設定で OneClip がオンか確認してください。").post()
+        }
+    }
+
     private func relaunch() {
         guard !simulated else { return }
         relaunchFailed = false
         rememberProgress()
-        NativeCaptureInterface.shared.relaunchForPermission { relaunchFailed = true }
+        NativeCaptureInterface.shared.relaunchForPermission {
+            // 理由は通常の案内に出す。
+            dismissSettingsGuide()
+            relaunchFailed = true
+        }
+    }
+
+    private func showSettingsGuide() {
+        guard !showingSettingsGuide else { return }
+        waitingForPrompt = false
+        requestSent = false
+        showsHelp = false
+        verificationFailed = false
+        relaunchFailed = false
+        rememberProgress()
+        openedSettings = true
+        showingSettingsGuide = true
+    }
+
+    private func positionSettingsGuide() async {
+        await Task.yield()
+        let interface = NativeCaptureInterface.shared
+        guard !Task.isCancelled, showingSettingsGuide, let window = interface.permissionWindow,
+              window.isVisible, let screen = window.screen else { return }
+        if interface.permissionFrameBeforePrompt == nil { interface.permissionFrameBeforePrompt = window.frame }
+        interface.resizeToFit(window)
+        window.setFrame(PermissionPromptGuide.frame(size: window.frame.size, visible: screen.visibleFrame),
+                        display: true)
+        window.level = .floating
+    }
+
+    private func dismissSettingsGuide() {
+        guard showingSettingsGuide else { return }
+        showingSettingsGuide = false
+        NativeCaptureInterface.shared.restorePermissionFrame()
+        contentSizeChanged()
     }
 
     private func openSettings() {
         guard !simulated else { return }
         relaunchFailed = false
         rememberProgress()
-        NativeCaptureInterface.shared.keepPermissionVisibleBesideSettings()
-        openedSettings = true
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"),
-           NSWorkspace.shared.open(url) { return }
+           NSWorkspace.shared.open(url) {
+            showSettingsGuide()
+            return
+        }
         showsHelp = true
         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/System Settings.app"))
     }
