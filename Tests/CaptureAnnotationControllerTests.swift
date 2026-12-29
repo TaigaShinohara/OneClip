@@ -129,6 +129,7 @@ struct CaptureAnnotationControllerTests {
         try await testCommentHitShape(root)
         print("PASS ANNOTATION-DOC-17 empty space beside a bubble tail selects the annotation underneath")
         try await testKeyboardPlacement(root)
+        try await testPlacementLifecycle(root)
         print("PASS ANNOTATION-DOC-18 annotations can be placed and selected without a pointer")
         try await testShortStroke(root)
         print("PASS ANNOTATION-DOC-19 a jittering click does not create a freehand dot")
@@ -575,6 +576,42 @@ struct CaptureAnnotationControllerTests {
         try expect(c.annotations.count == 4, "Committed auto-placed rectangle was discarded when leaving the mode")
         c.invalidate()
     }
+    static func testPlacementLifecycle(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "placement-lifecycle")
+        try await h.load()
+        let c = h.controller
+        c.selectTool(.rectangle)
+        c.cancelEditing()
+        try expect(c.annotations.isEmpty && !c.canUndo && c.tool == nil, "Esc left a temporary shape")
+        c.selectTool(.rectangle)
+        c.keepPlacement()
+        c.cancelEditing()
+        try expect(c.annotations.count == 1 && !c.hasUntouchedPlacement && c.tool == nil, "Esc removed a kept shape")
+        c.selectTool(.number)
+        c.nudgeSelected(by: CGPoint(x: 0.05, y: 0))
+        c.undo()
+        c.selectTool(nil)
+        try expect(c.annotations.count == 2, "Undo revived a temporary placement")
+        c.selectTool(.number)
+        c.cancelEditing()
+        try expect(c.canRedo, "Discarding a temporary shape erased redo history")
+        c.selectTool(.number)
+        c.saveAndCopy()
+        await c.waitForWorker()
+        c.selectTool(nil)
+        try expect(c.annotations.count == 3 && !c.isDirty, "Switching tools discarded an exported placement")
+        c.selectTool(.comment)
+        c.commentDraft = "説明"
+        c.selectTool(.freehand)
+        try expect(c.annotations.last?.text == "説明" && c.pendingCommentPoint == nil, "Tool switch lost the draft")
+        c.beginCrop()
+        let region = CGRect(x: 0.2, y: 0.2, width: 0.5, height: 0.5)
+        c.updateCropDraft(region)
+        c.selectTool(.number)
+        try expect(c.isCropping && c.cropDraft == region && c.tool == nil, "Tool switch dropped crop adjustments")
+        c.invalidate()
+    }
+
     static func testToolNumberKeys() throws {
         let all = EditorTool.all
         for (index, tool) in all.enumerated() {

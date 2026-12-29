@@ -80,6 +80,21 @@ final class ShortcutProbeDelegate: NSObject, NSApplicationDelegate {
         let cmd = NSEvent.ModifierFlags.command
         let ctrl = NSEvent.ModifierFlags.control
 
+        c.beginCrop()
+        await pump(0.3)
+        await key(window, "5", 23, [])
+        report("トリミング中の数字キーで枠を破棄しない", c.isCropping && c.annotations.isEmpty)
+        await key(window, "\u{1b}", 53, [])
+        report("Escで切り抜きを取り消す", !c.isCropping)
+        c.selectTool(.rectangle)
+        await pump(0.3)
+        await key(window, "\r", 36, [])
+        report("Returnで仮置きを確定", c.annotations.count == 1 && !c.hasUntouchedPlacement && c.tool == nil)
+        c.undo()
+        c.selectTool(.number)
+        await pump(0.3)
+        await key(window, "\u{1b}", 53, [])
+        report("Escで仮置きを取り消す", c.annotations.isEmpty && c.tool == nil)
         c.selectTool(.number)
         report("番号モードを選ぶと中央に追加", c.annotations.count == 1)
         c.selectTool(.rectangle)
