@@ -96,9 +96,10 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
         annotationServices.explainBlocked(message)
     }
     func releaseFinishedAnnotation() { annotationServices.releaseFinished() }
-    func focusCapturePrompt() {
-        let window = permissionOwner == .single ? permissionWindow
-            : (captureGuideOwner == .single ? captureGuideWindow : nil)
+    func focusCapturePrompt() { focusCapturePrompt(owner: .single) }
+    func focusCapturePrompt(owner: CaptureUIOwner) {
+        let window = permissionOwner == owner ? permissionWindow
+            : (captureGuideOwner == owner ? captureGuideWindow : nil)
         guard let window else { return }
         window.deminiaturize(nil)
         window.makeKeyAndOrderFront(nil)
@@ -115,7 +116,6 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
     weak var usageReturnWindow: NSWindow?
     var onboardingWindow: NSWindow?
     weak var onboardingReturnWindow: NSWindow?
-    var expandedSelectionHelp = false
     var permissionOwner: CaptureUIOwner?
     /// 録画の許可画面が表示する状態の持ち主（製品では RecordingCoordinator.shared）。
     weak var recordingCoordinator: RecordingCoordinator?

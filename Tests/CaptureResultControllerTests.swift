@@ -393,6 +393,8 @@ struct CaptureResultControllerTests {
         try expect(controller.hasPendingSave && controller.latestURL == nil, "Failed save lost pending data or claimed a file")
         try expect(controller.message.hasPrefix("コピーしました。保存できませんでした"), "Save failure changed copy result")
         try expect(controller.message.contains("安全のため保存しませんでした"), "A blocked folder did not explain the cause")
+        try expect(controller.saveFailureSummary == "コピー済み・保存できませんでした",
+                   "The menu hid a save failure after a successful copy")
         try expect(SaveFailureReason(CaptureArchive.ArchiveError.noSpace) == .noSpace
                    && SaveFailureReason(CaptureArchive.ArchiveError.notPermitted) == .notPermitted
                    && SaveFailureReason(CaptureArchive.ArchiveError.unavailable) == .other
@@ -405,7 +407,7 @@ struct CaptureResultControllerTests {
         guard let saved = controller.latestURL else { throw Failure(description: "Repaired destination did not save pending PNG") }
         let savedBytes = try Data(contentsOf: saved)
         try expect(savedBytes == png && !controller.hasPendingSave, "Retry did not preserve pending capture")
-        try expect(controller.message == "コピー・保存しました", "Recovered save did not report both outcomes")
+        try expect(controller.message == "保存しました。再コピーはしていません", "Save-only recovery implied a new copy")
     }
 
     static func testUnsavedBacklog(root: URL, png: Data) async throws {
@@ -444,10 +446,21 @@ struct CaptureResultControllerTests {
         failing.retryUnsaved()
         try await waitUntil { !failing.isSaving }
         try expect(failing.unsavedCount == 2, "A failed retry dropped an unsaved image")
-        failing.discardUnsavedBacklog()
+        failing.confirmDiscardUnsaved { _ in false }
+        failing.confirmDiscardUnsaved(backlog: true) { _ in false }
+        try expect(failing.unsavedCount == 2, "Cancellation removed a pending image")
+        failing.confirmDiscardUnsaved(backlog: true) { $0 == 1 }
         try expect(failing.unsavedCount == 1 && failing.hasPendingSave, "Discarding earlier images touched the latest one")
         failing.receive(png, copied: true)
         try await waitUntil { !failing.isSaving }
+        failing.confirmDiscardUnsaved { _ in
+            failing.receive(png, copied: false)
+            return true
+        }
+        try await waitUntil { !failing.isSaving }
+        try expect(failing.unsavedCount == 3 && failing.hasPendingSave, "Confirmation discarded a newer image")
+        failing.confirmDiscardUnsaved { $0 == 1 }
+        try expect(failing.unsavedCount == 2 && !failing.hasPendingSave, "Latest discard affected earlier images")
         failing.environmentDidChange(.displayChanged)
         try expect(!failing.hasAnyUnsaved && failing.retainedImageBytes == 0 && failing.lossNotice != nil,
                    "Environment loss retained unsaved images or hid their loss")
@@ -487,8 +500,9 @@ struct CaptureResultControllerTests {
         let controller = CaptureResultController(archive: CaptureArchive(directory: blocked), previewsEnabled: false)
         controller.receive(png, copied: false)
         try await waitUntil { !controller.isSaving }
-        try expect(controller.hasPendingSave && controller.message.hasPrefix("コピー・保存ができませんでした"),
-                   "Double failure did not retain unsaved capture")
+        try expect(controller.hasPendingSave && controller.message.hasPrefix("コピー・保存ができませんでした")
+                   && controller.saveFailureSummary == "コピー・保存できませんでした",
+                   "Double failure lost the image or misreported a successful copy")
         controller.discardUnsaved()
         try expect(!controller.hasPendingSave && !controller.isSaving && controller.latestURL == nil,
                    "Discard did not clear pending ownership")

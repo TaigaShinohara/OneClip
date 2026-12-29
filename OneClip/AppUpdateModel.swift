@@ -28,6 +28,9 @@ enum AppUpdateAuthorization {
 /// clears a pending image, starts networking, or invokes applicationShouldTerminate.
 struct AppUpdateActivity: Sendable, Equatable {
     var captureWorking = false
+    var recordingActive = false
+    var videoExporting = false
+    var videoDirty = false
     var captureSelecting = false
     var capturePermissionOrGuide = false
     var retainedSingleImage = false
@@ -49,6 +52,8 @@ struct AppUpdateActivity: Sendable, Equatable {
 
     private func activeBlockReason(action: String) -> String? {
         if installing { return "アップデートの完了を待ってから、もう一度確認してください。" }
+        if recordingActive { return "録画を終えてから、アップデートを\(action)してください。" }
+        if videoExporting { return "動画の書き出しが終わってから、アップデートを\(action)してください。" }
         if captureSelecting { return "範囲選択を終えてから、アップデートを\(action)してください。" }
         if capturePermissionOrGuide { return "撮影の案内を閉じてから、アップデートを\(action)してください。" }
         if recordingShortcut { return "ショートカットの設定を確定するか取り消してから、アップデートを\(action)してください。" }
@@ -61,8 +66,9 @@ struct AppUpdateActivity: Sendable, Equatable {
 
     var installBlockReason: String? {
         if let reason = activeBlockReason(action: "適用") { return reason }
-        if pendingSave { return "まだ保存されていない画像があります。保存を再試行するか、保存せずに続けるかを選んでください。" }
+        if pendingSave { return "まだ保存されていない画像があります。保存を再試行するか、未保存の画像を破棄してください。" }
         if retainedSingleImage { return "未コピーの画像があります。もう一度コピーするか消してから、アップデートしてください。" }
+        if videoDirty { return "動画の変更を保存するか、編集画面を閉じてから更新してください。" }
         if annotationDirty { return "コメント・記号の変更を保存するか、編集画面を閉じてから、アップデートしてください。" }
         if replacementPending { return "撮り直した画像に差し替えるか、今の画像を残すかを決めてください。" }
         if collectionNeedsConfirmation { return "集めた画像をコピーするか、集めてコピーの編集を終えてから、アップデートしてください。" }

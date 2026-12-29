@@ -44,7 +44,9 @@ struct OneClipApp: App {
             if M2FailureLab.isEnabled || M3FailureLab.isEnabled { Text("安全な試験モード・一般コピーなし") }
             #endif
             let lossNotices = [capture.lossNotice, annotation.lossNotice, result.lossNotice].compactMap { $0 }
-            if capture.hasStatusNotice, capture.statusText != capture.lossNotice { Text(Self.menuSummary(capture.statusText)) }
+            if capture.problem == nil, !result.hasPendingSave, capture.hasStatusNotice, capture.statusText != capture.lossNotice {
+                Text(Self.menuSummary(capture.statusText))
+            }
             if !lossNotices.isEmpty {
                 // 同じ失効で複数の持ち主が破棄しても、それぞれ失ったものを示す。長文はメニュー幅を崩さないよう要約し、詳細で全文を見せる。
                 ForEach(lossNotices, id: \.self) { Text(Self.menuSummary($0)) }
@@ -56,20 +58,21 @@ struct OneClipApp: App {
                 }
             }
             if result.hasPendingSave {
-                Text(Self.menuSummary(result.message))
-                if result.message.count > 34 {
-                    Button("保存エラーの詳細を見る…") {
-                        Self.showNoticeAlert(title: "画像を保存できませんでした", detail: result.message)
+                if result.isSaving {
+                    Text("画像を保存しています…")
+                } else {
+                    Button(result.saveFailureSummary + "　詳細…") {
+                        Self.showNoticeAlert(title: result.saveFailureSummary, detail: result.message)
                     }
+                    Button("もう一度保存する") { result.retrySave() }
+                    Button("未保存の画像を破棄…", role: .destructive) { result.confirmDiscardUnsaved() }
                 }
-                Button(result.isSaving ? "画像を保存しています…" : "もう一度保存する") { result.retrySave() }.disabled(result.isSaving)
-                Button("保存せずに続ける", role: .destructive) { result.discardUnsaved() }.disabled(result.isSaving)
             }
             if result.unsavedCount > (result.hasPendingSave ? 1 : 0), !result.isSaving {
                 let backlog = result.unsavedCount - (result.hasPendingSave ? 1 : 0)
                 Text("保存できていない画像が\(backlog)枚あります")
                 Button("\(backlog)枚をもう一度保存する") { result.retryUnsaved() }
-                Button("\(backlog)枚を保存せずに消す", role: .destructive) { result.discardUnsavedBacklog() }
+                Button("\(backlog)枚を保存せずに消す…", role: .destructive) { result.confirmDiscardUnsaved(backlog: true) }
             }
             // 撮影・画像・設定の3つに分ける。状況で増える項目は、先頭に理由を添える。
             Section("撮影") {
@@ -78,7 +81,7 @@ struct OneClipApp: App {
                 }
                     .disabled(!OneClipModeActions.canStartSingle)
                 if capture.phase == .onboarding || capture.phase == .permission {
-                    Button(capture.phase == .onboarding ? "撮影の案内が隠れています。表示する…" : "許可画面を表示…") {
+                    Button(capture.phase == .onboarding ? "撮影の案内を表示…" : "許可画面を表示…") {
                         capture.showPendingPrompt()
                     }
                 }
@@ -91,12 +94,20 @@ struct OneClipApp: App {
                         capture.showCurrentProblem()
                     }
                 }
-                Button { OneClipModeActions.collection() } label: {
-                    Label(OneClipModeActions.collectionEntryTitle, systemImage: "square.stack")
-                }
+                if let notice = collection.invalidationNotice {
+                    Text(Self.menuSummary(notice))
+                    Button("集めた画像が消えた理由を確認…") { collection.showPanel() }
+                } else if collection.phase == .idle || (collection.phase == .ready &&
+                            (collection.isCopiedCurrent || !collection.isFull)) {
+                    Button { OneClipModeActions.collection() } label: {
+                        Label(OneClipModeActions.collectionEntryTitle, systemImage: "square.stack")
+                    }
                     .disabled(!OneClipModeActions.canStartCollection)
-                if collection.phase == .permission {
-                    Button("許可画面を表示…") { NativeCaptureInterface.shared.focusPermission(owner: .collection) }
+                }
+                if collection.phase == .onboarding || collection.phase == .permission {
+                    Button(collection.phase == .onboarding ? "撮影の案内を表示…" : "許可画面を表示…") {
+                        NativeCaptureInterface.shared.focusCapturePrompt(owner: .collection)
+                    }
                     Button("今の撮影をやめる") { collection.cancelOperation() }
                 } else if collection.isActive {
                     Text(Self.menuSummary(collection.contentStatusText))
@@ -105,18 +116,16 @@ struct OneClipApp: App {
                     }
                     Button("集めた画像を確認・編集…") { collection.showPanel() }
                     if collection.isCopiedCurrent {
-                        Button("コピーした画像にもう1枚足す…") { collection.beginOrAdd() }.disabled(!collection.canAdd)
+                        if !collection.isFull {
+                            Button("コピーした画像にもう1枚足す…") { collection.beginOrAdd() }.disabled(!collection.canAdd)
+                        }
+                    } else if collection.hasRetainedImages {
+                        Button("最初から集め直す…") { OneClipModeActions.newCollection() }
+                            .disabled(!collection.canEdit)
                     }
-                    Button(collection.needsEndConfirmation ? "最初から集め直す…" : "最初から集め直す") {
-                        OneClipModeActions.newCollection()
-                    }.disabled(!collection.canEdit)
                     Button(collection.needsEndConfirmation ? "集めてコピーを終える…" : "集めてコピーを終える") {
                         collection.showPanel(); CollectionPanelController.shared.requestClose()
                     }.disabled(!collection.canEndSession)
-                }
-                if let notice = collection.invalidationNotice {
-                    Text(Self.menuSummary(notice))
-                    Button("集めた画像が消えた理由を確認…") { collection.showPanel() }
                 }
                 if collection.externalOperationBlocked(), collection.isActive {
                     Text(Self.menuSummary(collection.blockedOperationMessage ?? "範囲をコピーの途中のため、集めた画像は見るだけです"))
@@ -144,15 +153,19 @@ struct OneClipApp: App {
                 }
             }
             Section("画像") {
-                Button("最新の画像にもう1か所足す…", systemImage: "plus.square.on.square") { result.addRegionToLatest() }
-                    .disabled(!result.canAddRegionToLatest)
-                Button("最新の画像にコメント・記号を追加…", systemImage: "text.bubble") { result.annotateLatest() }
-                    .disabled(result.latestURL == nil || result.isSaving || result.hasPendingSave)
-                if annotation.isOpen {
-                    Button("コメント・記号の編集画面を表示…") { annotation.show() }
+                if result.canAddRegionToLatest {
+                    Button("最新の画像にもう1か所足す…", systemImage: "plus.square.on.square") { result.addRegionToLatest() }
                 }
-                Button("「プレビュー」アプリで編集…", systemImage: "square.and.pencil") { result.editLatest() }
-                    .disabled(result.latestURL == nil || annotation.blocksCapture)
+                if annotation.isOpen && (annotation.image != nil || annotation.isWorking || result.latestURL == nil) {
+                    Button("コメント・記号の編集画面を表示…", systemImage: "text.bubble") { annotation.show() }
+                } else if result.latestURL != nil {
+                    Button("最新の画像にコメント・記号を追加…", systemImage: "text.bubble") { result.annotateLatest() }
+                        .disabled(result.isSaving || result.hasPendingSave)
+                }
+                if result.latestURL != nil {
+                    Button("「プレビュー」アプリで編集…", systemImage: "square.and.pencil") { result.editLatest() }
+                        .disabled(result.isSaving || result.hasPendingSave || annotation.blocksCapture)
+                }
                 Button("保存フォルダを開く", systemImage: "folder") { result.openFolder() }
                 if UnreleasedFeatures.isVisible {
                     if clipEditor.isOpen {
@@ -190,8 +203,8 @@ struct OneClipApp: App {
                 Button("アップデートを確認…", systemImage: "arrow.triangle.2.circlepath") { updates.checkForUpdates(channel: .stable) }
                     .disabled(!updates.canCheckForUpdates)
                 if updates.hasPostponedInstallation {
-                    Text(updates.statusText)
-                    Button("更新の準備ができました。再起動して更新する") { updates.resumeInstallationIfReady() }
+                    Text(updates.presentationStatus)
+                    Button("更新して再起動") { updates.resumeInstallationIfReady() }
                         .disabled(!updates.canResumeInstallation)
                 }
                 #endif
@@ -394,6 +407,7 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
             recording.environmentDidChange()
             clipEditor.environmentDidChange()
         }
+        clipEditor.onReadFailure = { interface.showFeedback($0) }
         recording.onRecorded = { url in Task { await clipEditor.open(url: url) } }
         clipEditor.objectWillChange.sink { [weak recording] _ in
             MainActor.assumeIsolated {
@@ -422,7 +436,10 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
         updates.installationLockWillChange = { ProductHotKeyController.shared.discardQueuedPresses() }
         updates.activityProvider = {
             var activity = AppUpdateActivity()
-            activity.captureWorking = capture.isWorking || recording.isActive
+            activity.captureWorking = capture.isWorking
+            activity.recordingActive = recording.isActive
+            activity.videoExporting = clipEditor.isExporting
+            activity.videoDirty = clipEditor.isDirty
             activity.captureSelecting = capture.phase == .selecting || collection.phase == .selecting
             activity.capturePermissionOrGuide = [.permission, .onboarding].contains(capture.phase)
                 || [.permission, .onboarding].contains(collection.phase)
@@ -563,7 +580,9 @@ final class OneClipAppDelegate: NSObject, NSApplicationDelegate {
         if capture.problem != nil { capture.showCurrentProblem() }
         else if RecordingCoordinator.shared.phase == .permission { interface.focusPermission(owner: .recording) }
         else if capture.phase == .onboarding || capture.phase == .permission { capture.showPendingPrompt() }
-        else if collection.phase == .permission { interface.focusPermission(owner: .collection) }
+        else if collection.phase == .onboarding || collection.phase == .permission {
+            interface.focusCapturePrompt(owner: .collection)
+        }
         else if collection.isActive || collection.invalidationNotice != nil { collection.showPanel() }
         else if !capture.isWorking && !collection.isWorking && capture.phase != .selecting { OneClipModeActions.usageGuide() }
         return true
@@ -602,10 +621,8 @@ enum OneClipModeActions {
     }
     static var collectionEntryTitle: String {
         let collection = CollectionCaptureCoordinator.shared
-        if collection.invalidationNotice != nil { return "集めた画像が消えた理由を確認…" }
         if collection.isCopiedCurrent { return "新しく集めてコピー…" }
-        if collection.assets.count == 4 { return "集めた画像を確認…" }
-        return collection.isActive ? "集めた画像に追加…" : "集めてコピー…"
+        return collection.hasRetainedImages ? "集めた画像に追加…" : "集めてコピー…"
     }
     /// 開始できない撮影操作を無言で捨てず、止めている画面へ案内する。
     enum Entry: Equatable { case start, showEditor, showPrompt, ignore }
@@ -616,9 +633,11 @@ enum OneClipModeActions {
         return promptPending ? .showPrompt : .ignore
     }
     static func entry(canStart: Bool) -> Entry {
-        let phase = SingleCaptureCoordinator.shared.phase
+        let single = SingleCaptureCoordinator.shared.phase
+        let collection = CollectionCaptureCoordinator.shared.phase
         return entry(canStart: canStart, editing: CaptureAnnotationController.shared.blocksCapture,
-                     promptPending: phase == .onboarding || phase == .permission,
+                     promptPending: [.onboarding, .permission].contains(single)
+                        || [.onboarding, .permission].contains(collection),
                      interactionBlocked: AppUpdateController.shared.isInstalling
                         || NativeCaptureInterface.shared.hasDiscardConfirmation
                         || NativeCaptureInterface.shared.collectionConfirmationPending)
@@ -626,7 +645,12 @@ enum OneClipModeActions {
     private static func explain(_ entry: Entry, editorMessage: String) {
         switch entry {
         case .showEditor: NativeCaptureInterface.shared.explainAnnotationBlock(editorMessage)
-        case .showPrompt: SingleCaptureCoordinator.shared.showPendingPrompt()
+        case .showPrompt:
+            if [.onboarding, .permission].contains(CollectionCaptureCoordinator.shared.phase) {
+                NativeCaptureInterface.shared.focusCapturePrompt(owner: .collection)
+            } else {
+                SingleCaptureCoordinator.shared.showPendingPrompt()
+            }
         case .start, .ignore: break
         }
     }

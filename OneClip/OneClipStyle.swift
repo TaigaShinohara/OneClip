@@ -194,19 +194,12 @@ struct ActionGlyph: View {
 
 struct CaptureSteps: View {
     let collection: Bool
-    var includesPermission = false
 
     var body: some View {
         HStack(alignment: .top, spacing: 0) {
-            if includesPermission {
-                step("lock.open", "画面収録を許可")
-                arrow
-            }
             step("viewfinder", collection ? "範囲を追加" : "ドラッグで囲む")
-            if !includesPermission {
-                arrow
-                step(collection ? "square.stack" : "doc.on.doc", collection ? "まとめてコピー" : "離してコピー")
-            }
+            arrow
+            step(collection ? "square.stack" : "doc.on.doc", collection ? "まとめてコピー" : "離してコピー")
             arrow
             step("doc.on.clipboard", "⌘V で貼る")
         }

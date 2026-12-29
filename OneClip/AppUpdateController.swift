@@ -53,6 +53,14 @@ final class AppUpdateController: NSObject, ObservableObject {
         #endif
         return state.statusText
     }
+    /// 保留中は前回の理由を残さず、いま解消すべき作業を示す。
+    var presentationStatus: String {
+        if hasPostponedInstallation && !isInstalling && sessionIsAuthorized {
+            return installBlockReason ?? "更新の準備ができました。"
+        }
+        return checkBlockReason ?? statusText
+    }
+
     var checkBlockReason: String? { activityProvider().checkBlockReason }
     var installBlockReason: String? { installationActivity().installBlockReason }
     var canCheckForUpdates: Bool {

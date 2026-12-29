@@ -712,14 +712,17 @@ final class SingleCaptureCoordinator: ObservableObject {
                     self.phase = .idle
                     self.statusText = "コピーしました"
                     self.interface.hideProblem()
-                    let text = self.preferences.hasSeenPasteHint ? "コピーしました" : "コピーしました。貼りたい所で、⌘と Vを同時に押してください"
-                    self.preferences.hasSeenPasteHint = true
-                    if self.onCaptureResult == nil { self.interface.showFeedback(text) }
+                    // The production result window acknowledges the hint only when it actually appears.
+                    if self.onCaptureResult == nil {
+                        self.interface.showFeedback(self.preferences.hasSeenPasteHint
+                            ? "コピーしました" : "コピーしました。貼りたい所で、⌘と Vを同時に押してください")
+                        self.preferences.hasSeenPasteHint = true
+                    }
                     if self.interface.isOneClipActive { self.interface.returnToExternalApplication() }
                 } else {
                     let conflict = result.code == .conflictBeforePrepare || result.code == .conflictAfterPrepare
-                    self.fail(conflict ? "ほかのコピーと重なったため、画像をコピーできませんでした。撮った画像は残っているので、もう一度コピーしてください。"
-                                       : "画像をコピーできませんでした。撮った画像は残っているので、もう一度コピーしてください。",
+                    self.fail(conflict ? "ほかのコピーと重なりました。少し待ってから再試行してください。"
+                                       : "少し待ってから、もう一度お試しください。",
                               clipboardMayHaveChanged: result.prepared, stage: .clipboard)
                 }
                 self.onCaptureResult?(data, result.writeAccepted, self.captureResultID)

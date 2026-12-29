@@ -60,6 +60,8 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
         }
     }
 
+    var onReadFailure: (@MainActor (String) -> Void)?
+
     var isOpen: Bool { sourceURL != nil }
     var canEdit: Bool { isOpen && !isLoading && !isExporting && timeline != nil }
     /// 書き出していない変更がある。最初は元の録画のままなので変更なし。
@@ -109,6 +111,7 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
             guard operationID == identifier else { return false }
             close()
             statusText = ClipExportError.unreadable.message
+            onReadFailure?(statusText)
             return false
         }
     }
@@ -154,6 +157,7 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
         thumbnails = []
         keyframes = []
         savedSegments = nil
+        copyFailed = false
         draftOrigin = nil
         history.reset()
         removeKeyMonitor()
@@ -259,6 +263,7 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
         if draftOrigin == nil { draftOrigin = next.segments; pause() }
         guard change(&next) else { return }
         timeline = next
+        updateEditStatus()
         playhead = min(max(playhead, next.start), next.end)
     }
 
@@ -289,6 +294,7 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
         pause()
         history.record(previous)
         timeline = next
+        updateEditStatus()
         selectedIndex = selection
         Task { await rebuildPlayerItem() }
     }
@@ -298,10 +304,21 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
               let next = ClipTimeline(sourceDuration: current.sourceDuration, segments: segments) else { return }
         pause()
         timeline = next
+        updateEditStatus()
         let value = next.nearestKept(playhead)
         playhead = min(max(value, next.start), next.end)
         selectedIndex = next.segmentIndex(containing: playhead) ?? 0
         Task { await rebuildPlayerItem() }
+    }
+
+    private func updateEditStatus() {
+        if isDirty {
+            statusText = "まだ保存していない変更があります"
+        } else if savedSegments != nil {
+            statusText = copyFailed ? "保存済みです。コピーは再試行できます" : "保存した内容と同じです"
+        } else {
+            statusText = "元の録画と同じです"
+        }
     }
 
     /// 再生用の合成を作り直す。古い作り直しの結果は使わない。
@@ -371,15 +388,21 @@ final class ClipEditorController: NSObject, ObservableObject, NSWindowDelegate {
     /// 貼り付け先と、ファイルを動かした場合の案内（4.2・5.3）。
     static let pasteNotice = "ファイルを貼り付けられるアプリへ貼り付けてください。保存した動画を移動・削除すると貼り付けられません"
 
-    /// 保存済みの動画で、コピーだけをやり直す。書き出しはしない。
+    // Finderは前の録画の出力も表示できる。再コピーはこの文書の現在の編集に限る。
+    private var currentExportURL: URL? {
+        guard canEdit, let savedSegments, timeline?.segments == savedSegments else { return nil }
+        return lastExportURL
+    }
+
     var canCopyAgain: Bool {
-        guard !isExporting, let url = lastExportURL else { return false }
+        guard let url = currentExportURL else { return false }
         return FileManager.default.fileExists(atPath: url.path)
     }
 
     func copyAgain() {
-        guard canCopyAgain, let url = lastExportURL else {
-            if lastExportURL != nil, !isExporting { statusText = "保存した動画が見つかりません。もう一度「保存してコピー」してください" }
+        guard let url = currentExportURL else { return }
+        guard FileManager.default.fileExists(atPath: url.path) else {
+            statusText = "保存した動画が見つかりません。もう一度「保存してコピー」してください"
             return
         }
         copyFailed = !services.copyFile(url)

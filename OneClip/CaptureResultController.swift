@@ -50,9 +50,9 @@ enum SaveFailureReason: Sendable, Equatable {
     /// 先頭に句点付きで連結できる補足文。分類できない場合は空。
     var guidance: String {
         switch self {
-        case .noSpace: "Macの空き容量が足りないため、保存できませんでした。不要なファイルを消して空きを作ってから、もう一度保存してください"
-        case .notPermitted: "保存先のフォルダに画像を入れる許可がありません。フォルダを確認してから、もう一度保存してください"
-        case .unsafeFolder: "保存先のフォルダが、OneClipの想定と違う状態になっていたため、安全のため保存しませんでした。保存フォルダを開いて、別のフォルダやファイルに置き換わっていないか確認してください"
+        case .noSpace: "Macの空き容量を増やしてから、もう一度保存してください"
+        case .notPermitted: "保存先のフォルダへの書き込みを許可して、もう一度保存してください"
+        case .unsafeFolder: "安全のため保存しませんでした。保存先が別のフォルダやファイルに置き換わっていないか確認してください"
         case .other: ""
         }
     }
@@ -153,6 +153,10 @@ final class CaptureResultController: ObservableObject {
     var canStartCollectionFromLatest: @MainActor () -> Bool = { false }
     var startCollectionFromLatest: @MainActor (URL, Double) -> Void = { _, _ in }
     var openAnnotation: (@MainActor () -> Void)?
+    // 最初の句点で省略すると、保存失敗でも「コピーしました」だけが残ってしまう。
+    var saveFailureSummary: String {
+        copied ? "コピー済み・保存できませんでした" : "コピー・保存できませんでした"
+    }
     private var copied = false
     private var thumbnail: ResultThumbnail?
     private var retiredThumbnails: [ResultThumbnailBorrow] = []
@@ -250,7 +254,7 @@ final class CaptureResultController: ObservableObject {
         // Data is an immutable alias of the already produced PNG; this handoff does not copy it.
         pendingPNG = png
         hasPendingSave = true
-        retrySave()
+        savePendingImage(afterCapture: true)
     }
 
     /// 後回しにした画像を古い順に保存する。最新の画像や小窓は変えない。
@@ -301,7 +305,9 @@ final class CaptureResultController: ObservableObject {
         startCollectionFromLatest(url, captureScale)
     }
 
-    func retrySave() {
+    func retrySave() { savePendingImage(afterCapture: false) }
+
+    private func savePendingImage(afterCapture: Bool) {
         guard let png = pendingPNG, !isSaving else { return }
         let workerBytes = png.count.multipliedReportingOverflow(by: 2)
         let total: Int
@@ -312,12 +318,11 @@ final class CaptureResultController: ObservableObject {
                      Self.thumbnailWorkspaceReserveBytes, external)
             guard limits.maximumImageBytes > 0, total <= limits.maximumImageBytes else { throw M0ImageError.memoryLimit }
         } catch {
-            message = copied
-                ? "コピーしました。ただし、メモリが足りず保存できませんでした。ほかの処理が終わってから、もう一度保存してください"
-                : "コピーできませんでした。メモリが足りず保存もできませんでした。ほかの処理が終わってから、もう一度お試しください"
+            let result = copied ? (afterCapture ? "コピーしました。" : "") : "コピーできませんでした。"
+            message = result + "メモリが足りず保存できませんでした。ほかの処理が終わってから、もう一度保存してください"
             securityTrace.record(.archiveOutcome, mode: traceMode, phase: .writing, outcome: .rejected)
             annotateAfterSaving = nil
-            showPreview()
+            showPreview(afterCapture: afterCapture)
             return
         }
         let identifier = recordID
@@ -330,7 +335,9 @@ final class CaptureResultController: ObservableObject {
         saveWorkerPNGBytes = workerBytes.partialValue
         workerThumbnailReserveBytes = Self.thumbnailWorkspaceReserveBytes
         isSaving = true
-        message = copied ? "コピーしました。保存しています…" : "コピーできませんでした。保存しています…"
+        message = afterCapture
+            ? (copied ? "コピーしました。保存しています…" : "コピーできませんでした。保存しています…")
+            : "保存を再試行しています…"
         trace.record(.archiveQueued, mode: workerMode, phase: .writing)
         // 続けて編集画面を開く時は、小窓を一瞬だけ出さない。
         if annotateAfterSaving == nil { showPreview() }
@@ -386,11 +393,14 @@ final class CaptureResultController: ObservableObject {
                 self.pendingExistingResult = nil
                 self.pendingPNG = nil
                 self.hasPendingSave = false
-                self.message = (self.copied ? "コピー・保存しました" : "保存しました。コピーはできませんでした")
+                let success = afterCapture ? "コピー・保存しました" : "保存しました。再コピーはしていません"
+                self.message = (self.copied ? success : "保存しました。コピーはできませんでした")
                     + (self.unsavedImages.isEmpty ? "" : "。前の画像\(self.unsavedImages.count)枚はまだ保存できていません")
                 trace.record(.archiveOutcome, mode: workerMode, phase: .writing, outcome: .accepted)
             } else {
-                let base = self.copied ? "コピーしました。保存できませんでした" : "コピー・保存ができませんでした"
+                let base = self.copied
+                    ? (afterCapture ? "コピーしました。保存できませんでした" : "保存できませんでした。再コピーはしていません")
+                    : "コピー・保存ができませんでした"
                 let hint = output.failure.guidance
                 self.message = hint.isEmpty ? base : base + "。" + hint
                 trace.record(.archiveOutcome, mode: workerMode, phase: .writing, outcome: .rejected)
@@ -405,7 +415,7 @@ final class CaptureResultController: ObservableObject {
             self.annotateAfterSaving = nil
             // 編集画面を開けた場合は小窓を閉じた扱いになり、下の表示は行われない。
             if opensEditor { if let open = self.openAnnotation { open() } else { self.annotateLatest() } }
-            self.showPreview()
+            self.showPreview(afterCapture: afterCapture)
         }
     }
 
@@ -426,6 +436,34 @@ final class CaptureResultController: ObservableObject {
             if hasPendingSave { retrySave() } else { retryUnsaved() }
         }
         return false
+    }
+
+    /// モーダル表示中に撮影や失効があっても、別の画像を破棄しない。
+    func confirmDiscardUnsaved(backlog: Bool = false, confirm: ((Int) -> Bool)? = nil) {
+        let pending = recordID
+        let previous = unsavedImages.map(\.id)
+        let count = backlog ? previous.count : (hasPendingSave ? 1 : 0)
+        guard count > 0, !isSaving else { return }
+        let accepted: Bool
+        if let confirm {
+            accepted = confirm(count)
+        } else {
+            let alert = NSAlert()
+            alert.messageText = backlog ? "前の未保存画像\(count)枚を破棄しますか？" : "この画像の保存をやめますか？"
+            alert.informativeText = "破棄すると保存を再試行できません。クリップボードの内容は変わりません。"
+            let keep = alert.addButton(withTitle: "残す")
+            alert.addButton(withTitle: "破棄").hasDestructiveAction = true
+            alert.window.defaultButtonCell = keep.cell as? NSButtonCell
+            keep.keyEquivalent = "\u{1B}"
+            NSApp.activate(ignoringOtherApps: true)
+            accepted = alert.runModal() == .alertSecondButtonReturn
+        }
+        guard accepted, !isSaving, pending == recordID else { return }
+        if backlog {
+            if previous == unsavedImages.map(\.id) { discardUnsavedBacklog() }
+        } else if hasPendingSave {
+            discardUnsaved()
+        }
     }
 
     func discardUnsaved() {
@@ -697,7 +735,7 @@ final class CaptureResultController: ObservableObject {
         }
     }
 
-    private func showPreview() {
+    private func showPreview(afterCapture: Bool = false) {
         dismissal?.cancel()
         revision = UUID()
         let token = revision
@@ -714,10 +752,12 @@ final class CaptureResultController: ObservableObject {
             window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary]
             panel = window
         }
+        let hint = afterCapture && copied && !preferences.hasSeenPasteHint ? "⌘V で貼り付け" : nil
+        let previewMessage = hint.map { message + "　" + $0 } ?? message
         let hosting = NSHostingView(rootView: CaptureResultView(
             image: thumbnail, securityTrace: securityTrace, mode: traceMode,
             isCurrent: { [weak self] in self?.revision == token && self?.previewDismissed == false },
-            message: message, failed: hasPendingSave, saving: isSaving,
+            message: previewMessage, failed: hasPendingSave, saving: isSaving,
             edit: { [weak self] in guard self?.revision == token else { return }; self?.annotateLatest() },
             addRegion: canAddRegionToLatest ? { [weak self] in
                 guard self?.revision == token else { return }; self?.addRegionToLatest()
@@ -732,7 +772,7 @@ final class CaptureResultController: ObservableObject {
             hoverChanged: { [weak self] hovering in self?.previewHoverChanged(hovering, token: token) },
             close: { [weak self] in guard self?.revision == token else { return }; self?.dismissPreview() },
             retry: { [weak self] in guard self?.revision == token else { return }; self?.retrySave() },
-            discard: { [weak self] in guard self?.revision == token else { return }; self?.discardUnsaved() }))
+            discard: { [weak self] in guard self?.revision == token else { return }; self?.confirmDiscardUnsaved() }))
         panel?.contentView = hosting
         hosting.layoutSubtreeIfNeeded()
         let fittingHeight = max(248, min(ceil(hosting.fittingSize.height), 440))
@@ -743,9 +783,12 @@ final class CaptureResultController: ObservableObject {
             panel.setFrameOrigin(NSPoint(x: frame.maxX - panel.frame.width - 20, y: frame.minY + 20))
         }
         panel?.orderFrontRegardless()
-        if panel?.isVisible == true { securityTrace.record(.resultPreviewShown, mode: traceMode) }
+        if panel?.isVisible == true {
+            if hint != nil { preferences.hasSeenPasteHint = true }
+            securityTrace.record(.resultPreviewShown, mode: traceMode)
+        }
         NSAccessibility.post(element: NSApp as Any, notification: .announcementRequested,
-                             userInfo: [.announcement: message, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
+                             userInfo: [.announcement: previewMessage, .priority: NSAccessibilityPriorityLevel.medium.rawValue])
         previewHovering = false
         scheduleDismissal(token: token)
     }
@@ -866,7 +909,8 @@ private struct CaptureResultView: View {
                 if !saving {
                     HStack {
                         Button("もう一度保存", systemImage: "arrow.clockwise", action: retry)
-                        Button("保存せずに続ける", role: .destructive, action: discard)
+                        Button("破棄…", role: .destructive, action: discard)
+                            .accessibilityLabel("この未保存画像の破棄を確認")
                     }
                     .font(.callout)
                 }
@@ -888,6 +932,8 @@ private struct CaptureResultView: View {
                         .controlSize(.small).disabled(saving)
                         .help("画像をコピーして投稿画面を開きます。⌘Vで貼り付けて投稿してください")
                 }
+                Text("閉じた後もメニューから編集できます")
+                    .font(.caption).foregroundStyle(OneClipSecondary())
             }
         }
         .onHover(perform: hoverChanged)
