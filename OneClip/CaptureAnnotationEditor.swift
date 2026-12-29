@@ -39,18 +39,19 @@ struct CaptureAnnotationEditorView: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     var body: some View {
+        let preview = controller.commentPreview
         VStack(spacing: 0) {
             toolbar
             Divider()
-            workspace
+            workspace(preview)
             Divider()
-            footer
+            footer(preview)
         }
         .frame(minWidth: 740, minHeight: 480)
         .disabled(controller.interactionBlocked())
         .oneClipGround()
-        .onChange(of: controller.pendingCommentPoint) { _, point in
-            if point != nil { commentFocused = true }
+        .onChange(of: controller.commentFocusRequest) { _, _ in
+            commentFocused = canEditComment
         }
         .onChange(of: controller.isOpen) { _, open in
             if !open { commentFocused = false }
@@ -172,7 +173,8 @@ struct CaptureAnnotationEditorView: View {
 
     private func cropButton(_ item: EditorTool.Item, number: Int) -> some View {
         Button {
-            controller.beginCrop(); commentFocused = false
+            controller.beginCrop()
+            if controller.isCropping { commentFocused = false }
         } label: {
             toolLabel(item.title, symbol: item.symbol, selected: controller.isCropping)
         }
@@ -185,7 +187,7 @@ struct CaptureAnnotationEditorView: View {
     private func toolButton(_ kind: CaptureAnnotation.Kind?, title: String, symbol: String, number: Int) -> some View {
         Button {
             controller.selectTool(kind)
-            if kind != .comment {
+            if kind != .comment, controller.tool == kind, !controller.hasDraftChanges {
                 commentFocused = false
                 controller.requestCanvasFocus()
             }
@@ -198,11 +200,11 @@ struct CaptureAnnotationEditorView: View {
         .accessibilityHint(number <= 9 ? "数字キーの\(number)でも選べます" : "")
     }
 
-    private var workspace: some View {
+    private func workspace(_ preview: CaptureAnnotationController.CommentPreview) -> some View {
         HStack(alignment: .top, spacing: 0) {
             ZStack {
                 if controller.image != nil {
-                    CaptureAnnotationCanvas(controller: controller, zoomPercent: zoomPercent,
+                    CaptureAnnotationCanvas(controller: controller, notes: preview.notes, zoomPercent: zoomPercent,
                                             onFitPercent: { fitPercent = $0 })
                 } else {
                     VStack(spacing: 12) {
@@ -214,7 +216,7 @@ struct CaptureAnnotationEditorView: View {
             }
             .frame(minWidth: 320, maxWidth: .infinity, maxHeight: .infinity)
             Divider()
-            inspector.frame(width: 224).padding(12)
+            inspector(preview).frame(width: 224).padding(12)
         }
     }
 
@@ -222,14 +224,9 @@ struct CaptureAnnotationEditorView: View {
         controller.pendingCommentPoint != nil || controller.selectedAnnotation?.kind == .comment
     }
 
-    private var commentApplyDisabled: Bool {
-        !canEditComment || controller.isWorking
-            || controller.commentDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
-    }
-
-    private var inspector: some View {
+    private func inspector(_ preview: CaptureAnnotationController.CommentPreview) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 12) {
+            VStack(alignment: .leading, spacing: canEditComment ? 8 : 12) {
                 if !controller.isCropping, controller.image != nil {
                     HStack {
                         Text(colorTarget).font(.callout.weight(.medium))
@@ -242,12 +239,17 @@ struct CaptureAnnotationEditorView: View {
                 if canEditComment {
                     VStack(alignment: .leading, spacing: 6) {
                         Label(controller.pendingCommentPoint == nil ? "コメントを編集" : "コメントを追加", systemImage: "text.bubble").font(.headline)
-                        Text(commentHelp).font(.callout).foregroundStyle(OneClipSecondary())
-                            .fixedSize(horizontal: false, vertical: true)
+                        if let error = preview.error {
+                            Label(error, systemImage: "exclamationmark.triangle")
+                                .font(.callout).fixedSize(horizontal: false, vertical: true)
+                        } else {
+                            Text(commentHelp).font(.callout).foregroundStyle(OneClipSecondary())
+                                .fixedSize(horizontal: false, vertical: true)
+                        }
                     }
                     TextEditor(text: $controller.commentDraft)
                         .font(.body).focused($commentFocused)
-                        .frame(minHeight: 76, maxHeight: 136).padding(6)
+                        .frame(height: 76).padding(6)
                         .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                         .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(scheme.yohaku.controlBorder))
                         .disabled(!canEditComment || controller.isWorking)
@@ -257,7 +259,7 @@ struct CaptureAnnotationEditorView: View {
                             commentFocused = false
                         }
                     if controller.pendingCommentPoint != nil || controller.hasDraftChanges {
-                        commentActions
+                        commentActions(disabled: controller.isWorking || preview.error != nil || !controller.hasDraftChanges)
                     }
                 }
                 if controller.isCropping {
@@ -293,8 +295,8 @@ struct CaptureAnnotationEditorView: View {
                 }
                 if let image = controller.image, !controller.isCropping {
                     if !controller.annotations.isEmpty && !controller.hasUntouchedPlacement { keyboardActions }
-                    if controller.crop != nil { cropAppliedPanel }
-                    if !canEditComment || controller.crop != nil {
+                    if !canEditComment {
+                        if controller.crop != nil { cropAppliedPanel }
                         Text(sizeText(image))
                             .font(.caption.monospacedDigit()).foregroundStyle(OneClipSecondary())
                     }
@@ -313,7 +315,7 @@ struct CaptureAnnotationEditorView: View {
         return "次の注釈の色"
     }
 
-    private var commentActions: some View {
+    private func commentActions(disabled: Bool) -> some View {
         VStack(alignment: .leading, spacing: 8) {
             Button { controller.applyComment() } label: {
                 HStack(spacing: 8) {
@@ -331,18 +333,18 @@ struct CaptureAnnotationEditorView: View {
                 .controlSize(.large)
                 .keyboardShortcut(.return, modifiers: .control)
                 .help("コメントを適用（⌘Return または ⌃Return）")
-                .disabled(commentApplyDisabled)
+                .disabled(disabled)
                 .background {
                     Button("") { controller.applyComment() }
                         .keyboardShortcut(.return, modifiers: .command)
-                        .disabled(commentApplyDisabled)
+                        .disabled(disabled)
                         .opacity(0).frame(width: 0, height: 0)
                         .accessibilityHidden(true)
                 }
-            Button("適用して次を追加", systemImage: "plus.bubble") { controller.applyComment(addAnother: true) }
-                .controlSize(.large)
-                .help("コメントを適用し、続けて次の吹き出しを置きます")
-                .disabled(commentApplyDisabled)
+            if !disabled {
+                Button("適用して次を追加", systemImage: "plus.bubble") { controller.applyComment(addAnother: true) }
+                    .help("コメントを適用し、続けて次の吹き出しを置きます")
+            }
             Button("入力を取り消す") {
                 controller.cancelEditing()
                 commentFocused = false
@@ -412,10 +414,10 @@ struct CaptureAnnotationEditorView: View {
 
     private var commentHelp: String {
         if controller.pendingCommentPoint != nil {
-            return "画像の丸印が吹き出しの先です。指したい場所をクリックできます。"
+            return controller.hasDraftChanges ? "プレビュー中。画像をクリックして指す位置を変えられます。" : "ここに入力すると画像に吹き出しが表示されます。"
         }
-        if controller.hasDraftChanges { return "適用すると画像の文字が変わります。" }
-        return "下の文を直接編集できます。画像の丸印をドラッグすると指す位置が変わります。"
+        if controller.hasDraftChanges { return "変更をプレビュー中です。適用すると確定します。" }
+        return "吹き出しをダブルクリックで本文を編集。丸印をドラッグで移動。"
     }
 
     private var toolTitle: String {
@@ -456,8 +458,16 @@ struct CaptureAnnotationEditorView: View {
                              userInfo: [.announcement: text, .priority: NSAccessibilityPriorityLevel.high.rawValue])
     }
 
-    private var footer: some View {
-        HStack(spacing: 16) {
+    private func footer(_ preview: CaptureAnnotationController.CommentPreview) -> some View {
+        let active = controller.pendingCommentPoint != nil
+            ? (controller.hasDraftChanges && preview.error == nil ? preview.notes.last : nil)
+            : preview.notes.first { $0.id == controller.selectedID }
+        let clipped = active.map(controller.extendsBeyondCrop) ?? false
+        let warning = "注釈のうち暗い部分は保存されません。"
+        let message = clipped && controller.canExport
+            ? (controller.statusText.isEmpty ? warning : controller.editorMessage + " " + warning)
+            : controller.editorMessage
+        return HStack(spacing: 16) {
             Picker("表示倍率", selection: $zoomPercent) {
                 Text(fitPercent.map { "全体（\($0)%）" } ?? "全体").tag(Int?.none)
                 Divider()
@@ -467,14 +477,14 @@ struct CaptureAnnotationEditorView: View {
             .help("100%は画像1pxを画面1pxで表示します。保存・コピーする画素数は変わりません。")
             .disabled(controller.image == nil || controller.isWorking)
             VStack(alignment: .leading, spacing: 3) {
-                Text(controller.editorMessage).font(.callout).fixedSize(horizontal: false, vertical: true)
-                    .onChange(of: controller.editorMessage) { _, text in Self.announce(text) }
+                Text(message).font(.callout).fixedSize(horizontal: false, vertical: true)
+                    .onChange(of: message) { _, text in Self.announce(text) }
             }
             .frame(maxWidth: .infinity, alignment: .leading)
             if controller.isWorking { ProgressView().controlSize(.small) }
             Button("閉じる") { _ = controller.requestClose() }.disabled(controller.isWorking || controller.isCropping)
             Button("保存してコピー", systemImage: "doc.on.doc") { controller.saveAndCopy() }
-                .buttonStyle(OneClipPrimary()).oneClipActions().disabled(!controller.canExport || controller.isWorking)
+                .buttonStyle(OneClipPrimary()).oneClipActions().disabled(!controller.canExport || controller.isWorking || preview.error != nil)
                 .keyboardShortcut("s", modifiers: .command)
                 .help("注釈を焼き込んだPNGを別に保存してコピーします（⌘S）。原本は残ります。")
         }
@@ -485,6 +495,7 @@ struct CaptureAnnotationEditorView: View {
 @MainActor
 private struct CaptureAnnotationCanvas: NSViewRepresentable {
     @ObservedObject var controller: CaptureAnnotationController
+    let notes: [CaptureAnnotation]
     let zoomPercent: Int?
     let onFitPercent: (Int) -> Void
 
@@ -528,7 +539,7 @@ private struct CaptureAnnotationCanvas: NSViewRepresentable {
             scroll.layoutSubtreeIfNeeded()
         }
         let renderState = AnnotationCanvasView.RenderState(
-            imageID: currentImageID, zoomPercent: zoomPercent, annotations: controller.annotations,
+            imageID: currentImageID, zoomPercent: zoomPercent, annotations: notes,
             selectedID: controller.selectedID, pendingCommentPoint: controller.pendingCommentPoint,
             isCropping: controller.isCropping, crop: controller.crop, cropDraft: controller.cropDraft,
             isOpen: controller.isOpen, isWorking: controller.isWorking
@@ -716,8 +727,10 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         context.interpolationQuality = zoom * (window?.backingScaleFactor ?? 1) >= 0.999 ? .none : .high
         context.draw(image, in: CGRect(origin: .zero, size: imageSize))
         context.restoreGState()
-        let blurred = cachedBlurredBackdrop(for: image, annotations: controller.annotations)
-        try? CaptureAnnotationRenderer.draw(controller.annotations, in: context, imageSize: imageSize,
+        let notes = lastRenderState?.imageID == ObjectIdentifier(image)
+            ? (lastRenderState?.annotations ?? controller.annotations) : controller.annotations
+        let blurred = cachedBlurredBackdrop(for: image, annotations: notes)
+        try? CaptureAnnotationRenderer.draw(notes, in: context, imageSize: imageSize,
                                               backdrop: image, blurredBackdrop: blurred)
         controller.recordImageDraw()
         drawCrop(controller, in: context, imageSize: imageSize)
@@ -725,7 +738,7 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
         context.setStrokeColor(NSColor.controlAccentColor.cgColor)
         context.setLineWidth(1.5 / zoom)
         context.setLineDash(phase: 0, lengths: [5 / zoom, 3 / zoom])
-        if let selected = controller.selectedAnnotation,
+        if let selected = notes.first(where: { $0.id == controller.selectedID }),
            let rect = try? CaptureAnnotationRenderer.bounds(for: selected, imageSize: imageSize) {
             context.stroke(rect.insetBy(dx: -3 / zoom, dy: -3 / zoom))
             if selected.kind == .comment {
@@ -910,10 +923,16 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation {
     override func mouseDown(with event: NSEvent) {
         guard let controller, controller.isOpen, !controller.isWorking,
               let point = normalizedPoint(event, clamped: false) else { return }
+        if let input = window?.firstResponder as? NSTextView, input.hasMarkedText() { return }
         window?.makeFirstResponder(self)
         if controller.isCropping, let imageSize {
             cropMouseDown(controller, point, imageSize)
             needsDisplay = true
+            return
+        }
+        if event.clickCount == 2, controller.tool == nil,
+           controller.select(at: point), controller.selectedAnnotation?.kind == .comment {
+            controller.focusSelectedComment()
             return
         }
         gestureStart = point

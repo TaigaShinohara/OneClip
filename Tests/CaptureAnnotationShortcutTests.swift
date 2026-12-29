@@ -102,10 +102,29 @@ final class ShortcutProbeDelegate: NSObject, NSApplicationDelegate {
         c.selectTool(.comment)
         await pump(0.3)
         report("触らずコメントへ移ると四角は消えてコメント位置を置く", c.annotations.isEmpty && c.pendingCommentPoint != nil)
+        guard let canvas = window.contentView.flatMap({ find($0) { String(describing: type(of: $0)).contains("AnnotationCanvasView") } }) else {
+            print("ERROR missing canvas"); return true
+        }
+        func clickCenter(count: Int) async {
+            let location = canvas.convert(NSPoint(x: canvas.bounds.midX, y: canvas.bounds.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 1, clickCount: count, pressure: 1) else { failed = true; return }
+                if type == .leftMouseDown { canvas.mouseDown(with: event) } else { canvas.mouseUp(with: event) }
+            }
+            await pump(0.3)
+        }
         c.commentDraft = "架空のコメント"
+        await clickCenter(count: 1)
+        report("同じ位置でも本文へ戻る", window.firstResponder is NSTextView && c.commentDraft == "架空のコメント" && c.annotations.isEmpty)
         await pump(0.3)
         await key(window, "\r", 36, ctrl)
         report("⌃↩ コメントを適用", c.annotations.count == 1)
+        let applied = c.annotations
+        await clickCenter(count: 2)
+        report("吹き出しのダブルクリックで本文に戻る", window.firstResponder is NSTextView && c.annotations == applied)
+        c.requestCanvasFocus()
 
         c.selectTool(nil)
         await pump(0.3)

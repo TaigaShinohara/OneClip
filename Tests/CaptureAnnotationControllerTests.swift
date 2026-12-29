@@ -141,6 +141,8 @@ struct CaptureAnnotationControllerTests {
         print("PASS ANNOTATION-DOC-22 crop applies, cancels and undoes; exported PNG is the cut-out with annotations in place")
         try await testFinishedDocument(root)
         print("PASS ANNOTATION-DOC-23 a saved and copied document steps aside for the next capture and stays re-editable")
+        try await testLiveDraft(root)
+        try await testCroppedPlacement(root)
         try await testTextFirstComment(root)
         print("PASS ANNOTATION-DOC-24 text typed before choosing a place moves to the clicked place as one bubble")
         print("PASS 24 annotation controller groups; injected clipboard and synthetic files only")
@@ -423,6 +425,75 @@ struct CaptureAnnotationControllerTests {
         h.controller.releaseFinishedDocument()
         try expect(!h.controller.isOpen && h.controller.image == nil, "A finished image was retained during the next capture")
     }
+    static func testLiveDraft(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "live-draft")
+        try await h.load()
+        let c = h.controller
+        c.selectTool(.comment)
+        c.commentDraft = "一行目\n二行目"
+        let first = c.commentPreview.notes.first
+        let target = CGPoint(x: 0.3, y: 0.7)
+        for _ in 0..<3 { c.gesture(from: target, to: target) }
+        let draft = c.commentPreview.notes
+        try expect(draft.count == 1 && draft.first?.id == first?.id && draft.first?.start == target
+                   && c.annotations.isEmpty && !c.canUndo, "Repositioning committed or duplicated a draft")
+        c.applyComment()
+        try expect(c.annotations == draft, "Preview differed from applied comment")
+        c.commentDraft = "修正"
+        try expect(c.commentPreview.notes.first?.text == "修正" && c.annotations == draft, "Preview mutated history")
+        c.commentDraft = String(repeating: "あ", count: 501)
+        c.saveAndCopy()
+        try expect(c.commentPreview.error != nil && c.annotations == draft && h.clipboard.calls == 0, "Invalid draft exported")
+        c.cancelEditing()
+        try expect(c.commentPreview.notes == draft && c.commentPreview.error == nil, "Cancel failed to restore original")
+        c.undo()
+        try expect(c.annotations.isEmpty, "A draft produced more than one undo step")
+        c.invalidate()
+    }
+
+    static func testCroppedPlacement(_ root: URL) async throws {
+        let h = try Harness(root: root, name: "crop-placement")
+        try await h.load()
+        let c = h.controller
+        c.beginCrop()
+        c.updateCropDraft(CGRect(x: 0.6, y: 0.7, width: 0.38, height: 0.28))
+        c.applyCrop()
+        for tool in [CaptureAnnotation.Kind.rectangle, .number, .number] {
+            c.selectTool(tool)
+            guard let note = c.selectedAnnotation else { throw Failure(description: "No placement") }
+            try expect(!c.extendsBeyondCrop(note), "Automatic placement clipped")
+            c.keepPlacement()
+        }
+        c.selectTool(.comment)
+        let point = CGPoint(x: 0.62, y: 0.73)
+        c.gesture(from: point, to: point)
+        c.commentDraft = "確認"
+        let draft = c.commentPreview.notes
+        try expect(draft.count == 4 && !c.extendsBeyondCrop(draft[3]) && draft[3].start == point, "Bubble cut off or target moved")
+        c.applyComment()
+        try expect(c.annotations == draft, "Applied placement diverged from preview")
+        c.selectTool(.comment)
+        c.commentDraft = "このコメントは切り抜きより長い文章です"
+        let wrapped = c.commentPreview.notes
+        try expect(wrapped.count == 5 && wrapped[4].commentWidth != nil && !c.extendsBeyondCrop(wrapped[4]), "No crop wrapping")
+        c.applyComment()
+        c.undo()
+        c.redo()
+        try expect(c.annotations == wrapped, "History lost wrapping")
+        c.saveAndCopy()
+        await c.waitForWorker()
+        try expect(h.clipboard.accepted.count == 1, "Wrapped note export failed")
+        c.beginCrop()
+        c.updateCropDraft(CGRect(x: 0.8, y: 0.8, width: 0.01, height: 0.02))
+        c.applyCrop()
+        c.selectTool(.number)
+        try expect(c.annotations == wrapped && !c.hasUntouchedPlacement && !c.statusText.isEmpty, "Tiny crop silently cut off a number")
+        c.selectTool(.comment)
+        c.commentDraft = "長い注釈"
+        try expect(c.commentPreview.notes.last.map(c.extendsBeyondCrop) == true, "No warning for clipped draft")
+        c.invalidate()
+    }
+
     static func testTextFirstComment(_ root: URL) async throws {
         let h = try Harness(root: root, name: "text-first")
         try await h.load()
