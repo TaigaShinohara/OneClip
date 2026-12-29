@@ -64,6 +64,7 @@ extension NativeCaptureInterface {
 
     func restorePermissionFrame() {
         permissionWindow?.level = .normal
+        permissionWindow?.collectionBehavior.remove(.moveToActiveSpace)
         guard let frame = permissionFrameBeforePrompt else { return }
         permissionFrameBeforePrompt = nil
         permissionWindow?.setFrame(frame, display: false)
@@ -270,7 +271,7 @@ private struct PermissionAppIcon: NSViewRepresentable {
         view.image = NSWorkspace.shared.icon(forFile: url.path)
         view.imageScaling = .scaleProportionallyUpOrDown
         view.rejected = rejected
-        view.setAccessibilityLabel("OneClip アプリを画面収録の一覧へドラッグ")
+        view.setAccessibilityLabel("OneClip を「＋」で開いた画面へドラッグ")
     }
 
     final class AppDragView: NSImageView, NSDraggingSource {
@@ -299,37 +300,96 @@ private struct PermissionAppIcon: NSViewRepresentable {
     }
 }
 
+/// Use only the visible System Settings window geometry. No titles, screenshots or AX permission.
+enum SettingsGuideLayout {
+    static func frame(size: CGSize, beside target: CGRect, visible: CGRect) -> CGRect {
+        let left = target.minX - 12 - size.width
+        let right = target.maxX + 12
+        let fitsLeft = left >= visible.minX
+        let fitsRight = right + size.width <= visible.maxX
+        // If neither side fits, cover the sidebar rather than the list and its add button.
+        let x = fitsLeft ? left : fitsRight ? right : visible.minX + 8
+        let y = max(visible.minY, min(target.midY - size.height / 2, visible.maxY - size.height))
+        return CGRect(origin: CGPoint(x: x, y: y), size: size).integral
+    }
+
+    @MainActor static func settingsFrame() -> CGRect? {
+        guard let app = NSWorkspace.shared.frontmostApplication,
+              app.bundleIdentifier == "com.apple.systempreferences",
+              let top = NSScreen.screens.first?.frame.maxY,
+              let windows = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements],
+                                                       kCGNullWindowID) as? [[String: Any]] else { return nil }
+        for row in windows {
+            guard row[kCGWindowOwnerPID as String] as? Int == Int(app.processIdentifier),
+                  let layer = row[kCGWindowLayer as String] as? Int,
+                  layer == NSWindow.Level.normal.rawValue || layer == NSWindow.Level.modalPanel.rawValue,
+                  let bounds = row[kCGWindowBounds as String] as? NSDictionary,
+                  let rect = CGRect(dictionaryRepresentation: bounds),
+                  rect.width >= 400, rect.height >= 280 else { continue }
+            return CGRect(x: rect.minX, y: top - rect.maxY, width: rect.width, height: rect.height)
+        }
+        return nil
+    }
+}
+
 struct PermissionSettingsGuide: View {
     let failed: Bool
     let back: () -> Void
     let check: () -> Void
     let rejected: () -> Void
     let relaunch: () -> Void
+    let toggleHelp: () -> Void
+    var pointsLeft = false
     var appURL: URL = Bundle.main.bundleURL
+    @Environment(\.colorScheme) private var scheme
 
-    static func dragItem(for url: URL) -> NSURL { url as NSURL }
+    static func dragItem(for url: URL) -> NSPasteboardItem {
+        let item = NSPasteboardItem()
+        item.setString(url.absoluteString, forType: .fileURL)
+        item.setString(url.path, forType: .string)
+        return item
+    }
 
     var body: some View {
-        VStack(spacing: 12) {
-            Text("「画面収録」の一覧に OneClip はありますか？")
+        VStack(spacing: 14) {
+            Label("一覧にあれば OneClip をオン", systemImage: "switch.2")
                 .font(.headline).accessibilityAddTraits(.isHeader)
-            HStack(spacing: 12) {
-                PermissionAppIcon(url: appURL, rejected: rejected)
-                    .frame(width: 72, height: 72)
-                    .help("OneClip を一覧へドラッグ")
-                VStack(alignment: .leading, spacing: 6) {
-                    Label("ある → スイッチをオン", systemImage: "switch.2")
-                    Label("ない → 「＋」で追加", systemImage: "plus.circle")
-                    Text("左のアイコンもドラッグできます。")
-                        .font(.callout).foregroundStyle(OneClipSecondary())
+            VStack(alignment: .leading, spacing: 10) {
+                Text("一覧にないとき").font(.callout).foregroundStyle(OneClipSecondary())
+                Label("画面収録の一覧の下で「＋」を押す", systemImage: "1.circle.fill")
+                HStack(spacing: 12) {
+                    PermissionAppIcon(url: appURL, rejected: rejected)
+                        .frame(width: 72, height: 72)
+                        .padding(4)
+                        .background(scheme.yohaku.ground, in: RoundedRectangle(cornerRadius: 16))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 16)
+                                .stroke(OneClipTone.single.color(for: scheme), style: StrokeStyle(lineWidth: 1.5, dash: [4, 4]))
+                                .allowsHitTesting(false)
+                        }
+                        .help("「＋」で開いたファイル選択画面へドラッグ")
+                    VStack(alignment: .leading, spacing: 5) {
+                        Label("開いた画面へ", systemImage: "2.circle.fill")
+                        Text("アイコンをドラッグ").font(.headline)
+                        Image(systemName: pointsLeft ? "arrow.left" : "arrow.right").font(.title2)
+                            .foregroundStyle(OneClipTone.single.color(for: scheme)).accessibilityHidden(true)
+                    }
                 }
+                Label("「追加」を押してオンにする", systemImage: "3.circle.fill")
             }
-            Button("このOneClipをFinderで表示", systemImage: "folder") {
-                NSWorkspace.shared.activateFileViewerSelecting([appURL])
+            .oneClipCard()
+            HStack {
+                Button("Finderで表示", systemImage: "folder") {
+                    NSWorkspace.shared.activateFileViewerSelecting([appURL])
+                }
+                Spacer()
+                Button(failed ? "手順に戻る" : "追加できないとき", action: toggleHelp)
             }
-            .buttonStyle(.link)
-            Label("「終了して再度開く」と出たら、そのまま押します。続きから始まります。", systemImage: "arrow.clockwise")
-                .font(.callout).fixedSize(horizontal: false, vertical: true)
+            .font(.callout).buttonStyle(.link)
+            if !failed {
+                Label("「終了して再度開く」と出たら、そのまま押します。続きから始まります。", systemImage: "arrow.clockwise")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
             if failed {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("追加できない・オンでも進めない場合").font(.headline)
@@ -340,9 +400,6 @@ struct PermissionSettingsGuide: View {
                 }
                 .font(.callout).fixedSize(horizontal: false, vertical: true)
                 .oneClipCard()
-            } else {
-                Button("オンでも進めない・追加できない", action: rejected)
-                    .buttonStyle(.link).font(.callout)
             }
             HStack {
                 Button("戻る", action: back).keyboardShortcut(.cancelAction)
@@ -374,6 +431,7 @@ private struct CapturePermissionContent: View {
     @State private var waitingForPrompt = false
     @State private var requestSent = false
     @State private var showingSettingsGuide = false
+    @State private var pointsLeft = false
 
     private var step: CapturePermissionStep {
         CapturePermissionStep(status: status, openedSettings: openedSettings, verificationFailed: relaunchFailed)
@@ -391,7 +449,9 @@ private struct CapturePermissionContent: View {
         Group {
             if showingSettingsGuide {
                 PermissionSettingsGuide(failed: verificationFailed, back: dismissSettingsGuide, check: check,
-                                        rejected: { verificationFailed = true }, relaunch: relaunch)
+                                        rejected: { verificationFailed = true },
+                                        relaunch: relaunch, toggleHelp: { verificationFailed.toggle() },
+                                        pointsLeft: pointsLeft)
                     .onExitCommand(perform: dismissSettingsGuide)
                     .task(id: verificationFailed) { await positionSettingsGuide() }
             } else if waitingForPrompt {
@@ -633,6 +693,17 @@ private struct CapturePermissionContent: View {
         window.setFrame(PermissionPromptGuide.frame(size: window.frame.size, visible: screen.visibleFrame),
                         display: true)
         window.level = .floating
+        window.collectionBehavior.insert(.moveToActiveSpace)
+        while !Task.isCancelled && showingSettingsGuide && window.isVisible {
+            if NSEvent.pressedMouseButtons == 0, let target = SettingsGuideLayout.settingsFrame(),
+               let screen = NSScreen.screens.first(where: { $0.frame.contains(CGPoint(x: target.midX, y: target.midY)) }) {
+                let frame = SettingsGuideLayout.frame(size: window.frame.size, beside: target, visible: screen.visibleFrame)
+                if pointsLeft != (frame.midX > target.midX) { pointsLeft = frame.midX > target.midX }
+                if !window.isOnActiveSpace { window.orderFrontRegardless() }
+                if window.frame != frame { window.setFrame(frame, display: true) }
+            }
+            do { try await Task.sleep(for: .milliseconds(400)) } catch { return }
+        }
     }
 
     private func dismissSettingsGuide() {

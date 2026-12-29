@@ -604,6 +604,22 @@ struct SingleCaptureCoordinatorTests {
         let board = NSPasteboard.withUniqueName()
         defer { board.releaseGlobally() }
         let item = PermissionSettingsGuide.dragItem(for: application)
+        try expect(item.string(forType: .string) == application.path, "Offer the path alongside the file URL")
+        let size = CGSize(width: 348, height: 340)
+        for offset in [0.0, -1440.0] {
+            let screen = CGRect(x: offset, y: 40, width: 1440, height: 810)
+            for x in [20.0, 560.0] {
+                let settings = CGRect(x: offset + x, y: 50, width: 750, height: 780)
+                let guide = SettingsGuideLayout.frame(size: size, beside: settings, visible: screen)
+                try expect(screen.contains(guide) && !guide.intersects(settings),
+                           "Guide should fit beside Settings on either display")
+            }
+        }
+        let compact = CGRect(x: 0, y: 40, width: 1024, height: 600)
+        let chooser = CGRect(x: 72, y: 116, width: 880, height: 448)
+        let fallback = SettingsGuideLayout.frame(size: size, beside: chooser, visible: compact)
+        try expect(compact.contains(fallback) && fallback.maxX < chooser.midX,
+                   "On a narrow screen keep the right half of the file chooser available")
         try expect(board.writeObjects([item]), "File drag must have a native pasteboard writer")
         let urls = board.readObjects(forClasses: [NSURL.self], options: [.urlReadingFileURLsOnly: true]) as? [URL]
         try expect(board.types?.contains(.fileURL) == true && urls == [application],
