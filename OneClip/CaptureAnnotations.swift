@@ -360,7 +360,7 @@ enum CaptureAnnotationRenderer {
             switch annotation.kind {
             case .comment:
                 let layout = try commentLayout(annotation, size: imageSize)
-                let bubble = createBubblePath(rect: layout.rect, tailTip: layout.tailTip)
+                let bubble = createBubblePath(rect: layout.rect, tailTip: layout.visibleTip)
                 drawFrostedGlass(bubble, backdrop: backdrop, blurredBackdrop: blurredBackdrop,
                                  imageSize: imageSize, context: context)
                 context.setStrokeColor(annotation.color.contrastColor)
@@ -543,12 +543,36 @@ enum CaptureAnnotationRenderer {
                                 tolerance: CGFloat) throws -> Bool {
         try validateAnnotation(annotation); try validateSize(imageSize)
         let layout = try commentLayout(annotation, size: imageSize)
-        let path = createBubblePath(rect: layout.rect, tailTip: layout.tailTip)
+        let path = createBubblePath(rect: layout.rect, tailTip: layout.visibleTip)
         return path.contains(pixel) || path.copy(strokingWithWidth: tolerance * 2, lineCap: .round,
                                                  lineJoin: .round, miterLimit: 10).contains(pixel)
     }
 
-    private struct CommentLayout { let rect: CGRect; let textRect: CGRect; let tailTip: CGPoint; let frame: CTFrame }
+    // 指定座標は保持し、線だけを少し手前で止めて対象の文字を覆いにくくする。
+    static func visibleCommentTip(rect: CGRect, target: CGPoint, clearance: CGFloat = 20) -> CGPoint {
+        let dx = clamp(target.x, rect.minX, rect.maxX) - target.x
+        let dy = clamp(target.y, rect.minY, rect.maxY) - target.y
+        let distance = hypot(dx, dy)
+        guard distance > 8 else { return target }
+        let fraction = min(0.5, clearance / distance)
+        return CGPoint(x: target.x + dx * fraction, y: target.y + dy * fraction)
+    }
+
+    static func commentSelection(_ note: CaptureAnnotation, imageSize: CGSize) throws -> (body: CGRect, handle: CGPoint) {
+        try validateAnnotation(note); try validateSize(imageSize)
+        let layout = try commentLayout(note, size: imageSize)
+        // 縮小表示でも丸印が対象の文字にかからないよう、線の内側に置く。
+        let handle = visibleCommentTip(rect: layout.rect, target: layout.visibleTip, clearance: 10)
+        return (layout.rect, handle)
+    }
+
+    private struct CommentLayout {
+        let rect: CGRect
+        let textRect: CGRect
+        let tailTip: CGPoint
+        let frame: CTFrame
+        var visibleTip: CGPoint { CaptureAnnotationRenderer.visibleCommentTip(rect: rect, target: tailTip) }
+    }
     private static func commentLayout(_ annotation: CaptureAnnotation, size: CGSize) throws -> CommentLayout {
         let text = annotation.text.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { throw CaptureAnnotationError.emptyComment }
@@ -578,11 +602,11 @@ enum CaptureAnnotationRenderer {
             let width = min(widthLimit, max(fontSize * 2, ceil(suggested.width) + 2) + padding * 2)
 
             if abs(annotation.start.x - annotation.end.x) < 0.001 && abs(annotation.start.y - annotation.end.y) < 0.001 {
-                let preferredY = tailTip.y - height - 24
-                if preferredY >= margin {
-                    bodyAnchor.y = preferredY
+                let preferredY = tailTip.y - height - 44
+                if tailTip.y - height - 24 >= margin {
+                    bodyAnchor.y = max(margin, preferredY)
                 } else {
-                    bodyAnchor.y = min(size.height - margin - height, tailTip.y + 24)
+                    bodyAnchor.y = min(size.height - margin - height, tailTip.y + 44)
                 }
                 bodyAnchor.x = clamp(tailTip.x - width / 2, margin, size.width - margin - width)
             }

@@ -196,7 +196,14 @@ struct CaptureAnnotationControllerTests {
         h.controller.applyComment(addAnother: true)
         try expect(h.controller.tool == .comment && h.controller.selectedAnnotation == nil
                    && h.controller.commentDraft.isEmpty, "Add-another did not keep the comment tool ready")
-        h.draft("二つ目", at: CGPoint(x: 0.6, y: 0.6))
+        let first = h.controller.annotations
+        h.controller.placeComment(at: .bottomRight)
+        try expect(h.controller.commentPosition == .bottomRight && h.controller.commentDraft.isEmpty,
+                   "Next comment cannot start from the position menu")
+        h.controller.commentDraft = "二つ目"
+        h.controller.placeComment(at: .topRight)
+        try expect(h.controller.annotations == first && h.controller.commentDraft == "二つ目" &&
+                   h.controller.commentPosition == .topRight, "Repositioning changed the previous comment")
         h.controller.applyComment(addAnother: true)
         try expect(h.controller.annotations.count == 2 && h.controller.tool == .comment, "Add-another lost a bubble")
     }

@@ -129,6 +129,41 @@ final class ShortcutProbeDelegate: NSObject, NSApplicationDelegate {
         let applied = c.annotations
         await key(window, "\u{F703}", 124, [.control, .option])
         report("VoiceOverの移動キーで注釈を動かさない", c.annotations == applied)
+        let pixels = CGSize(width: 1000, height: 600)
+        guard let initial = applied.first else { return true }
+        let selection = try CaptureAnnotationRenderer.commentSelection(initial, imageSize: pixels)
+        let scale = min(1 / window.backingScaleFactor, (canvas.bounds.width - 48) / pixels.width,
+                        (canvas.bounds.height - 48) / pixels.height)
+        func drag(_ pixel: CGPoint) async {
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseDragged, .leftMouseUp] {
+                let x = canvas.bounds.midX + (pixel.x - pixels.width / 2) * scale + (type == .leftMouseDown ? 0 : 16)
+                let y = canvas.bounds.midY + (pixel.y - pixels.height / 2) * scale
+                let location = canvas.convert(NSPoint(x: x, y: y), to: nil)
+                guard let event = NSEvent.mouseEvent(with: type, location: location, modifierFlags: [],
+                    timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: window.windowNumber, context: nil,
+                    eventNumber: 1, clickCount: 1, pressure: 1) else { failed = true; return }
+                switch type {
+                case .leftMouseDown: canvas.mouseDown(with: event)
+                case .leftMouseDragged: canvas.mouseDragged(with: event)
+                default: canvas.mouseUp(with: event)
+                }
+            }
+            await pump(0.2)
+        }
+        await drag(CGPoint(x: selection.body.midX, y: selection.body.maxY - 4))
+        report("本文の下端をつかむと吹き出し全体が移動", c.annotations.first?.end.x != initial.end.x &&
+               c.annotations.first?.start == c.annotations.first?.end)
+        c.undo()
+        c.selectAdjacent(1)
+        await pump(0.2)
+        await drag(selection.handle)
+        report("丸印をドラッグすると離した位置を指し本体は動かない",
+               abs((c.annotations.first?.start.x ?? 0) * pixels.width - selection.handle.x - 16 / scale) < 2 &&
+               abs((c.annotations.first?.start.y ?? 0) * pixels.height - selection.handle.y) < 2 &&
+               abs((c.annotations.first?.end.x ?? 0) * pixels.width - selection.body.minX) < 1)
+        c.undo()
+        c.selectAdjacent(1)
+        await pump(0.2)
         await clickCenter(count: 2)
         guard let input = window.firstResponder as? NSTextView, input.isDescendant(of: canvas) else {
             print("ERROR inline editor missing"); return true

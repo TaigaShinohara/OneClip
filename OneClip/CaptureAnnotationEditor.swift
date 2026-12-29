@@ -261,21 +261,7 @@ struct CaptureAnnotationEditorView: View {
                         }
                     }
                     if controller.pendingCommentPoint != nil {
-                        Picker("指す位置", selection: Binding(
-                            get: { controller.commentPosition },
-                            set: { if let position = $0 { controller.placeComment(at: position) } }
-                        )) {
-                            if controller.commentPosition == nil {
-                                Text(controller.commentPositionName).tag(CaptureAnnotationController.CommentPosition?.none)
-                                Divider()
-                            }
-                            ForEach(CaptureAnnotationController.CommentPosition.allCases, id: \.self) { position in
-                                Text(position.title).tag(Optional(position))
-                            }
-                        }
-                        .pickerStyle(.menu)
-                        .disabled(controller.isWorking)
-                        .accessibilityHint("選んだ場所に吹き出しの先端を移します。")
+                        positionPicker
                     }
                     if !controller.editingOnCanvas {
                         TextEditor(text: $controller.commentDraft)
@@ -284,6 +270,13 @@ struct CaptureAnnotationEditorView: View {
                             .frame(height: controller.pendingCommentPoint == nil ? 76 : 62).padding(6)
                             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(scheme.yohaku.controlBorder))
+                            .overlay(alignment: .topLeading) {
+                                if controller.commentDraft.isEmpty {
+                                    Text("コメントを入力").font(.body).foregroundStyle(OneClipSecondary())
+                                        .padding(.leading, 12).padding(.top, 6)
+                                        .allowsHitTesting(false).accessibilityHidden(true)
+                                }
+                            }
                             .disabled(!canEditComment || controller.isWorking)
                             .accessibilityLabel(controller.pendingCommentPoint == nil ? "画像に付けるコメント"
                                 : "画像に付けるコメント。指す位置は" + controller.commentPositionName + "です。")
@@ -334,6 +327,7 @@ struct CaptureAnnotationEditorView: View {
                 } else if !canEditComment, controller.image != nil {
                     Label(toolTitle, systemImage: "cursorarrow.click").font(.headline)
                     Text(toolHelp).fixedSize(horizontal: false, vertical: true)
+                    if controller.tool == .comment { positionPicker }
                 }
                 if let image = controller.image, !controller.isCropping {
                     if !controller.annotations.isEmpty && !controller.hasUntouchedPlacement &&
@@ -358,6 +352,24 @@ struct CaptureAnnotationEditorView: View {
             return "選択中の色"
         }
         return "次の注釈の色"
+    }
+
+    private var positionPicker: some View {
+        Picker("指す位置", selection: Binding(
+            get: { controller.commentPosition },
+            set: { if let position = $0 { controller.placeComment(at: position) } }
+        )) {
+            if controller.commentPosition == nil {
+                Text(controller.pendingCommentPoint == nil ? "位置を選ぶ" : controller.commentPositionName).tag(CaptureAnnotationController.CommentPosition?.none)
+                Divider()
+            }
+            ForEach(CaptureAnnotationController.CommentPosition.allCases, id: \.self) { position in
+                Text(position.title).tag(Optional(position))
+            }
+        }
+        .pickerStyle(.menu)
+        .disabled(controller.isWorking)
+        .accessibilityHint("選んだ場所に吹き出しの先端を移します。")
     }
 
     private func commentActions(disabled: Bool) -> some View {
@@ -482,7 +494,7 @@ struct CaptureAnnotationEditorView: View {
 
     private var toolHelp: String {
         switch controller.tool {
-        case .comment: return "次に指したい場所をクリックします。"
+        case .comment: return "次の位置を選ぶか、画像をクリックしてください。"
         case .rectangle: return "画像をドラッグして囲みます。"
         case .freehand: return "画像をドラッグして線を描きます。"
         case .number: return "クリックするたびに番号を追加します。"
@@ -719,6 +731,7 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation, NSTextVi
     private var gestureTool: CaptureAnnotation.Kind?
     private var moving = false
     private var movingTail = false
+    private var draggingTail = false
     private var resizingRectAnchor: CGPoint?
     private var freehandPoints: [CGPoint] = []
     private enum CropDrag { case move, edges(left: Bool, right: Bool, top: Bool, bottom: Bool) }
@@ -917,7 +930,9 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation, NSTextVi
             context.translateBy(x: -imageRect.minX, y: -imageRect.minY)
             let tip = CGPoint(x: imageRect.minX + selected.start.x * imageRect.width,
                               y: imageRect.minY + selected.start.y * imageRect.height)
-            context.addPath(CaptureAnnotationRenderer.createBubblePath(rect: scroll.frame.insetBy(dx: -2, dy: -2), tailTip: tip))
+            let body = scroll.frame.insetBy(dx: -2, dy: -2)
+            let visibleTip = CaptureAnnotationRenderer.visibleCommentTip(rect: body, target: tip)
+            context.addPath(CaptureAnnotationRenderer.createBubblePath(rect: body, tailTip: visibleTip))
             context.setFillColor(NSColor.textBackgroundColor.cgColor)
             context.setStrokeColor(selected.color.cgColor)
             context.setLineJoin(.round)
@@ -928,30 +943,35 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation, NSTextVi
         context.setStrokeColor(NSColor.controlAccentColor.cgColor)
         context.setLineWidth(1.5 / zoom)
         context.setLineDash(phase: 0, lengths: [5 / zoom, 3 / zoom])
-        if editorScroll == nil, let selected = notes.first(where: { $0.id == controller.selectedID }),
-           let rect = try? CaptureAnnotationRenderer.bounds(for: selected, imageSize: imageSize) {
-            context.stroke(rect.insetBy(dx: -3 / zoom, dy: -3 / zoom))
-            if selected.kind == .comment {
-                let tail = pixelPoint(selected.start, size: imageSize)
+        if editorScroll == nil, let selected = notes.first(where: { $0.id == controller.selectedID }) {
+            if selected.kind == .comment,
+               let selection = try? CaptureAnnotationRenderer.commentSelection(selected, imageSize: imageSize) {
+                context.stroke(selection.body.insetBy(dx: -3 / zoom, dy: -3 / zoom))
+                let tail = draggingTail ? pixelPoint(selected.start, size: imageSize) : selection.handle
+                let ring = CGRect(x: tail.x - 5 / zoom, y: tail.y - 5 / zoom, width: 10 / zoom, height: 10 / zoom)
                 context.setLineDash(phase: 0, lengths: [])
-                context.setFillColor(NSColor.white.cgColor)
-                context.fillEllipse(in: CGRect(x: tail.x - 6 / zoom, y: tail.y - 6 / zoom, width: 12 / zoom, height: 12 / zoom))
+                context.setStrokeColor(NSColor.white.cgColor)
+                context.setLineWidth(3 / zoom)
+                context.strokeEllipse(in: ring)
                 context.setStrokeColor(NSColor.controlAccentColor.cgColor)
-                context.setLineWidth(2 / zoom)
-                context.strokeEllipse(in: CGRect(x: tail.x - 6 / zoom, y: tail.y - 6 / zoom, width: 12 / zoom, height: 12 / zoom))
-            } else if selected.kind == .rectangle {
-                let r = 4.5 / zoom
-                context.setLineDash(phase: 0, lengths: [])
                 context.setLineWidth(1.5 / zoom)
-                for corner in [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
-                               CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)] {
-                    let handle = CGRect(x: corner.x - r, y: corner.y - r, width: 2 * r, height: 2 * r)
-                    context.setFillColor(NSColor.white.cgColor); context.fill(handle)
-                    context.setStrokeColor(NSColor.controlAccentColor.cgColor); context.stroke(handle)
+                context.strokeEllipse(in: ring)
+            } else if let rect = try? CaptureAnnotationRenderer.bounds(for: selected, imageSize: imageSize) {
+                context.stroke(rect.insetBy(dx: -3 / zoom, dy: -3 / zoom))
+                if selected.kind == .rectangle {
+                    let r = 4.5 / zoom
+                    context.setLineDash(phase: 0, lengths: [])
+                    context.setLineWidth(1.5 / zoom)
+                    for corner in [CGPoint(x: rect.minX, y: rect.minY), CGPoint(x: rect.maxX, y: rect.minY),
+                                   CGPoint(x: rect.minX, y: rect.maxY), CGPoint(x: rect.maxX, y: rect.maxY)] {
+                        let handle = CGRect(x: corner.x - r, y: corner.y - r, width: 2 * r, height: 2 * r)
+                        context.setFillColor(NSColor.white.cgColor); context.fill(handle)
+                        context.setStrokeColor(NSColor.controlAccentColor.cgColor); context.stroke(handle)
+                    }
                 }
             }
         }
-        if let point = controller.pendingCommentPoint {
+        if let point = controller.pendingCommentPoint, notes.count == controller.annotations.count {
             let point = pixelPoint(point, size: imageSize)
             context.setLineDash(phase: 0, lengths: [])
             context.strokeEllipse(in: CGRect(x: point.x - 5 / zoom, y: point.y - 5 / zoom,
@@ -1110,6 +1130,25 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation, NSTextVi
         return nil
     }
 
+    private func beginHandleDrag(_ controller: CaptureAnnotationController, at point: CGPoint) -> Bool {
+        guard let selected = controller.selectedAnnotation, let imageSize else { return false }
+        if selected.kind == .comment {
+            let click = pixelPoint(point, size: imageSize)
+            // 縮小時、丸印の当たり判定よりも本文のドラッグを優先する。
+            guard let selection = try? CaptureAnnotationRenderer.commentSelection(selected, imageSize: imageSize),
+                  !selection.body.contains(click) || selection.body.contains(selection.handle),
+                  hypot(click.x - selection.handle.x, click.y - selection.handle.y) * zoom <= 14 else { return false }
+            movingTail = true
+        } else if let anchor = rectCornerAnchor(for: selected, at: point, imageSize: imageSize) {
+            resizingRectAnchor = anchor
+        } else {
+            return false
+        }
+        controller.beginMove()
+        needsDisplay = true
+        return true
+    }
+
     override func mouseDown(with event: NSEvent) {
         guard let controller, controller.isOpen, !controller.isWorking,
               let point = normalizedPoint(event, clamped: false) else { return }
@@ -1138,47 +1177,13 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation, NSTextVi
         previousPoint = point
         gestureTool = controller.tool
         if controller.tool == nil {
-            if let selected = controller.selectedAnnotation, let imageSize {
-                if selected.kind == .comment {
-                    let tailPixel = pixelPoint(selected.start, size: imageSize)
-                    let clickPixel = pixelPoint(point, size: imageSize)
-                    let dist = hypot((clickPixel.x - tailPixel.x) * zoom, (clickPixel.y - tailPixel.y) * zoom)
-                    if dist <= 14 {
-                        movingTail = true
-                        controller.beginMove()
-                        needsDisplay = true
-                        return
-                    }
-                } else if let anchor = rectCornerAnchor(for: selected, at: point, imageSize: imageSize) {
-                    resizingRectAnchor = anchor
-                    controller.beginMove()
-                    needsDisplay = true
-                    return
-                }
-            }
+            if beginHandleDrag(controller, at: point) { return }
             guard controller.select(at: point) else {
                 // 確定できない入力が残っている間は、旧選択をドラッグで動かさない。
                 needsDisplay = true
                 return
             }
-            if let selected = controller.selectedAnnotation, let imageSize {
-                if selected.kind == .comment {
-                    let tailPixel = pixelPoint(selected.start, size: imageSize)
-                    let clickPixel = pixelPoint(point, size: imageSize)
-                    let dist = hypot((clickPixel.x - tailPixel.x) * zoom, (clickPixel.y - tailPixel.y) * zoom)
-                    if dist <= 14 {
-                        movingTail = true
-                        controller.beginMove()
-                        needsDisplay = true
-                        return
-                    }
-                } else if let anchor = rectCornerAnchor(for: selected, at: point, imageSize: imageSize) {
-                    resizingRectAnchor = anchor
-                    controller.beginMove()
-                    needsDisplay = true
-                    return
-                }
-            }
+            if beginHandleDrag(controller, at: point) { return }
             controller.beginMove()
             moving = true
         } else if controller.hasUntouchedPlacement, let selected = controller.selectedAnnotation, let imageSize,
@@ -1203,8 +1208,11 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation, NSTextVi
               gestureStart != nil, let point = normalizedPoint(event, clamped: true) else { return }
         if let anchor = resizingRectAnchor {
             controller.resizeSelectedRectangle(start: anchor, end: point)
-        } else if movingTail, let previousPoint {
-            controller.moveSelectedTail(by: CGPoint(x: point.x - previousPoint.x, y: point.y - previousPoint.y))
+        } else if movingTail, let start = gestureStart {
+            if draggingTail || hypot((point.x - start.x) * imageRect.width, (point.y - start.y) * imageRect.height) >= 2 {
+                draggingTail = true
+                moveCommentTarget(to: point)
+            }
         } else if moving, let previousPoint {
             controller.moveSelected(by: CGPoint(x: point.x - previousPoint.x, y: point.y - previousPoint.y))
         } else if gestureTool == .freehand {
@@ -1221,6 +1229,12 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation, NSTextVi
         needsDisplay = true
     }
 
+    // 丸印は指示点より内側に描く。ドラッグ後はマウスを離した位置そのものを指す。
+    private func moveCommentTarget(to point: CGPoint) {
+        guard let controller, let start = controller.selectedAnnotation?.start, start != point else { return }
+        controller.moveSelectedTail(by: CGPoint(x: point.x - start.x, y: point.y - start.y))
+    }
+
     override func mouseUp(with event: NSEvent) {
         if cropDrag != nil { cropDrag = nil; needsDisplay = true; return }
         guard let controller, controller.isOpen, !controller.isWorking else {
@@ -1231,6 +1245,7 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation, NSTextVi
             controller.endMove()
             resizingRectAnchor = nil
         } else if movingTail {
+            if draggingTail, let point = normalizedPoint(event, clamped: true) { moveCommentTarget(to: point) }
             controller.endMove()
             movingTail = false
         } else if !moving, gestureTool == .freehand {
@@ -1249,6 +1264,7 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation, NSTextVi
         if moving || movingTail || resizingRectAnchor != nil { controller?.endMove() }
         moving = false
         movingTail = false
+        draggingTail = false
         resizingRectAnchor = nil
         gestureStart = nil
         gestureEnd = nil
