@@ -60,6 +60,13 @@ extension NativeCaptureInterface {
         permissionOwner = nil
         permissionWindow?.level = .normal
         permissionWindow?.orderOut(nil)
+        restorePermissionFrame()
+    }
+
+    func restorePermissionFrame() {
+        guard let frame = permissionFrameBeforePrompt else { return }
+        permissionFrameBeforePrompt = nil
+        permissionWindow?.setFrame(frame, display: false)
     }
 
     /// 設定の途中で開き直された時は、前回の続きを出す。出した場合は true。
@@ -234,6 +241,33 @@ enum CapturePermissionStep: Equatable {
     }
 }
 
+/// Keep the centre of the display clear for the system-owned prompt.
+struct PermissionPromptGuide: View {
+    let tone: OneClipTone
+    let fallback: () -> Void
+    static let instruction = "Macの確認画面で「許可」を押してください"
+
+    static func frame(size: CGSize, visible: CGRect) -> CGRect {
+        let width = min(size.width, visible.width)
+        let height = min(size.height, visible.height)
+        return CGRect(x: visible.minX + min(16, visible.width - width),
+                      y: visible.minY + min(16, visible.height - height),
+                      width: width, height: height)
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            ActionGlyph(symbol: "hand.tap", tone: tone)
+            VStack(alignment: .leading, spacing: 8) {
+                Text(Self.instruction).font(.headline).fixedSize(horizontal: false, vertical: true)
+                Button("操作を終えた・画面が出ないとき", action: fallback)
+                    .buttonStyle(.link).font(.callout)
+            }
+        }
+        .padding(16).frame(width: 390, alignment: .leading).oneClipGround()
+    }
+}
+
 private struct CapturePermissionContent: View {
     let status: CapturePermissionStatus
     let tone: OneClipTone
@@ -248,6 +282,8 @@ private struct CapturePermissionContent: View {
     @State private var showsHelp = false
     @State private var openedSettings = false
     @State private var relaunchFailed = false
+    @State private var waitingForPrompt = false
+    @State private var requestSent = false
 
     private var step: CapturePermissionStep {
         CapturePermissionStep(status: status, openedSettings: openedSettings, verificationFailed: relaunchFailed)
@@ -255,13 +291,44 @@ private struct CapturePermissionContent: View {
 
     private var heading: (symbol: String, title: String) {
         switch step {
-        case .request: return ("lock.open", "次の画面で「システム設定を開く」を選ぶ")
+        case .request: return ("lock.open", "次の画面で「画面収録」を許可")
         case .settings, .verify: return ("switch.2", "設定で OneClip をオンにする")
         case .ready: return ("checkmark.circle", "範囲を選べます")
         }
     }
 
     var body: some View {
+        Group {
+            if waitingForPrompt {
+                PermissionPromptGuide(tone: tone, fallback: finishPrompt)
+                    .task { await presentPrompt() }
+                    .onExitCommand(perform: cancel)
+                    .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
+                        if requestSent { finishPrompt() }
+                    }
+            } else {
+                controls
+            }
+        }
+        .onChange(of: status) { _, value in
+            if value == .granted { finishPrompt() }
+        }
+        .task(id: watchesPermission) {
+            // オンになったら自動で次の表示へ進める。状態を見るだけで、撮影や許可要求は始めない。
+            guard watchesPermission else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                if checked() == .granted { return }
+            }
+        }
+    }
+
+    /// Macの確認画面を出した後と、設定を操作している間だけ、許可の状態を確かめ続ける。
+    private var watchesPermission: Bool {
+        waitingForPrompt || step == .settings || step == .verify
+    }
+
+    private var controls: some View {
         VStack(alignment: .leading, spacing: 18) {
             HStack(spacing: 14) {
                 ActionGlyph(symbol: heading.symbol, tone: tone)
@@ -311,21 +378,13 @@ private struct CapturePermissionContent: View {
             contentSizeChanged()
         }
         .onChange(of: status) { _, _ in contentSizeChanged() }
-        .task(id: step) {
-            // オンになったら自動で次の表示へ進める。状態を見るだけで、撮影や許可要求は始めない。
-            guard step == .settings || step == .verify else { return }
-            while !Task.isCancelled {
-                do { try await Task.sleep(for: .seconds(1)) } catch { return }
-                if checked() == .granted { return }
-            }
-        }
     }
 
     @ViewBuilder private var instructions: some View {
         switch step {
         case .request:
             Text(purpose.reason)
-            Label("設定の一覧で OneClip をオンにします。最初の1回だけです。", systemImage: "switch.2")
+            Label("設定が開いたら、一覧の OneClip をオンにします。最初の1回だけです。", systemImage: "switch.2")
         case .settings, .verify:
             if relaunchFailed {
                 Label("OneClip を開き直せませんでした。保存していない画像があれば保存し、メニューバーの OneClip を終了してから、もう一度開いてください。",
@@ -376,10 +435,44 @@ private struct CapturePermissionContent: View {
     }
 
     private func request() {
+        guard !waitingForPrompt else { return }
         relaunchFailed = false
         rememberProgress()
+        showsHelp = false
+        openedSettings = false
+        requestSent = false
+        waitingForPrompt = true
+    }
+
+    // CGRequestScreenCaptureAccess can return before the user responds.
+    // Draw first, and keep the guide until a grant, reactivation or manual fallback.
+    private func presentPrompt() async {
+        let interface = NativeCaptureInterface.shared
+        guard let window = interface.permissionWindow, let content = window.contentView,
+              window.isVisible, let screen = window.screen else {
+            finishPrompt()
+            return
+        }
+        interface.permissionFrameBeforePrompt = window.frame
+        interface.resizeToFit(window)
+        window.setFrame(PermissionPromptGuide.frame(size: window.frame.size, visible: screen.visibleFrame),
+                        display: true)
+        window.displayIfNeeded()
+        await Task.yield()
+        guard !Task.isCancelled, window.isVisible, window.contentView === content,
+              waitingForPrompt, !requestSent else { return }
+        requestSent = true
+        AccessibilityNotification.Announcement(PermissionPromptGuide.instruction).post()
         requested()
-        if !simulated { NativeCaptureInterface.shared.keepPermissionVisibleBesideSettings() }
+        if simulated { finishPrompt() }
+    }
+
+    private func finishPrompt() {
+        guard waitingForPrompt else { return }
+        waitingForPrompt = false
+        NativeCaptureInterface.shared.restorePermissionFrame()
+        contentSizeChanged()
+        if requestSent { _ = checked() }
     }
 
     /// macOSの「終了して再度開く」でも、ここから続けられるように残す。

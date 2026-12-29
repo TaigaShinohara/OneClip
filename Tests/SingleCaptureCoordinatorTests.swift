@@ -600,6 +600,13 @@ struct SingleCaptureCoordinatorTests {
 
     @MainActor
     static func testPermissionSteps() async throws {
+        for visible in [CGRect(x: 0, y: 40, width: 1024, height: 600),
+                        CGRect(x: -1440, y: -100, width: 1440, height: 860)] {
+            let guide = PermissionPromptGuide.frame(size: CGSize(width: 390, height: 134), visible: visible)
+            let prompt = CGRect(x: visible.midX - 220, y: visible.midY - 140, width: 440, height: 280)
+            try expect(visible.contains(guide) && !guide.intersects(prompt),
+                       "The prompt guide should leave the display centre clear")
+        }
         try expect(CapturePermissionStep(status: .granted, openedSettings: true, verificationFailed: true) == .ready,
                    "A later grant must supersede an earlier failed check")
         for status in [CapturePermissionStatus.notChecked, .notConfirmed, .requestUnconfirmed, .noLongerAvailable] {

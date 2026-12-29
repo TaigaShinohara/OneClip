@@ -120,6 +120,7 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
     /// 録画の許可画面が表示する状態の持ち主（製品では RecordingCoordinator.shared）。
     weak var recordingCoordinator: RecordingCoordinator?
     var permissionWindow: NSWindow?
+    var permissionFrameBeforePrompt: NSRect?
     var problemWindow: NSWindow?
     var discardWindow: NSWindow?
     var endAllWindow: NSWindow?
@@ -355,6 +356,7 @@ final class NativeCaptureInterface: NSObject, SingleCaptureInterface, NSWindowDe
             captureGuideOwner = nil
             cancelled?()
         } else if window === permissionWindow {
+            restorePermissionFrame()
             let owner = permissionOwner
             permissionOwner = nil
             CapturePreferences.shared.pendingPermissionSetup = nil
