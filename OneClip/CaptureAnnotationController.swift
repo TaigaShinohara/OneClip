@@ -240,6 +240,58 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         return true
     }
 
+    enum CommentPosition: Int, CaseIterable {
+        case topLeft, top, topRight, left, center, right, bottomLeft, bottom, bottomRight
+
+        var title: String {
+            switch self {
+            case .topLeft: "左上"
+            case .top: "上中央"
+            case .topRight: "右上"
+            case .left: "左中央"
+            case .center: "中央"
+            case .right: "右中央"
+            case .bottomLeft: "左下"
+            case .bottom: "下中央"
+            case .bottomRight: "右下"
+            }
+        }
+
+        func point(in area: CGRect) -> CGPoint {
+            let index = rawValue
+            return CGPoint(x: area.minX + area.width * (CGFloat(index % 3) + 0.5) / 3,
+                           y: area.minY + area.height * (CGFloat(index / 3) + 0.5) / 3)
+        }
+    }
+
+    private var commentArea: CGRect { crop ?? CGRect(x: 0, y: 0, width: 1, height: 1) }
+
+    var commentPosition: CommentPosition? {
+        guard let point = pendingCommentPoint else { return nil }
+        return CommentPosition.allCases.first {
+            let target = $0.point(in: commentArea)
+            return abs(target.x - point.x) < 1e-9 && abs(target.y - point.y) < 1e-9
+        }
+    }
+
+    var commentPositionName: String {
+        guard let point = pendingCommentPoint else { return "" }
+        if let position = commentPosition { return position.title }
+        let area = commentArea
+        guard (area.minX...area.maxX).contains(point.x), (area.minY...area.maxY).contains(point.y)
+        else { return "切り抜き範囲外" }
+        let column = Int((point.x - area.minX) / area.width * 3)
+        let row = Int((point.y - area.minY) / area.height * 3)
+        let near = CommentPosition(rawValue: min(row, 2) * 3 + min(column, 2)) ?? .center
+        return near.title + "付近"
+    }
+
+    func placeComment(at position: CommentPosition) {
+        guard pendingCommentPoint != nil, tool == .comment else { return }
+        let point = position.point(in: commentArea)
+        gesture(from: point, to: point)
+    }
+
     func gesture(from start: CGPoint, to end: CGPoint) {
         guard editable(), let tool else { return }
         // 位置の再指定では本文を確定しない。同一点でも入力欄に戻す。
@@ -599,7 +651,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
 
     var canvasDescription: String {
         if isCropping { return "トリミング中" }
-        if pendingCommentPoint != nil { return "コメントを追加中。本文を入力して適用できます。" }
+        if pendingCommentPoint != nil { return "コメントを追加中。指す位置は\(commentPositionName)です。" }
         guard let index = annotations.firstIndex(where: { $0.id == selectedID }) else {
             return annotations.isEmpty ? "注釈なし" : "全\(annotations.count)件。次へで注釈を選べます。"
         }

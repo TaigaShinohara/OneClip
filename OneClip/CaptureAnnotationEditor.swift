@@ -35,6 +35,7 @@ struct CaptureAnnotationEditorView: View {
     @State private var showPrivacyNotice = false
     private static let zoomChoices = [25, 50, 75, 100, 150, 200, 400]
     @FocusState private var commentFocused: Bool
+    @AccessibilityFocusState(for: .voiceOver) private var spokenCommentFocus: Bool
     @Environment(\.colorScheme) private var scheme
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
@@ -54,8 +55,16 @@ struct CaptureAnnotationEditorView: View {
         .onChange(of: preview.error != nil) { _, invalid in
             if invalid, let error = preview.error { Self.announce(error) }
         }
-        .onChange(of: controller.commentFocusRequest) { _, _ in
-            commentFocused = canEditComment && !controller.editingOnCanvas
+        .onChange(of: controller.commentFocusRequest) { _, request in
+            // メニューやツールボタンのフォーカス処理が終わり、本文欄が表示されてから移す。
+            let canvasRequest = controller.canvasFocusRequest
+            DispatchQueue.main.async {
+                guard controller.isOpen, !controller.isWorking, canEditComment,
+                      !controller.editingOnCanvas, controller.commentFocusRequest == request,
+                      controller.canvasFocusRequest == canvasRequest else { return }
+                commentFocused = true
+                if NSWorkspace.shared.isVoiceOverEnabled { spokenCommentFocus = true }
+            }
         }
         .onChange(of: controller.isOpen) { _, open in
             if !open { commentFocused = false }
@@ -251,14 +260,33 @@ struct CaptureAnnotationEditorView: View {
                                 .fixedSize(horizontal: false, vertical: true)
                         }
                     }
+                    if controller.pendingCommentPoint != nil {
+                        Picker("指す位置", selection: Binding(
+                            get: { controller.commentPosition },
+                            set: { if let position = $0 { controller.placeComment(at: position) } }
+                        )) {
+                            if controller.commentPosition == nil {
+                                Text(controller.commentPositionName).tag(CaptureAnnotationController.CommentPosition?.none)
+                                Divider()
+                            }
+                            ForEach(CaptureAnnotationController.CommentPosition.allCases, id: \.self) { position in
+                                Text(position.title).tag(Optional(position))
+                            }
+                        }
+                        .pickerStyle(.menu)
+                        .disabled(controller.isWorking)
+                        .accessibilityHint("選んだ場所に吹き出しの先端を移します。")
+                    }
                     if !controller.editingOnCanvas {
                         TextEditor(text: $controller.commentDraft)
                             .font(.body).focused($commentFocused)
-                            .frame(height: 76).padding(6)
+                            .accessibilityFocused($spokenCommentFocus)
+                            .frame(height: controller.pendingCommentPoint == nil ? 76 : 62).padding(6)
                             .background(Color(nsColor: .textBackgroundColor), in: RoundedRectangle(cornerRadius: 8, style: .continuous))
                             .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(scheme.yohaku.controlBorder))
                             .disabled(!canEditComment || controller.isWorking)
-                            .accessibilityLabel("画像に付けるコメント")
+                            .accessibilityLabel(controller.pendingCommentPoint == nil ? "画像に付けるコメント"
+                                : "画像に付けるコメント。指す位置は" + controller.commentPositionName + "です。")
                             .accessibilityHint(Text(preview.error ?? "CommandとReturnで適用、CommandとSで入力中の文も保存してコピーします。"))
                             .onExitCommand {
                                 controller.cancelEditing()
@@ -441,7 +469,7 @@ struct CaptureAnnotationEditorView: View {
     private var commentHelp: String {
         if controller.editingOnCanvas { return "Return で改行、Esc で取消。右欄に移ると仕上がりを確認できます。" }
         if controller.pendingCommentPoint != nil {
-            return controller.hasDraftChanges ? "プレビュー中。画像をクリックして指す位置を変えられます。" : "本文を入力すると吹き出しが表示されます。画像をクリックして位置を変えられます。"
+            return "メニューで選ぶか画像をクリック。"
         }
         if controller.hasDraftChanges { return "変更をプレビュー中です。保存すると変更も反映されます。" }
         return "ダブルクリックか Return で画像上で編集。丸印をドラッグで移動。"
@@ -459,7 +487,7 @@ struct CaptureAnnotationEditorView: View {
         case .freehand: return "画像をドラッグして線を描きます。"
         case .number: return "クリックするたびに番号を追加します。"
         case nil: return controller.annotations.isEmpty
-            ? "「コメント」を選び、画像をクリックして指す位置を決めます。"
+            ? "「コメント」を選び、メニューか画像のクリックで指す位置を決めます。"
             : "画像の文字や線をクリックすると、位置や色を変えられます。"
         }
     }
@@ -1284,7 +1312,7 @@ private final class AnnotationCanvasView: NSView, NSMenuItemValidation, NSTextVi
             controller.cancelEditing()
             return
         }
-        if let imageSize, controller.selectedID != nil, !modifiers.contains(.command),
+        if let imageSize, controller.selectedID != nil, modifiers.isDisjoint(with: [.command, .control, .option]),
            [UInt16(123), 124, 125, 126].contains(event.keyCode) {
             let step: CGFloat = modifiers.contains(.shift) ? 10 : 1
             var delta = CGPoint.zero

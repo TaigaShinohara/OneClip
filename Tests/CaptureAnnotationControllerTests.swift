@@ -459,7 +459,11 @@ struct CaptureAnnotationControllerTests {
         try expect(c.commentPreview.notes == draft && c.commentPreview.error == nil, "Cancel failed to restore original")
         c.undo()
         try expect(c.annotations.isEmpty, "A draft produced more than one undo step")
-        h.draft("適用前の本文")
+        c.selectTool(.comment)
+        c.commentDraft = "適用前の本文"
+        c.placeComment(at: .bottomRight)
+        try expect(c.commentPositionName == "右下" && c.annotations.isEmpty &&
+                   c.commentPreview.notes.first?.text == "適用前の本文", "Preset committed or lost draft")
         guard let source = c.image else { throw Failure(description: "Missing draft source") }
         let expected = try CaptureAnnotationRenderer.render(image: source.image, annotations: c.commentPreview.notes)
         c.saveAndCopy()
@@ -484,9 +488,19 @@ struct CaptureAnnotationControllerTests {
             c.keepPlacement()
         }
         c.selectTool(.comment)
+        c.commentDraft = "確認"
+        guard let crop = c.crop else { throw Failure(description: "Missing crop") }
+        for (index, position) in CaptureAnnotationController.CommentPosition.allCases.enumerated() {
+            c.placeComment(at: position)
+            guard let point = c.pendingCommentPoint else { throw Failure(description: "Lost target") }
+            try expect(crop.contains(point) && c.commentPosition == position && c.annotations.count == 3 &&
+                       Int(3 * (point.x - crop.minX) / crop.width) == index % 3 &&
+                       Int(3 * (point.y - crop.minY) / crop.height) == index / 3 &&
+                       c.commentDraft == "確認", "Comment position ignored crop, order or draft")
+        }
         let point = CGPoint(x: 0.62, y: 0.73)
         c.gesture(from: point, to: point)
-        c.commentDraft = "確認"
+        try expect(c.commentPosition == nil && c.commentPositionName == "左上付近", "Click location lacks a spatial name")
         let draft = c.commentPreview.notes
         try expect(draft.count == 4 && !c.extendsBeyondCrop(draft[3]) && draft[3].start == point, "Bubble cut off or target moved")
         c.applyComment()

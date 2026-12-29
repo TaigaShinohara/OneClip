@@ -115,13 +115,20 @@ final class ShortcutProbeDelegate: NSObject, NSApplicationDelegate {
             }
             await pump(0.3)
         }
+        report("新規コメントの入力先は本文", window.firstResponder is NSTextView)
         c.commentDraft = "架空のコメント"
+        c.placeComment(at: .bottomRight)
+        await pump(0.3)
+        report("位置選択後も下書きと本文の入力先を保持", c.commentPosition == .bottomRight &&
+               c.commentDraft == "架空のコメント" && window.firstResponder is NSTextView && c.annotations.isEmpty)
         await clickCenter(count: 1)
         report("同じ位置でも本文へ戻る", window.firstResponder is NSTextView && c.commentDraft == "架空のコメント" && c.annotations.isEmpty)
         await pump(0.3)
         await key(window, "\r", 36, ctrl)
         report("⌃↩ コメントを適用", c.annotations.count == 1)
         let applied = c.annotations
+        await key(window, "\u{F703}", 124, [.control, .option])
+        report("VoiceOverの移動キーで注釈を動かさない", c.annotations == applied)
         await clickCenter(count: 2)
         guard let input = window.firstResponder as? NSTextView, input.isDescendant(of: canvas) else {
             print("ERROR inline editor missing"); return true
