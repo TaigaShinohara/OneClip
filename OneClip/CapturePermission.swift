@@ -63,6 +63,7 @@ extension NativeCaptureInterface {
     }
 
     func restorePermissionFrame() {
+        permissionWindow?.level = .normal
         guard let frame = permissionFrameBeforePrompt else { return }
         permissionFrameBeforePrompt = nil
         permissionWindow?.setFrame(frame, display: false)
@@ -232,6 +233,59 @@ struct PermissionPromptGuide: View {
     }
 }
 
+/// Advertise the running application itself, not a picture of its icon.
+struct PermissionSettingsGuide: View {
+    let failed: Bool
+    let back: () -> Void
+    let check: () -> Void
+    var appURL: URL = Bundle.main.bundleURL
+
+    static func dragItem(for url: URL) -> NSItemProvider {
+        let item = NSItemProvider(object: url as NSURL)
+        item.suggestedName = url.lastPathComponent
+        return item
+    }
+
+    private var icon: some View {
+        Image(nsImage: NSWorkspace.shared.icon(forFile: appURL.path))
+            .resizable().frame(width: 72, height: 72)
+    }
+
+    var body: some View {
+        VStack(spacing: 12) {
+            Text("設定の「画面収録」で OneClip をオンに")
+                .font(.headline).accessibilityAddTraits(.isHeader)
+            HStack(spacing: 14) {
+                icon
+                    .contentShape(Rectangle())
+                    .onDrag { Self.dragItem(for: appURL) } preview: { icon }
+                    .accessibilityLabel("OneClip アプリを画面収録の一覧へドラッグ")
+                    .help("このOneClipアプリを設定の一覧へドラッグ")
+                VStack(alignment: .leading, spacing: 5) {
+                    Text("一覧にない場合").font(.callout).foregroundStyle(OneClipSecondary())
+                    Text("このアイコンを一覧へドラッグ").font(.body.weight(.semibold))
+                    Button("FinderでOneClipを表示") {
+                        NSWorkspace.shared.activateFileViewerSelecting([appURL])
+                    }
+                    .buttonStyle(.link).font(.callout)
+                }
+            }
+            if failed {
+                Label("まだ許可を確認できません。「＋」から OneClip を追加し、オンにしてください。", systemImage: "info.circle")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
+            HStack {
+                Button("戻る", action: back).keyboardShortcut(.cancelAction)
+                Spacer()
+                Button("許可を確認", systemImage: "checkmark", action: check)
+                    .buttonStyle(OneClipPrimary())
+            }
+        }
+        .padding(16).frame(width: 348).fixedSize(horizontal: false, vertical: true)
+        .oneClipGround()
+    }
+}
+
 private struct CapturePermissionContent: View {
     let status: CapturePermissionStatus
     let tone: OneClipTone
@@ -248,6 +302,7 @@ private struct CapturePermissionContent: View {
     @State private var verificationFailed = false
     @State private var waitingForPrompt = false
     @State private var requestSent = false
+    @State private var showingSettingsGuide = false
 
     private var step: CapturePermissionStep {
         CapturePermissionStep(status: status, openedSettings: openedSettings, verificationFailed: verificationFailed)
@@ -264,7 +319,11 @@ private struct CapturePermissionContent: View {
 
     var body: some View {
         Group {
-            if waitingForPrompt {
+            if showingSettingsGuide {
+                PermissionSettingsGuide(failed: verificationFailed, back: dismissSettingsGuide, check: check)
+                    .onExitCommand(perform: dismissSettingsGuide)
+                    .task(id: verificationFailed) { await positionSettingsGuide() }
+            } else if waitingForPrompt {
                 PermissionPromptGuide(tone: tone, fallback: finishPrompt)
                     .task { await presentPrompt() }
                     .onExitCommand(perform: cancelled)
@@ -276,7 +335,21 @@ private struct CapturePermissionContent: View {
             }
         }
         .onChange(of: status) { _, value in
-            if value == .granted { finishPrompt() }
+            if value == .granted {
+                finishPrompt()
+                dismissSettingsGuide()
+            }
+        }
+        .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { note in
+            guard !simulated, NativeCaptureInterface.shared.permissionWindow?.isVisible == true,
+                  let app = note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication else { return }
+            let settings = app.bundleIdentifier == "com.apple.systempreferences"
+            if showingSettingsGuide {
+                let isOneClip = app.processIdentifier == ProcessInfo.processInfo.processIdentifier
+                NativeCaptureInterface.shared.permissionWindow?.level = settings || isOneClip ? .floating : .normal
+            } else if settings && (requestSent || step == .settings) && status != .granted {
+                showSettingsGuide()
+            }
         }
     }
 
@@ -426,12 +499,42 @@ private struct CapturePermissionContent: View {
         }
     }
 
-    private func openSettings() {
-        guard !simulated else { return }
+    private func showSettingsGuide() {
+        guard !showingSettingsGuide else { return }
+        waitingForPrompt = false
+        requestSent = false
+        showsHelp = false
         verificationFailed = false
         openedSettings = true
+        showingSettingsGuide = true
+    }
+
+    private func positionSettingsGuide() async {
+        await Task.yield()
+        let interface = NativeCaptureInterface.shared
+        guard !Task.isCancelled, showingSettingsGuide, let window = interface.permissionWindow,
+              window.isVisible, let screen = window.screen else { return }
+        if interface.permissionFrameBeforePrompt == nil { interface.permissionFrameBeforePrompt = window.frame }
+        interface.resizeToFit(window)
+        window.setFrame(PermissionPromptGuide.frame(size: window.frame.size, visible: screen.visibleFrame),
+                        display: true)
+        window.level = .floating
+    }
+
+    private func dismissSettingsGuide() {
+        guard showingSettingsGuide else { return }
+        showingSettingsGuide = false
+        NativeCaptureInterface.shared.restorePermissionFrame()
+        contentSizeChanged()
+    }
+
+    private func openSettings() {
+        guard !simulated else { return }
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"),
-           NSWorkspace.shared.open(url) { return }
+           NSWorkspace.shared.open(url) {
+            showSettingsGuide()
+            return
+        }
         showsHelp = true
         NSWorkspace.shared.open(URL(fileURLWithPath: "/System/Applications/System Settings.app"))
     }
