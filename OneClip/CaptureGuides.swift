@@ -91,46 +91,19 @@ extension NativeCaptureInterface {
 /// 初回の案内を見ていない場合だけ使う、短い撮影前の案内。
 private struct CaptureGuideInstructions: View {
     let collection: Bool
-    @Environment(\.colorScheme) private var colorScheme
-
     var body: some View {
-        VStack(alignment: .leading, spacing: 18) {
-            guideStep(symbol: collection ? "1.circle" : "cursorarrow", title: collection ? "必要な所を、4枚まで集める" : "ドラッグで範囲を囲む",
-                      message: collection
-                        ? "ほかのアプリを操作しながら、1枚ずつ選べます。"
-                        : "囲んで指を離すと、コピーして保存します。")
-            guideStep(symbol: collection ? "doc.on.clipboard" : "keyboard", title: collection ? "確認して、コピー" : "矢印のキーでも選べます",
-                      message: collection
-                        ? "「コピー」を押すまでクリップボードは変わりません。"
-                        : "矢印で移動、Shift＋矢印でサイズ変更。Enter で決定、Esc で取消。")
-        }
-        .oneClipCard()
-        VStack(alignment: .leading, spacing: 8) {
+        CaptureSteps(collection: collection)
+        VStack(alignment: .leading, spacing: 10) {
             if collection {
-                Text("集めた画像は、スリープ・ロック・ユーザーの切り替え・画面の接続の変更で消えます。コピー後に保存した画像は残ります。")
-                    .foregroundStyle(OneClipSecondary())
+                Label("最大4枚。「コピー」を押すまでコピー内容は変わりません。", systemImage: "square.stack")
+                Label("スリープ・ロック・ユーザー切替・画面の接続変更で、集めた画像は消えます。", systemImage: "exclamationmark.triangle")
             } else {
-                Label("決定すると、今コピーしているものが画像に置き換わります。", systemImage: "doc.on.clipboard")
-                Text("必要な場合だけ、画面収録の許可をお願いします。")
-                    .foregroundStyle(OneClipSecondary())
+                Label("指を離すと、今のコピー内容を置き換えます。", systemImage: "doc.on.doc")
+                Label("矢印で移動、Shift＋矢印でサイズ変更。Return で決定、Esc で取消。", systemImage: "keyboard")
             }
-            Text("撮った画像はこのMacに自動で保存され、アプリを終了しても残ります。")
-                .foregroundStyle(OneClipSecondary())
+            Label("コピーした画像はこのMacに自動保存され、終了後も残ります。", systemImage: "internaldrive")
         }
-        .font(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-    }
-
-    private func guideStep(symbol: String, title: String, message: String) -> some View {
-        HStack(alignment: .top, spacing: 12) {
-            Image(systemName: symbol).font(.system(size: 18, weight: .medium))
-                .foregroundStyle(colorScheme.yohaku.ink).frame(width: 24, height: 24)
-                .accessibilityHidden(true)
-            VStack(alignment: .leading, spacing: 6) {
-                Text(title).font(.headline)
-                Text(message).font(.callout).foregroundStyle(OneClipSecondary())
-                    .lineSpacing(3).fixedSize(horizontal: false, vertical: true)
-            }
-        }
+        .font(.callout).fixedSize(horizontal: false, vertical: true)
     }
 }
 
@@ -189,7 +162,7 @@ struct CaptureGuideView: View {
             HStack {
                 Button("やめる", action: cancelled).keyboardShortcut(.cancelAction)
                 Spacer()
-                Button(collection ? "最初の範囲を選ぶ" : "範囲を選ぶ", action: started)
+                Button(collection ? "最初の範囲を選ぶ" : "範囲を選ぶ", systemImage: "viewfinder", action: started)
                     .keyboardShortcut(.defaultAction).buttonStyle(OneClipPrimary())
             }
             .oneClipActions()
@@ -239,16 +212,13 @@ struct CaptureUsageGuideView: View {
 
                 VStack(alignment: .leading, spacing: 10) {
                     Text(collection
-                         ? "範囲を選んで、最大4枚を1枚にまとめます。"
-                         : "1つの画面内でドラッグし、指を離すとコピーして保存します。")
+                         ? "最大4枚を並べて「コピー」を押します。"
+                         : "ドラッグで囲み、指を離すとコピーします。")
                     CaptureUsageDiagram(collection: collection)
                         .frame(height: 82)
                         .frame(maxWidth: .infinity)
                         .accessibilityHidden(true)
-                    if collection {
-                        Text("並んだ画像を確認し、「コピー」を押します。")
-                    }
-                    Label("右下の小窓から、もう1か所を足したり、コメントや記号を付けたりできます。閉じた後はメニューから。", systemImage: "text.bubble")
+                    Label("右下の小窓で範囲やコメントを追加。閉じた後はメニューから。", systemImage: "text.bubble")
                         .foregroundStyle(OneClipSecondary())
                     if !collection && UnreleasedFeatures.isVisible {
                         Label("「範囲を録画…」は停止後の編集画面でカット・分割して保存できます。", systemImage: "record.circle")
@@ -263,13 +233,13 @@ struct CaptureUsageGuideView: View {
 
             VStack(alignment: .leading, spacing: 10) {
                 noticeRow(systemName: "menubar.rectangle",
-                          text: "メニューバーのOneClipから撮影します。キーは「設定…」で登録できます。")
+                          text: "メニューバーの OneClip から撮影")
                 noticeRow(systemName: "doc.on.clipboard",
                           text: collection
-                          ? "集めている間は、コピーしているものは変わりません。最後の「コピー」を押した時に置き換わります。"
-                          : "決定すると、今コピーしているものが画像に置き換わります。")
+                          ? "「コピー」でコピー内容を置き換えます。"
+                          : "決定するとコピー内容を置き換えます。")
                 noticeRow(systemName: "internaldrive",
-                          text: "画像はこのMacに自動で保存され、終了やロックのあとも残ります。")
+                          text: "このMacに自動保存。終了後も残ります。")
             }
 
             VStack(alignment: .leading, spacing: 10) {
@@ -290,7 +260,7 @@ struct CaptureUsageGuideView: View {
                         .font(.caption)
                 }
                 Spacer(minLength: 0)
-                Button("わかりました") { closed(viewedModes.union([collection])) }
+                Button("閉じる") { closed(viewedModes.union([collection])) }
                     .keyboardShortcut(.defaultAction)
                     .buttonStyle(OneClipPrimary())
             }

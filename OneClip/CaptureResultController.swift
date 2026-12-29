@@ -865,7 +865,7 @@ private struct CaptureResultView: View {
             if failed {
                 if !saving {
                     HStack {
-                        Button("もう一度保存", action: retry)
+                        Button("もう一度保存", systemImage: "arrow.clockwise", action: retry)
                         Button("保存せずに続ける", role: .destructive, action: discard)
                     }
                     .font(.callout)
@@ -887,9 +887,6 @@ private struct CaptureResultView: View {
                     Button(postTitle, action: post)
                         .controlSize(.small).disabled(saving)
                         .help("画像をコピーして投稿画面を開きます。⌘Vで貼り付けて投稿してください")
-                } else {
-                    Text("後からメニューでも編集できます")
-                        .font(.caption).foregroundStyle(OneClipSecondary())
                 }
             }
         }

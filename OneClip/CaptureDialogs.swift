@@ -153,7 +153,7 @@ struct CaptureDiscardConfirmationView: View {
     var body: some View {
         VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
             OneClipHeading(title: "コピーできていない画像を消しますか？", systemName: "trash", tone: .warning)
-            Text("消すと、この画像はもうコピーできません。もう一度撮り直してください。")
+            Text("消すと元に戻せません。")
                 .font(.callout).lineSpacing(3).fixedSize(horizontal: false, vertical: true)
             HStack {
                 Button("画像を消す", role: .destructive, action: discarded)
@@ -179,12 +179,12 @@ private struct CaptureEndAllConfirmationView: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
-            OneClipHeading(title: "コピーしていない画像が残っています。消して終了しますか？",
+            OneClipHeading(title: "未コピーの画像を消して終了しますか？",
                            systemName: "exclamationmark.triangle", tone: .warning)
             VStack(alignment: .leading, spacing: 8) {
-                if singleImage { Text("範囲をコピー：コピーできていない画像 1枚") }
-                if collectionCount > 0 { Text("集めてコピー：集めた画像 \(collectionCount)枚") }
-                if hasCandidate { Text("撮り直し：確認中の新しい画像 1枚") }
+                if singleImage { Label("範囲をコピー　1枚", systemImage: "viewfinder") }
+                if collectionCount > 0 { Label("集めてコピー　\(collectionCount)枚", systemImage: "square.stack") }
+                if hasCandidate { Label("撮り直しの確認中　1枚", systemImage: "arrow.clockwise") }
                 Text("終了すると、これらの画像は元に戻せません。今コピーしているものは変わりません。")
                     .foregroundStyle(OneClipSecondary())
             }
@@ -228,7 +228,7 @@ struct CaptureProblemView: View {
                 if coordinator.hasRetainedImage {
                     Button("この画像を消す…", role: .destructive) { interface.closeProblem() }.disabled(coordinator.isWorking)
                     Spacer()
-                    Button("もう一度コピー") { coordinator.retryCopy() }
+                    Button("もう一度コピー", systemImage: "doc.on.doc") { coordinator.retryCopy() }
                         .buttonStyle(OneClipPrimary()).disabled(coordinator.isWorking)
                 } else {
                     Button("やめる") { coordinator.cancel() }

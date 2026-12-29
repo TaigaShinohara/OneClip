@@ -170,49 +170,67 @@ private struct CaptureSettingsView: View {
     @State private var recording = false
     @State private var inputMessage = ""
     @State private var showsHelp = false
+    @State private var shortcuts = true
     @Environment(\.colorScheme) private var scheme
 
     var body: some View {
         ScrollViewReader { scroll in
             ScrollView {
                 VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
-                    header
-                    if keys.hasPendingCleanup { cleanupNotice }
-                    VStack(alignment: .leading, spacing: 12) {
-                        ForEach(visibleRoles) { keyRole in
-                            shortcutRow(for: keyRole).oneClipRow()
+                    HStack(spacing: 16) {
+                        Picker("設定の種類", selection: $shortcuts) {
+                            Label("ショートカット", systemImage: "keyboard").tag(true)
+                            #if APP_STORE
+                            Label("小窓と保存", systemImage: "slider.horizontal.3").tag(false)
+                            #else
+                            Label("小窓・保存・更新", systemImage: "slider.horizontal.3").tag(false)
+                            #endif
                         }
-                        if keys.settingsInteractionBlocked {
-                            Text("キーの設定を決定するか取り消すと、撮影できるようになります。")
-                                .font(.callout).foregroundStyle(OneClipSecondary())
+                        .labelsHidden().pickerStyle(.segmented).disabled(editingShortcut)
+                        Button("使い方…", systemImage: "questionmark.circle") {
+                            NativeCaptureInterface.shared.showUsageGuide()
                         }
-                        shortcutHelp.padding(.horizontal, 4)
+                        .buttonStyle(.borderless).disabled(editingShortcut)
                     }
-
-                    VStack(alignment: .leading, spacing: 16) {
-                        resultPopupSection.oneClipRow().disabled(editingShortcut)
-                        if UnreleasedFeatures.isVisible {
-                            postDestinations.oneClipRow().disabled(editingShortcut)
-                        }
-                        VStack(alignment: .leading, spacing: 8) {
-                            HStack {
-                                Text("保存先").font(.title3.bold())
-                                Spacer()
-                                Button("保存フォルダを開く", systemImage: "folder") {
-                                    CaptureResultController.shared.openFolder()
-                                }
-                                .disabled(editingShortcut)
+                    if shortcuts {
+                        if needsRecommendedKeys { recommendedKeys }
+                        if keys.hasPendingCleanup { cleanupNotice }
+                        VStack(alignment: .leading, spacing: 12) {
+                            ForEach(visibleRoles) { keyRole in
+                                shortcutRow(for: keyRole).oneClipRow()
                             }
-                            Text("画像はこのMacに自動保存され、自動では消えません。")
-                                .font(.callout).foregroundStyle(OneClipSecondary())
-                                .fixedSize(horizontal: false, vertical: true)
-                            CaptureDataNotice(isActionDisabled: editingShortcut, showsFolderButton: false)
+                            if keys.settingsInteractionBlocked {
+                                Text("キーの設定を決定するか取り消すと、撮影できるようになります。")
+                                    .font(.callout).foregroundStyle(OneClipSecondary())
+                            }
+                            shortcutHelp.padding(.horizontal, 4)
                         }
-                        .oneClipRow()
+                    } else {
+                        VStack(alignment: .leading, spacing: 16) {
+                            resultPopupSection.oneClipRow().disabled(editingShortcut)
+                            if UnreleasedFeatures.isVisible {
+                                postDestinations.oneClipRow().disabled(editingShortcut)
+                            }
+                            VStack(alignment: .leading, spacing: 8) {
+                                HStack {
+                                    Label("保存先", systemImage: "internaldrive").font(.title3.bold())
+                                    Spacer()
+                                    Button("保存フォルダを開く", systemImage: "folder") {
+                                        CaptureResultController.shared.openFolder()
+                                    }
+                                    .disabled(editingShortcut)
+                                }
+                                Text("画像はこのMacに自動保存され、自動では消えません。")
+                                    .font(.callout).foregroundStyle(OneClipSecondary())
+                                    .fixedSize(horizontal: false, vertical: true)
+                                CaptureDataNotice(isActionDisabled: editingShortcut, showsFolderButton: false)
+                            }
+                            .oneClipRow()
+                        }
+                        #if !APP_STORE
+                        AppUpdateSettingsSection()
+                        #endif
                     }
-                    #if !APP_STORE
-                    AppUpdateSettingsSection()
-                    #endif
                 }
                 .padding(.horizontal, YohakuDimens.screenX)
                 .padding(.vertical, YohakuDimens.sectionGap).frame(maxWidth: .infinity, alignment: .leading)
@@ -290,30 +308,19 @@ private struct CaptureSettingsView: View {
         }
     }
 
-    private var header: some View {
+    private var recommendedKeys: some View {
         VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("ショートカットキー").oneClipTitle()
-                Spacer()
-                Button("使い方…") { NativeCaptureInterface.shared.showUsageGuide() }
-                    .buttonStyle(.borderless)
-                    .disabled(editingShortcut)
+            Button("おすすめのキーを設定する", systemImage: "keyboard") {
+                resetInput(for: role)
+                let message = keys.applyRecommendedChords().message
+                report(message)
             }
-            Text("キーなしでもメニューから撮影できます。")
-                .font(.callout).foregroundStyle(OneClipSecondary())
-            if needsRecommendedKeys {
-                Button("おすすめのキーを設定する") {
-                    resetInput(for: role)
-                    let message = keys.applyRecommendedChords().message
-                    report(message)
-                }
-                .disabled(editingShortcut || keys.hasPendingCleanup)
-                .accessibilityHint("範囲をコピーにControl・Option・Commandと1、集めてコピーに2を組み合わせたキーを設定します")
-                .padding(.top, 4)
-                Text("範囲をコピー ⌃⌥⌘1　集めてコピー ⌃⌥⌘2。登録できないキーは未設定です。")
-                    .font(.caption).foregroundStyle(OneClipSecondary()).lineSpacing(2)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
+            .disabled(editingShortcut || keys.hasPendingCleanup)
+            .accessibilityHint("範囲をコピーにControl・Option・Commandと1、集めてコピーに2を組み合わせたキーを設定します")
+            .padding(.top, 4)
+            Text("範囲をコピー ⌃⌥⌘1　集めてコピー ⌃⌥⌘2（未設定のキーのみ）")
+                .font(.caption).foregroundStyle(OneClipSecondary()).lineSpacing(2)
+                .fixedSize(horizontal: false, vertical: true)
         }
         .padding(.horizontal, 4)
     }
@@ -329,7 +336,7 @@ private struct CaptureSettingsView: View {
     private var resultPopupSection: some View {
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Text("撮影後の小窓").font(.title3.bold())
+                Label("撮影後の小窓", systemImage: "macwindow").font(.title3.bold())
                 Spacer()
                 Picker("閉じるまでの時間", selection: Binding(
                     get: { preferences.resultPopupDuration },
@@ -339,7 +346,7 @@ private struct CaptureSettingsView: View {
                 .accessibilityLabel("撮影後の小窓を閉じるまでの時間")
                 .pickerStyle(.menu).fixedSize()
             }
-            Text("ポインタを重ねると表示が続きます。閉じた後もメニューから編集できます。")
+            Text("ポインタを重ねている間は閉じません。")
                 .font(.callout).foregroundStyle(OneClipSecondary())
                 .fixedSize(horizontal: false, vertical: true)
         }

@@ -188,14 +188,14 @@ enum CapturePermissionPurpose: String {
     }
 
     var storageNote: String {
-        self == .recording ? "録画した動画はこのMacにだけ保存します。インターネットへは送りません。"
-            : "撮った画像はこのMacにだけ保存します。インターネットへは送りません。"
+        self == .recording ? "動画はこのMacにのみ保存"
+            : "画像はこのMacにのみ保存"
     }
 
     var reason: String {
         self == .recording
-            ? "選んだ範囲を動画にするため、Macの「画面収録」を1回だけオンにします。"
-            : "画面を画像にするため、Macの「画面収録」を1回だけオンにします。動画は録画しません。"
+            ? "選んだ範囲を録画するために必要です。許可だけでは始まりません。"
+            : "スクリーンショットに必要な許可です。動画は撮りません。"
     }
 
     var nextAction: String {
@@ -212,7 +212,11 @@ enum CapturePermissionPurpose: String {
 enum CapturePermissionStep: Equatable {
     case request, settings, verify, ready
 
-    init(status: CapturePermissionStatus, openedSettings: Bool) {
+    init(status: CapturePermissionStatus, openedSettings: Bool, verificationFailed: Bool = false) {
+        if verificationFailed && status != .granted {
+            self = .settings
+            return
+        }
         switch status {
         case .granted: self = .ready
         case .notChecked, .notConfirmed: self = openedSettings ? .verify : .request
@@ -240,43 +244,40 @@ private struct CapturePermissionContent: View {
     let cancelled: () -> Void
     let contentSizeChanged: () -> Void
     let checked: () -> CapturePermissionStatus
+    @FocusState private var primaryFocused: Bool
     @State private var showsHelp = false
     @State private var openedSettings = false
     @State private var relaunchFailed = false
 
     private var step: CapturePermissionStep {
-        CapturePermissionStep(status: status, openedSettings: openedSettings)
+        CapturePermissionStep(status: status, openedSettings: openedSettings, verificationFailed: relaunchFailed)
     }
 
-    private var title: String {
+    private var heading: (symbol: String, title: String) {
         switch step {
-        case .request: return "最初に1回だけ、Macの設定をします"
-        case .settings, .verify: return "OneClip をオンにする"
-        case .ready: return "許可を確認できました"
+        case .request: return ("lock.open", "次の画面で「システム設定を開く」を選ぶ")
+        case .settings, .verify: return ("switch.2", "設定で OneClip をオンにする")
+        case .ready: return ("checkmark.circle", "範囲を選べます")
         }
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: YohakuDimens.sectionGap) {
-            OneClipHeading(title: title, subtitle: purpose.subtitle,
-                           systemName: step == .ready ? "checkmark.circle" : "lock", tone: tone)
-            VStack(alignment: .leading, spacing: 14) {
-                instructions
-            }
-            .lineSpacing(3)
-            .fixedSize(horizontal: false, vertical: true)
-            .oneClipCard()
-            VStack(alignment: .leading, spacing: 12) {
-                Label(purpose.storageNote, systemImage: "internaldrive")
-                    .foregroundStyle(OneClipSecondary())
-                if simulated {
-                    Text("試験用の画面です。macOSの設定は変わりません。")
+        VStack(alignment: .leading, spacing: 18) {
+            HStack(spacing: 14) {
+                ActionGlyph(symbol: heading.symbol, tone: tone)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(purpose.subtitle).font(.callout).foregroundStyle(OneClipSecondary())
+                    Text(heading.title).font(.title2.bold()).accessibilityAddTraits(.isHeader)
                 }
-                if step != .ready { help }
             }
-            .font(.callout)
+            VStack(alignment: .leading, spacing: 8) {
+                instructions
+                Label(purpose.storageNote, systemImage: "internaldrive")
+                    .font(.callout).foregroundStyle(OneClipSecondary())
+                if simulated { Text("試験用の画面です。macOSの設定は変わりません。") }
+            }
             .fixedSize(horizontal: false, vertical: true)
-            HStack(spacing: 12) {
+            HStack(spacing: 10) {
                 Button("やめる", action: cancel).keyboardShortcut(.cancelAction)
                 Spacer(minLength: 4)
                 if step == .settings {
@@ -284,14 +285,20 @@ private struct CapturePermissionContent: View {
                 } else if step == .verify {
                     Button("設定を開く", action: openSettings).disabled(simulated)
                 }
-                Button(step.actionTitle, action: advance)
+                Button(step.actionTitle, systemImage: step == .ready ? "viewfinder" : "arrow.right",
+                       action: advance)
                     .buttonStyle(OneClipPrimary())
+                    .focused($primaryFocused)
                     .disabled(simulated && (step == .settings || step == .verify))
             }
             .oneClipActions()
+            if step != .ready {
+                help.font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
         }
         .oneClipWindow().frame(width: 500, alignment: .leading)
         .fixedSize(horizontal: false, vertical: true)
+        .defaultFocus($primaryFocused, true)
         .onChange(of: showsHelp) { _, _ in contentSizeChanged() }
         .onChange(of: relaunchFailed) { _, _ in contentSizeChanged() }
         .onChange(of: step) { _, newStep in
@@ -317,21 +324,17 @@ private struct CapturePermissionContent: View {
     @ViewBuilder private var instructions: some View {
         switch step {
         case .request:
-            Text(purpose.reason).font(.title3.weight(.medium))
-            Label("次の画面で「システム設定を開く」を選びます。", systemImage: "1.circle")
-            Label("一覧の「OneClip」をオンにします。", systemImage: "2.circle")
+            Text(purpose.reason)
+            Label("設定の一覧で OneClip をオンにします。最初の1回だけです。", systemImage: "switch.2")
         case .settings, .verify:
             if relaunchFailed {
                 Label("OneClip を開き直せませんでした。保存していない画像があれば保存し、メニューバーの OneClip を終了してから、もう一度開いてください。",
-                      systemImage: "info.circle")
+                      systemImage: "exclamationmark.triangle")
             } else if status == .noLongerAvailable {
-                Text("以前の許可を確認できません。設定をもう一度確認してください。")
+                Label("以前の許可を確認できません。設定をもう一度確認してください。", systemImage: "exclamationmark.triangle")
             }
-            Label("システム設定の一覧で「OneClip」をオンにします。", systemImage: "1.circle")
-                .font(.title3.weight(.medium))
-            Label("「終了して再度開く」と出たら、そのまま押します。続きはこの画面から始まります。", systemImage: "2.circle")
+            Label("「終了して再度開く」と出たら、そのまま押します。続きはこの画面から始まります。", systemImage: "arrow.clockwise")
             Text("オンにしても変わらないときは「OneClip を開き直す」を押してください。")
-                .font(.callout).foregroundStyle(OneClipSecondary())
         case .ready:
             Text(purpose.nextAction).font(.title3.weight(.medium))
             Label("範囲選択中は Esc で取り消せます。", systemImage: "escape")
