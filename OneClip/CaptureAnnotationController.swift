@@ -422,7 +422,7 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
             ?? (step > 0 ? 0 : count - 1)
         tool = nil
         selectID(annotations[next].id)
-        statusText = "注釈 \(next + 1) / \(count) を選択しました。矢印キーで移動、Deleteで削除できます。"
+        statusText = canvasDescription
         canvasFocusRequest += 1
     }
 
@@ -541,6 +541,10 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
             let note = try draftNote()
             _ = try CaptureAnnotationRenderer.bounds(for: note, imageSize: CGSize(width: image.image.width, height: image.image.height))
             return CommentPreview(notes: replacingDraft(with: note), error: nil)
+        } catch CaptureAnnotationError.textLimit {
+            let text = commentDraft.trimmingCharacters(in: .whitespacesAndNewlines)
+            let excess = CaptureAnnotationRenderer.excessCommentCharacters(text)
+            return CommentPreview(notes: annotations, error: "文字数の上限を超えています。末尾からあと\(excess)文字削ってください。")
         } catch {
             return CommentPreview(notes: annotations, error: Self.failureText(error))
         }
@@ -591,6 +595,18 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         statusText = ""
         editingOnCanvas = onCanvas
         commentFocusRequest += 1
+    }
+
+    var canvasDescription: String {
+        if isCropping { return "トリミング中" }
+        if pendingCommentPoint != nil { return "コメントを追加中。本文を入力して適用できます。" }
+        guard let index = annotations.firstIndex(where: { $0.id == selectedID }) else {
+            return annotations.isEmpty ? "注釈なし" : "全\(annotations.count)件。次へで注釈を選べます。"
+        }
+        let kind = annotations[index].kind
+        if hasUntouchedPlacement { return "\(kind.editorTitle)を仮置き中。この位置に置くか、矢印キーで移動できます。" }
+        let edit = kind == .comment ? "Returnで本文を編集、" : ""
+        return "全\(annotations.count)件中\(index + 1)件目、\(kind.editorTitle)。\(edit)矢印キーで移動、Deleteで削除できます。"
     }
 
     var selectedPosition: String {
@@ -1067,4 +1083,15 @@ final class CaptureAnnotationController: NSObject, ObservableObject, NSWindowDel
         return "画像の形式、保存先と空き容量を確認してください。"
     }
     func windowShouldClose(_ sender: NSWindow) -> Bool { _ = requestClose(); return false }
+}
+
+extension CaptureAnnotation.Kind {
+    var editorTitle: String {
+        switch self {
+        case .comment: return "吹き出しコメント"
+        case .rectangle: return "四角囲み"
+        case .freehand: return "手書き囲み"
+        case .number: return "番号"
+        }
+    }
 }

@@ -441,13 +441,32 @@ struct CaptureAnnotationControllerTests {
         try expect(c.annotations == draft, "Preview differed from applied comment")
         c.commentDraft = "修正"
         try expect(c.commentPreview.notes.first?.text == "修正" && c.annotations == draft, "Preview mutated history")
+        try expect(c.canvasDescription.contains("全1件中1件目、吹き出しコメント") && c.canvasDescription.contains("Return"),
+                   "Selection lacks a spoken position, kind or editing key")
+        let family = "👨‍👩‍👧‍👦"
+        let limit = 2_000 / family.utf16.count
+        let long = String(repeating: family, count: limit + 3)
+        c.commentDraft = " " + long + " "
+        try expect(c.commentPreview.error?.contains("あと3文字") == true, "Incorrect UTF-16 recovery count")
+        c.commentDraft = String(long.dropLast(3))
+        try expect(CaptureAnnotationRenderer.excessCommentCharacters(c.commentDraft) == 0 &&
+                   c.commentPreview.error?.contains("上限") != true, "Suggested deletion still exceeds limit")
         c.commentDraft = String(repeating: "あ", count: 501)
+        try expect(c.commentPreview.error?.contains("あと1文字") == true, "Incorrect character recovery count")
         c.saveAndCopy()
         try expect(c.commentPreview.error != nil && c.annotations == draft && h.clipboard.calls == 0, "Invalid draft exported")
         c.cancelEditing()
         try expect(c.commentPreview.notes == draft && c.commentPreview.error == nil, "Cancel failed to restore original")
         c.undo()
         try expect(c.annotations.isEmpty, "A draft produced more than one undo step")
+        h.draft("適用前の本文")
+        guard let source = c.image else { throw Failure(description: "Missing draft source") }
+        let expected = try CaptureAnnotationRenderer.render(image: source.image, annotations: c.commentPreview.notes)
+        c.saveAndCopy()
+        await c.waitForWorker()
+        let original = try Data(contentsOf: h.source)
+        try expect(h.clipboard.accepted == [expected.pngData] && original == h.sourcePNG &&
+                   c.annotations.first?.text == "適用前の本文", "Direct save differed from draft or modified source")
         c.invalidate()
     }
 

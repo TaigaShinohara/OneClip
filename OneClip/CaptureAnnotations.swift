@@ -143,6 +143,19 @@ enum CaptureAnnotationError: Error, Equatable, LocalizedError, Sendable {
 enum CaptureAnnotationRenderer {
     static let maximumAnnotations = 100
     static let maximumCommentCharacters = 500
+    private static let maximumCommentUTF16 = 2_000
+
+    /// 末尾を削るとき、絵文字や結合文字の途中で分割しない。
+    static func excessCommentCharacters(_ text: String) -> Int {
+        var units = 0
+        var kept = 0
+        for character in text.prefix(maximumCommentCharacters) {
+            units += character.utf16.count
+            if units > maximumCommentUTF16 { break }
+            kept += 1
+        }
+        return text.count - kept
+    }
         private static var white: CGColor { CGColor(gray: 1, alpha: 1) }
     private static var black: CGColor { CGColor(gray: 0.08, alpha: 1) }
 
@@ -708,7 +721,7 @@ enum CaptureAnnotationRenderer {
     }
     private static func validateAnnotation(_ a: CaptureAnnotation) throws {
         guard a.start.x.isFinite, a.start.y.isFinite, a.end.x.isFinite, a.end.y.isFinite else { throw CaptureAnnotationError.invalidAnnotation }
-        guard a.text.count <= maximumCommentCharacters, a.text.utf16.count <= 2_000 else { throw CaptureAnnotationError.textLimit }
+        guard a.text.count <= maximumCommentCharacters, a.text.utf16.count <= maximumCommentUTF16 else { throw CaptureAnnotationError.textLimit }
         if let width = a.commentWidth, !width.isFinite || width <= 0 { throw CaptureAnnotationError.invalidAnnotation }
         if a.kind == .number, !(1...999).contains(a.number) { throw CaptureAnnotationError.invalidAnnotation }
         if a.kind == .freehand {
