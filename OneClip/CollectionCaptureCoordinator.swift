@@ -474,6 +474,17 @@ final class CollectionCaptureCoordinator: ObservableObject {
             : "許可を確認できません。システム設定でOneClipを確認してください。"
     }
 
+    /// 設定の途中でアプリが開き直された時に、同じ案内の続きを出す。撮影も許可要求も始めない。
+    func resumePermissionSetup() {
+        guard !isStopping, !isActive, phase == .idle, !isWorking, !workSlot.isOccupied,
+              !interface.captureEntryBlocked, !externalOperationBlocked(), environmentAvailable(start: true) else { return }
+        sessionID = UUID(); revision = UUID(); contentRevision = UUID()
+        hasRequestedPermission = true
+        _ = observePermission()
+        phase = .permission
+        interface.showCollectionPermission()
+    }
+
     func refreshPermissionStatus() {
         guard phase == .permission, !isStopping else { return }
         _ = observePermission()

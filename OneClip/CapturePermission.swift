@@ -69,6 +69,39 @@ extension NativeCaptureInterface {
         permissionFrameBeforePrompt = nil
         permissionWindow?.setFrame(frame, display: false)
     }
+
+    /// 設定の途中で開き直された時は、前回の続きを出す。出した場合は true。
+    func resumePermissionSetupIfNeeded() -> Bool {
+        guard let purpose = CapturePreferences.shared.pendingPermissionSetup else { return false }
+        switch purpose {
+        case .single: coordinator?.resumePermissionSetup()
+        case .collection: collectionCoordinator?.resumePermissionSetup()
+        case .recording: recordingCoordinator?.resumePermissionSetup()
+        }
+        return permissionOwner != nil
+    }
+
+    /// 許可は、開き直すまでアプリに伝わらないことがある。新しいOneClipを開いてから、今のものを終える。
+    /// 保存していない画像などがあって終了を断る場合は、二重に開かず `failed` で知らせる。
+    func relaunchForPermission(failed: @escaping @MainActor () -> Void) {
+        let annotation = CaptureAnnotationController.shared
+        let clipEditor = ClipEditorController.shared
+        guard !CaptureResultController.shared.hasAnyUnsaved, !CaptureResultController.shared.isSaving,
+              !annotation.isWorking, !annotation.isDirty, !annotation.hasDraftChanges,
+              !clipEditor.isExporting, !clipEditor.isDirty,
+              coordinator?.hasRetainedImage != true, collectionCoordinator?.hasRetainedImages != true else {
+            failed()
+            return
+        }
+        let configuration = NSWorkspace.OpenConfiguration()
+        configuration.createsNewApplicationInstance = true
+        NSWorkspace.shared.openApplication(at: Bundle.main.bundleURL, configuration: configuration) { application, error in
+            let opened = application != nil && error == nil
+            Task { @MainActor in
+                if opened { NSApp.terminate(nil) } else { failed() }
+            }
+        }
+    }
 }
 
 struct CapturePermissionView: View {
@@ -141,7 +174,7 @@ struct RecordingPermissionView: View {
 }
 
 /// 許可画面の用途。保存の説明と、許可後の動作をモードごとに示す。
-enum CapturePermissionPurpose {
+enum CapturePermissionPurpose: String {
     case single, collection, recording
 
     var subtitle: String {
@@ -170,14 +203,6 @@ enum CapturePermissionPurpose {
         case .recording: return "範囲を決めると、3秒後に音声なしで録画が始まります。"
         }
     }
-
-    var menuEntry: String {
-        switch self {
-        case .single: return "範囲をコピー"
-        case .collection: return "集めてコピー…"
-        case .recording: return "範囲を録画…"
-        }
-    }
 }
 
 /// Opening System Settings never counts as a grant. Only a successful preflight
@@ -201,7 +226,7 @@ enum CapturePermissionStep: Equatable {
         switch self {
         case .request: return "許可の画面を表示"
         case .settings: return "画面収録の設定を開く"
-        case .verify: return "許可を確認"
+        case .verify: return "OneClip を開き直す"
         case .ready: return "範囲を選ぶ"
         }
     }
@@ -312,6 +337,7 @@ struct PermissionSettingsGuide: View {
     let back: () -> Void
     let check: () -> Void
     let rejected: () -> Void
+    let relaunch: () -> Void
     let toggleHelp: () -> Void
     var pointsLeft = false
     var appURL: URL = Bundle.main.bundleURL
@@ -360,10 +386,15 @@ struct PermissionSettingsGuide: View {
                 Button(failed ? "手順に戻る" : "追加できないとき", action: toggleHelp)
             }
             .font(.callout).buttonStyle(.link)
+            if !failed {
+                Label("「終了して再度開く」と出たら、そのまま押します。続きから始まります。", systemImage: "arrow.clockwise")
+                    .font(.callout).fixedSize(horizontal: false, vertical: true)
+            }
             if failed {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("追加できない・オンでも進めない場合").font(.headline)
-                    Text("まず OneClip を終了して開き直してください。")
+                    Text("まず OneClip を開き直してください。続きから始まります。")
+                    Button("OneClip を開き直す", systemImage: "arrow.clockwise", action: relaunch)
                     Text("改善しない場合は、一覧で OneClip だけを選び「−」で登録を外し、「＋」から下のアプリを追加し直してください。")
                     Text(appURL.path).font(.caption.monospaced()).textSelection(.enabled)
                 }
@@ -395,6 +426,7 @@ private struct CapturePermissionContent: View {
     @FocusState private var primaryFocused: Bool
     @State private var showsHelp = false
     @State private var openedSettings = false
+    @State private var relaunchFailed = false
     @State private var verificationFailed = false
     @State private var waitingForPrompt = false
     @State private var requestSent = false
@@ -402,14 +434,13 @@ private struct CapturePermissionContent: View {
     @State private var pointsLeft = false
 
     private var step: CapturePermissionStep {
-        CapturePermissionStep(status: status, openedSettings: openedSettings, verificationFailed: verificationFailed)
+        CapturePermissionStep(status: status, openedSettings: openedSettings, verificationFailed: relaunchFailed)
     }
 
     private var heading: (symbol: String, title: String) {
         switch step {
         case .request: return ("lock.open", "次の画面で「画面収録」を許可")
-        case .settings: return ("gearshape", "設定で OneClip をオンにする")
-        case .verify: return ("arrow.clockwise", "OneClip をオンにしましたか？")
+        case .settings, .verify: return ("switch.2", "設定で OneClip をオンにする")
         case .ready: return ("checkmark.circle", "範囲を選べます")
         }
     }
@@ -419,13 +450,14 @@ private struct CapturePermissionContent: View {
             if showingSettingsGuide {
                 PermissionSettingsGuide(failed: verificationFailed, back: dismissSettingsGuide, check: check,
                                         rejected: { verificationFailed = true },
-                                        toggleHelp: { verificationFailed.toggle() }, pointsLeft: pointsLeft)
+                                        relaunch: relaunch, toggleHelp: { verificationFailed.toggle() },
+                                        pointsLeft: pointsLeft)
                     .onExitCommand(perform: dismissSettingsGuide)
                     .task(id: verificationFailed) { await positionSettingsGuide() }
             } else if waitingForPrompt {
                 PermissionPromptGuide(tone: tone, fallback: finishPrompt)
                     .task { await presentPrompt() }
-                    .onExitCommand(perform: cancelled)
+                    .onExitCommand(perform: cancel)
                     .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
                         if requestSent { finishPrompt() }
                     }
@@ -435,8 +467,12 @@ private struct CapturePermissionContent: View {
         }
         .onChange(of: status) { _, value in
             if value == .granted {
+                let besideSettings = showingSettingsGuide
                 finishPrompt()
                 dismissSettingsGuide()
+                // 設定の後ろに隠れないよう前へ出す。前面のアプリは切り替えない。
+                if besideSettings { NativeCaptureInterface.shared.permissionWindow?.orderFrontRegardless() }
+                AccessibilityNotification.Announcement("許可を確認できました。「範囲を選ぶ」で進めます。").post()
             }
         }
         .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didActivateApplicationNotification)) { note in
@@ -450,6 +486,19 @@ private struct CapturePermissionContent: View {
                 showSettingsGuide()
             }
         }
+        .task(id: watchesPermission) {
+            // オンになったら自動で次の表示へ進める。状態を見るだけで、撮影や許可要求は始めない。
+            guard watchesPermission else { return }
+            while !Task.isCancelled {
+                do { try await Task.sleep(for: .seconds(1)) } catch { return }
+                if checked() == .granted { return }
+            }
+        }
+    }
+
+    /// Macの確認画面を出した後と、設定を操作している間だけ、許可の状態を確かめ続ける。
+    private var watchesPermission: Bool {
+        waitingForPrompt || showingSettingsGuide || step == .settings || step == .verify
     }
 
     private var controls: some View {
@@ -469,10 +518,10 @@ private struct CapturePermissionContent: View {
             }
             .fixedSize(horizontal: false, vertical: true)
             HStack(spacing: 10) {
-                Button("やめる", action: cancelled).keyboardShortcut(.cancelAction)
+                Button("やめる", action: cancel).keyboardShortcut(.cancelAction)
                 Spacer(minLength: 4)
                 if step == .settings {
-                    Button("許可を確認", action: check)
+                    Button("OneClip を開き直す", action: relaunch).disabled(simulated)
                 } else if step == .verify {
                     Button("設定を開く", action: openSettings).disabled(simulated)
                 }
@@ -480,7 +529,7 @@ private struct CapturePermissionContent: View {
                        action: advance)
                     .buttonStyle(OneClipPrimary())
                     .focused($primaryFocused)
-                    .disabled(simulated && step == .settings)
+                    .disabled(simulated && (step == .settings || step == .verify))
             }
             .oneClipActions()
             if step != .ready {
@@ -491,13 +540,12 @@ private struct CapturePermissionContent: View {
         .fixedSize(horizontal: false, vertical: true)
         .defaultFocus($primaryFocused, true)
         .onChange(of: showsHelp) { _, _ in contentSizeChanged() }
-        .onChange(of: verificationFailed) { _, _ in contentSizeChanged() }
+        .onChange(of: relaunchFailed) { _, _ in contentSizeChanged() }
         .onChange(of: step) { _, newStep in
             if newStep == .ready {
-                AccessibilityNotification.Announcement("許可を確認できました。「範囲を選ぶ」で進めます。").post()
                 showsHelp = false
                 openedSettings = false
-                verificationFailed = false
+                relaunchFailed = false
             }
             contentSizeChanged()
         }
@@ -508,15 +556,16 @@ private struct CapturePermissionContent: View {
         switch step {
         case .request:
             Text(purpose.reason)
+            Label("設定が開いたら、一覧の OneClip をオンにします。最初の1回だけです。", systemImage: "switch.2")
         case .settings, .verify:
-            if verificationFailed || (step == .settings && status == .noLongerAvailable) {
-                Label("許可を確認できません。設定を開き直してください。", systemImage: "exclamationmark.triangle")
+            if relaunchFailed {
+                Label("OneClip を開き直せませんでした。保存していない画像があれば保存し、メニューバーの OneClip を終了してから、もう一度開いてください。",
+                      systemImage: "exclamationmark.triangle")
+            } else if status == .noLongerAvailable {
+                Label("以前の許可を確認できません。設定をもう一度確認してください。", systemImage: "exclamationmark.triangle")
             }
-            if step == .settings {
-                Label("「画面収録」の一覧で OneClip をオンにして戻ります。", systemImage: "switch.2")
-            } else {
-                Text("設定が済んだら「許可を確認」を押します。確認だけでは\(purpose == .recording ? "録画" : "撮影")しません。")
-            }
+            Label("「終了して再度開く」と出たら、そのまま押します。続きはこの画面から始まります。", systemImage: "arrow.clockwise")
+            Text("オンにしても変わらないときは「OneClip を開き直す」を押してください。")
         case .ready:
             Text(purpose.nextAction).font(.title3.weight(.medium))
             Label("範囲選択中は Esc で取り消せます。", systemImage: "escape")
@@ -525,11 +574,10 @@ private struct CapturePermissionContent: View {
     }
 
     private var help: some View {
-        DisclosureGroup("許可画面が出ない・再起動が必要なとき", isExpanded: $showsHelp) {
+        DisclosureGroup("許可の画面が出ない・進めないとき", isExpanded: $showsHelp) {
             VStack(alignment: .leading, spacing: 10) {
                 Text("Appleメニュー → システム設定 → プライバシーとセキュリティで「画面収録」または「画面収録とシステムオーディオ録音」を開きます。")
-                Text("再起動を求められたら、OneClip を開き直し、メニューバーから「\(purpose.menuEntry)」を選びます。")
-                Text("一覧に OneClip がない場合は、もう一度許可の画面を表示してください。")
+                Text("一覧に OneClip がない場合は、許可の画面をもう一度表示してください。")
                 if step == .request {
                     Button("画面収録の設定を開く", action: openSettings).disabled(simulated)
                 } else {
@@ -546,14 +594,22 @@ private struct CapturePermissionContent: View {
         switch step {
         case .request: request()
         case .settings: openSettings()
-        case .verify: check()
-        case .ready: selected()
+        case .verify: relaunch()
+        case .ready:
+            CapturePreferences.shared.pendingPermissionSetup = nil
+            selected()
         }
+    }
+
+    private func cancel() {
+        CapturePreferences.shared.pendingPermissionSetup = nil
+        cancelled()
     }
 
     private func request() {
         guard !waitingForPrompt else { return }
-        verificationFailed = false
+        relaunchFailed = false
+        rememberProgress()
         showsHelp = false
         openedSettings = false
         requestSent = false
@@ -591,10 +647,27 @@ private struct CapturePermissionContent: View {
         if requestSent { _ = checked() }
     }
 
+    /// macOSの「終了して再度開く」でも、ここから続けられるように残す。
+    private func rememberProgress() {
+        guard !simulated else { return }
+        CapturePreferences.shared.pendingPermissionSetup = purpose
+    }
+
     private func check() {
         verificationFailed = checked() != .granted
         if verificationFailed {
             AccessibilityNotification.Announcement("まだ許可を確認できません。システム設定で OneClip がオンか確認してください。").post()
+        }
+    }
+
+    private func relaunch() {
+        guard !simulated else { return }
+        relaunchFailed = false
+        rememberProgress()
+        NativeCaptureInterface.shared.relaunchForPermission {
+            // 理由は通常の案内に出す。
+            dismissSettingsGuide()
+            relaunchFailed = true
         }
     }
 
@@ -604,6 +677,8 @@ private struct CapturePermissionContent: View {
         requestSent = false
         showsHelp = false
         verificationFailed = false
+        relaunchFailed = false
+        rememberProgress()
         openedSettings = true
         showingSettingsGuide = true
     }
@@ -640,6 +715,8 @@ private struct CapturePermissionContent: View {
 
     private func openSettings() {
         guard !simulated else { return }
+        relaunchFailed = false
+        rememberProgress()
         if let url = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"),
            NSWorkspace.shared.open(url) {
             showSettingsGuide()

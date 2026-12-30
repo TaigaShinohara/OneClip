@@ -140,7 +140,17 @@ final class RecordingCoordinator: ObservableObject {
             : "まだ許可を確認できません。システム設定でOneClipをオンにしてください。"
     }
 
-    /// アプリへ戻った時・「許可を確認」で状態だけを確かめる。録画は始めない。
+    /// 設定の途中でアプリが開き直された時に、同じ案内の続きを出す。録画も許可要求も始めない。
+    func resumePermissionSetup() {
+        guard canBegin else { return }
+        hasRequestedPermission = true
+        _ = observePermission()
+        setPhase(.permission)
+        statusText = "画面収録の許可を確認してください"
+        interface.showRecordingPermission()
+    }
+
+    /// アプリへ戻った時・許可画面の表示中に、状態だけを確かめる。録画は始めない。
     /// 許可画面を出した直後にもアプリが前面になるため、明示の確認でなく、まだ求めてもおらず状態も
     /// 変わっていなければ、最初の案内（必要な理由）を残す。
     func refreshPermissionStatus(explicit: Bool = false) {

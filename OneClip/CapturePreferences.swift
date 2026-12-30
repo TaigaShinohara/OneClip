@@ -88,6 +88,7 @@ final class CapturePreferences: ObservableObject {
     private var enabledPostDestinations: Set<SocialPostDestination>
     private var collectionLossWarningSeen: Bool
     private var storedPopupDuration: ResultPopupDuration
+    private var pendingPermission: CapturePermissionPurpose?
 
     private static let guideKey = "OneClip.hasSeenCaptureGuide"
     private static let collectionGuideKey = "OneClip.hasSeenCollectionGuide"
@@ -97,6 +98,7 @@ final class CapturePreferences: ObservableObject {
     private static let onboardingVersionKey = "OneClip.completedOnboardingVersion"
     private static let lossWarningKey = "OneClip.hasSeenCollectionLossWarning"
     private static let popupDurationKey = "OneClip.resultPopupDuration"
+    private static let pendingPermissionKey = "OneClip.pendingPermissionSetup"
 
     /// Passing nil creates an isolated, memory-only store for injected tests and Debug panels.
     init(defaults: UserDefaults? = .standard,
@@ -114,6 +116,18 @@ final class CapturePreferences: ObservableObject {
         collectionLossWarningSeen = defaults?.object(forKey: Self.lossWarningKey) as? Bool ?? hasSeenCollectionLossWarning
         storedPopupDuration = defaults?.string(forKey: Self.popupDurationKey).flatMap(ResultPopupDuration.init(rawValue:))
             ?? .standard
+        pendingPermission = defaults?.string(forKey: Self.pendingPermissionKey).flatMap(CapturePermissionPurpose.init(rawValue:))
+    }
+
+    /// 画面収録の設定の途中かどうか。macOSがOneClipを開き直しても、同じ案内の続きを出すために残す。
+    /// 「やめる」か、許可を確認できた時に消す。
+    var pendingPermissionSetup: CapturePermissionPurpose? {
+        get { pendingPermission }
+        set {
+            pendingPermission = newValue
+            if let newValue { defaults?.set(newValue.rawValue, forKey: Self.pendingPermissionKey) }
+            else { defaults?.removeObject(forKey: Self.pendingPermissionKey) }
+        }
     }
 
     /// Existing users already acknowledged an introduction. Do not interrupt them after upgrading.

@@ -391,6 +391,17 @@ final class SingleCaptureCoordinator: ObservableObject {
             : "まだ許可が確認できません。システム設定の「画面収録」でOneClipをオンにしてください。"
     }
 
+    /// 設定の途中でアプリが開き直された時に、同じ案内の続きを出す。許可済みでも撮影は始めず、
+    /// 「範囲を選ぶ」を待つ。OSへの許可要求もしない。
+    func resumePermissionSetup() {
+        guard canBegin, !hasRetainedImage, validateEnvironment(startIfNeeded: true) else { return }
+        hasRequestedPermission = true
+        _ = observePermission()
+        phase = .permission
+        statusText = "画面収録の許可が必要です"
+        interface.showPermission()
+    }
+
     /// App activation refreshes the status only; capture and the OS request remain explicit actions.
     func refreshPermissionStatus() {
         guard phase == .permission, !isStopping, validateEnvironment() else { return }
