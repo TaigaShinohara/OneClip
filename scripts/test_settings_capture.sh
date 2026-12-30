@@ -64,6 +64,7 @@ if [[ "$ONECLIP_COMPILE_ONLY" == 1 ]]; then
 else
     echo "Synthetic settings capture tests passed: $ONECLIP_TEST_DIR"
 fi
+# Optional single/collection panel handoff (no screenshots): "$ONECLIP_TEST_DIR/CollectionCaptureCoordinatorTests" --selection-window
 # Optional window lifecycle test (no screenshots): "$ONECLIP_TEST_DIR/SettingsCaptureScopeTests" --window-lifecycle
 # Optional in-memory opaque fixture capture with existing permission only:
 # "$ONECLIP_TEST_DIR/SettingsCaptureScopeTests" --capture-fixture

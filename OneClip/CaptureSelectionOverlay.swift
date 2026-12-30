@@ -136,7 +136,12 @@ extension NativeCaptureInterface {
         window.keyMonitor = nil
         window.orderOut(nil)
         let hidden = !window.isVisible
-        if hidden { selectionWindow = nil; selectionOwner = nil }
+        if hidden {
+            // The capture request may still own the panel. Detach the selection and its callbacks now.
+            window.contentView = nil
+            selectionWindow = nil
+            selectionOwner = nil
+        }
         return hidden
     }
 

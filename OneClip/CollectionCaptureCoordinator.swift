@@ -510,14 +510,17 @@ final class CollectionCaptureCoordinator: ObservableObject {
             let admitted = try budget.validateCandidate(M0ImageMetrics(width: geometry.pixelWidth, height: geometry.pixelHeight,
                                                             bytesPerRow: stride, scale: Double(selection.display.scale)), limits: limits)
             let settings = try interface.settingsCaptureScope(for: selection)
+            let selectionWindow = interface.selectionWindow
             guard interface.hideCollectionSelection() else { fail("選択画面を閉じられず、取得を中止しました"); return }
             let identifier = UUID()
             guard workSlot.acquire(identifier, securityTrace: securityTrace, mode: .collection) else { fail("前の処理が終わるまで待ってください"); return }
             #if DEBUG
-            let request = SingleCaptureRequest(selection: selection, operationID: identifier, budget: budget, settings: settings, practice: selectedPractice,
+            let request = SingleCaptureRequest(selection: selection, operationID: identifier, budget: budget,
+                                               selectionWindow: selectionWindow, settings: settings, practice: selectedPractice,
                                                securityTrace: securityTrace, traceMode: .collection)
             #else
-            let request = SingleCaptureRequest(selection: selection, operationID: identifier, budget: budget, settings: settings,
+            let request = SingleCaptureRequest(selection: selection, operationID: identifier, budget: budget,
+                                               selectionWindow: selectionWindow, settings: settings,
                                                securityTrace: securityTrace, traceMode: .collection)
             #endif
             let session = sessionID
