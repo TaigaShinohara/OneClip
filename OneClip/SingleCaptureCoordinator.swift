@@ -80,6 +80,7 @@ protocol SingleCaptureInterface: AnyObject {
     func showSelection(on display: CaptureDisplaySnapshot,
                        selected: @escaping @MainActor (CaptureSelection) -> Void,
                        cancelled: @escaping @MainActor () -> Void)
+    var selectionWindow: SelectionWindow? { get }
     func hideSelection() -> Bool
     func settingsCaptureScope(for selection: CaptureSelection) throws -> SettingsCaptureScope?
     func showPermission()
@@ -93,6 +94,7 @@ protocol SingleCaptureInterface: AnyObject {
 }
 
 extension SingleCaptureInterface {
+    var selectionWindow: SelectionWindow? { nil }
     func settingsCaptureScope(for selection: CaptureSelection) throws -> SettingsCaptureScope? { nil }
     var captureEntryBlocked: Bool { false }
     var captureEnvironmentStatus: String { "今は画面の状態を確認できません。画面が使える状態に戻ってから、もう一度お試しください" }
@@ -597,16 +599,18 @@ final class SingleCaptureCoordinator: ObservableObject {
             fail("設定の画面が動いたため、撮影をやめました。もう一度範囲を選んでください。", stage: .selection)
             return
         }
+        let selectionWindow = interface.selectionWindow
         guard interface.hideSelection() else {
             fail("範囲を選ぶ画面を閉じられなかったため、撮影をやめました。もう一度お試しください。", stage: .selection)
             return
         }
         #if DEBUG
         let request = SingleCaptureRequest(selection: selection, operationID: identifier, budget: budget,
-                                           settings: settings, practice: selectedPractice,
+                                           selectionWindow: selectionWindow, settings: settings, practice: selectedPractice,
                                            securityTrace: securityTrace, traceMode: .single)
         #else
-        let request = SingleCaptureRequest(selection: selection, operationID: identifier, budget: budget, settings: settings,
+        let request = SingleCaptureRequest(selection: selection, operationID: identifier, budget: budget,
+                                           selectionWindow: selectionWindow, settings: settings,
                                            securityTrace: securityTrace, traceMode: .single)
         #endif
         let expectedCount = clipboard.changeCount

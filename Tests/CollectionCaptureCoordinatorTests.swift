@@ -1,13 +1,18 @@
 import AppKit
 import Foundation
 
-/// Injected services and fabricated images only. No Native UI, TCC, real keys or OS pasteboards.
+/// Injected services and fabricated images. No TCC, real keys or OS pasteboards.
+/// --selection-window also exercises ownership of a never-shown AppKit panel.
 @main
 struct CollectionCaptureCoordinatorTests {
     struct Failure: Error, CustomStringConvertible { let description: String }
 
     @MainActor
     static func main() async throws {
+        if CommandLine.arguments.dropFirst().elementsEqual(["--selection-window"]) {
+            try await testSelectionWindowLifetime()
+            return
+        }
         if CommandLine.arguments.contains("--m4-resource-cycles") {
             try await runM4ResourceCycles()
             return
@@ -120,7 +125,13 @@ struct CollectionCaptureCoordinatorTests {
             self.selected = selected
             self.cancelled = cancelled
         }
-        func hideSelection() -> Bool { hideSelectionCalls += 1; return hideSelectionResult }
+        var panelOwner: (any CollectionCaptureInterface)?
+        var selectionWindow: SelectionWindow? { panelOwner?.selectionWindow }
+        func hideSelection() -> Bool {
+            hideSelectionCalls += 1
+            return panelOwner?.hideSelection() ?? hideSelectionResult
+        }
+        func hideCollectionSelection() -> Bool { panelOwner?.hideCollectionSelection() ?? hideSelection() }
         func showCollection(activate: Bool) { collectionVisible = true; collectionActivations.append(activate) }
         func hideCollection() { collectionVisible = false; hideCollectionCalls += 1 }
         func showCollectionGuide(started: @escaping @MainActor () -> Void,
@@ -819,6 +830,42 @@ struct CollectionCaptureCoordinatorTests {
         await h.coordinator.waitForWorker()
         try expect(h.capturer.calls == calls && h.coordinator.canAdd && h.clipboard.calls == 0,
                    "Queued cancelled task entered capture or stranded collection")
+    }
+
+    @MainActor
+    static func testSelectionWindowLifetime() async throws {
+        _ = NSApplication.shared
+        let native = NativeCaptureInterface(environmentSources: .live, sessionBackend: .live,
+                                            consoleBackend: .live, startMonitoring: false)
+        for owner in [CaptureUIOwner.single, .collection] {
+            let h = try Harness()
+            defer { h.cleanUp() }
+            h.interface.panelOwner = native
+            let single = h.makeSingle(interface: h.interface, capturer: h.capturer)
+            defer { single.stop() }
+            if owner == .single { single.begin() } else { h.coordinator.beginOrAdd() }
+            weak var panel: SelectionWindow?
+            try autoreleasepool {
+                let window = SelectionWindow(contentRect: NSRect(x: 0, y: 0, width: 40, height: 40),
+                                             styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
+                window.isReleasedWhenClosed = false
+                window.contentView = NSView()
+                native.selectionWindow = window
+                native.selectionOwner = owner
+                panel = window
+                h.interface.selected?(try h.selection())
+            }
+            try expect(native.selectionWindow == nil && native.selectionOwner == nil,
+                       "The interface still owns an active selection")
+            if owner == .single { await single.waitForWorker() } else { await h.coordinator.waitForWorker() }
+            try expect(h.capturer.requests.count == 1 && panel != nil &&
+                       h.capturer.requests.first?.selectionWindow === panel, "Panel lost before asynchronous capture")
+            try expect(panel?.isVisible == false && panel?.contentView == nil && panel?.keyMonitor == nil &&
+                       h.capturer.requests.first?.settings == nil, "The panel retained UI or became a capture exception")
+            h.capturer.requests.removeAll()
+            try await waitUntil { panel == nil }
+            print("PASS SELECTION-WINDOW \(owner) retained through capture and released")
+        }
     }
 
     @MainActor

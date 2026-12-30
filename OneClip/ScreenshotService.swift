@@ -160,6 +160,9 @@ struct SingleCaptureRequest {
     let selection: CaptureSelection
     let operationID: UUID
     let budget: CaptureImageBudgetContext
+    // A menu-bar app can disappear from SCShareableContent when its last window is released.
+    // Keep the ordered-out panel alive for this request only. It is NOT a filter exception.
+    let selectionWindow: SelectionWindow?
     let settings: SettingsCaptureScope?
     let securityTrace: CaptureSecurityTrace
     let traceMode: CaptureSecurityTrace.Mode
@@ -167,23 +170,25 @@ struct SingleCaptureRequest {
     let practice: PracticeCaptureScope?
 
     init(selection: CaptureSelection, operationID: UUID, budget: CaptureImageBudgetContext = .init(),
-         settings: SettingsCaptureScope? = nil,
+         selectionWindow: SelectionWindow? = nil, settings: SettingsCaptureScope? = nil,
          practice: PracticeCaptureScope? = nil,
          securityTrace: CaptureSecurityTrace = .disabled, traceMode: CaptureSecurityTrace.Mode = .single) {
         self.selection = selection
         self.operationID = operationID
         self.budget = budget
+        self.selectionWindow = selectionWindow
         self.settings = settings
         self.practice = practice
         self.securityTrace = securityTrace; self.traceMode = traceMode
     }
     #else
     init(selection: CaptureSelection, operationID: UUID, budget: CaptureImageBudgetContext = .init(),
-         settings: SettingsCaptureScope? = nil,
+         selectionWindow: SelectionWindow? = nil, settings: SettingsCaptureScope? = nil,
          securityTrace: CaptureSecurityTrace = .disabled, traceMode: CaptureSecurityTrace.Mode = .single) {
         self.selection = selection
         self.operationID = operationID
         self.budget = budget
+        self.selectionWindow = selectionWindow
         self.settings = settings
         self.securityTrace = securityTrace; self.traceMode = traceMode
     }
@@ -262,7 +267,7 @@ final class ScreenshotService: ScreenshotCapturing {
 
         let content: SCShareableContent
         do {
-            // Include off-screen metadata so a hidden capture UI does not remove our application.
+            // Include the hidden selection panel even on the first capture, before any result window exists.
             content = try await SCShareableContent.excludingDesktopWindows(false, onScreenWindowsOnly: false)
         } catch {
             try validate(request, isCurrent: isCurrent)
@@ -377,6 +382,7 @@ final class ScreenshotService: ScreenshotCapturing {
     private func validate(_ request: SingleCaptureRequest,
                           isCurrent: @MainActor () -> Bool) throws {
         guard !Task.isCancelled else { throw ScreenshotError.cancelled }
+        guard request.selectionWindow?.isVisible != true else { throw ScreenshotError.invalidated }
         guard isCurrent() else { throw ScreenshotError.invalidated }
         guard NSApp.isProtectedDataAvailable else { throw ScreenshotError.protectedDataUnavailable }
         guard CGPreflightScreenCaptureAccess() else { throw ScreenshotError.permissionRequired }
